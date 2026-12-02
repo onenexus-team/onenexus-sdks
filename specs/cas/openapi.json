@@ -1950,6 +1950,510 @@
         }
       }
     },
+    "/api/AddTenantOwner": {
+      "post": {
+        "tags": [
+          "ChangeConfirmation"
+        ],
+        "summary": "Asks to make an active member of the caller's tenant an owner.",
+        "description": "The caller must be an active owner of an active tenant. Nothing changes\nuntil the caller confirms the returned change with `ConfirmChange`\nwithin ten minutes; the member then becomes an owner, holding only the\nprotected `TenantAdmin` assignment, and every owner is emailed.",
+        "operationId": "AddTenantOwner",
+        "parameters": [
+          {
+            "name": "X-Nx1-Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantOwnerChangeRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantOwnerChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The change, waiting for confirmation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeConfirmationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an active owner of an active tenant, or not a person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No active member of the tenant has that id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The member is an owner already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller has ten changes waiting already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "callerTenant",
+          "caller": "human",
+          "authorizationActions": [ ],
+          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key",
+          "sensitiveData": "personalData"
+        }
+      }
+    },
+    "/api/RemoveTenantOwner": {
+      "post": {
+        "tags": [
+          "ChangeConfirmation"
+        ],
+        "summary": "Asks to make an owner of the caller's tenant a member with no roles.",
+        "description": "The caller must be an active owner of an active tenant, and may name\nthemselves; the tenant always keeps an active owner. Nothing changes\nuntil the caller confirms the returned change with `ConfirmChange`\nwithin ten minutes; every owner, and the one removed, is then emailed.",
+        "operationId": "RemoveTenantOwner",
+        "parameters": [
+          {
+            "name": "X-Nx1-Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantOwnerChangeRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantOwnerChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The change, waiting for confirmation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeConfirmationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an active owner of an active tenant, or not a person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No owner of the tenant has that id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The owner is the tenant's last active owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller has ten changes waiting already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "callerTenant",
+          "caller": "human",
+          "authorizationActions": [ ],
+          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key",
+          "sensitiveData": "personalData"
+        }
+      }
+    },
+    "/api/SendChangeCode": {
+      "post": {
+        "tags": [
+          "ChangeConfirmation"
+        ],
+        "summary": "Emails the caller a code that confirms one of their waiting changes.",
+        "description": "The mail names the change. A change gets one code; another takes asking\nfor the change again. An account gets at most five such codes an hour\nand twenty a day, counted apart from its sign-in codes.",
+        "operationId": "SendChangeCode",
+        "parameters": [
+          {
+            "name": "X-Nx1-Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendChangeCodeRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendChangeCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The code was sent.",
+            "content": {
+              "application/json": { }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller has no waiting change with that id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change has its code already, or can no longer be made.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller's account has had its codes for now.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The code could not be sent.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "callerTenant",
+          "caller": "human",
+          "authorizationActions": [ ],
+          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key"
+        }
+      }
+    },
+    "/api/ConfirmChange": {
+      "post": {
+        "tags": [
+          "ChangeConfirmation"
+        ],
+        "summary": "Confirms one of the caller's waiting changes, and makes it.",
+        "description": "Send exactly one of `passkeyAnswer`, the browser's answer to the\nchange's passkey request from one of the caller's own passkeys, made on\nCAS's or the console's page; and `code`, from `SendChangeCode`.\nA wrong passkey answer ends the change, and so do five wrong codes. The\nchange is made exactly as it was asked for, after every check is made\nagain, and only once.",
+        "operationId": "ConfirmChange",
+        "parameters": [
+          {
+            "name": "X-Nx1-Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmChangeRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The change was made.",
+            "content": {
+              "application/json": { }
+            }
+          },
+          "400": {
+            "description": "Neither or both of a passkey answer and a code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The passkey answer or code does not confirm the change, or the caller is not a person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller has no waiting change with that id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change can no longer be made, such as for the tenant's last active owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "callerTenant",
+          "caller": "human",
+          "authorizationActions": [ ],
+          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key"
+        }
+      }
+    },
     "/api/ListS3Roles": {
       "post": {
         "tags": [
@@ -3833,6 +4337,74 @@
         "additionalProperties": false,
         "description": "One direct role assignment returned by CAS."
       },
+      "ChangeConfirmationResponse": {
+        "required": [
+          "changeId",
+          "description",
+          "expiresAt"
+        ],
+        "type": "object",
+        "properties": {
+          "changeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": {
+            "type": "string",
+            "description": "The change as a question in the caller's language, such as \"Make Bob Tran (bob@alice-labs.com) an owner of alice-labs?\"."
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "When the change can no longer be confirmed, ten minutes after it was asked for.",
+            "format": "date-time"
+          },
+          "passkeyRequest": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The `PublicKeyCredentialRequestOptions` for the caller's passkeys,\nas WebAuthn's JSON, or `null` when the caller has no passkey and\nconfirms with an emailed code.",
+                "$ref": "#/components/schemas/JsonElement"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "description": "A change waiting for the caller to confirm it with `POST /api/ConfirmChange`."
+      },
+      "ConfirmChangeRequest": {
+        "required": [
+          "changeId"
+        ],
+        "type": "object",
+        "properties": {
+          "changeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "passkeyAnswer": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The browser's answer to JsonElement? ChangeConfirmationResponse.PasskeyRequest, as `PublicKeyCredential.toJSON()` gives it.",
+                "$ref": "#/components/schemas/JsonElement"
+              }
+            ]
+          },
+          "code": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The six-digit code `POST /api/SendChangeCode` emailed."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code."
+      },
       "CreateAuthorizationRoleRequest": {
         "required": [
           "name"
@@ -4869,6 +5441,20 @@
         "additionalProperties": false,
         "description": "An inline IAM policy attached to a role."
       },
+      "SendChangeCodeRequest": {
+        "required": [
+          "changeId"
+        ],
+        "type": "object",
+        "properties": {
+          "changeId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/SendChangeCode`."
+      },
       "ServiceClient": {
         "required": [
           "id",
@@ -4984,6 +5570,21 @@
         },
         "additionalProperties": false,
         "description": "Response body for `POST /api/SuspendUser`."
+      },
+      "TenantOwnerChangeRequest": {
+        "required": [
+          "userId"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "The active member to make an owner, or the owner to make a member.",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/AddTenantOwner` and `POST /api/RemoveTenantOwner`."
       },
       "TenantUserSummary": {
         "required": [
@@ -5361,6 +5962,9 @@
     },
     {
       "name": "AuthorizationRole"
+    },
+    {
+      "name": "ChangeConfirmation"
     },
     {
       "name": "TenantS3"

@@ -7,9 +7,11 @@ from typing import Any, Optional, TYPE_CHECKING, Union
 
 if TYPE_CHECKING:
     from .add_service_client_key.add_service_client_key_request_builder import AddServiceClientKeyRequestBuilder
+    from .add_tenant_owner.add_tenant_owner_request_builder import AddTenantOwnerRequestBuilder
     from .assign_role.assign_role_request_builder import AssignRoleRequestBuilder
     from .assume_s3_role.assume_s3_role_request_builder import AssumeS3RoleRequestBuilder
     from .attach_policy_to_role.attach_policy_to_role_request_builder import AttachPolicyToRoleRequestBuilder
+    from .confirm_change.confirm_change_request_builder import ConfirmChangeRequestBuilder
     from .create_role.create_role_request_builder import CreateRoleRequestBuilder
     from .create_service_client.create_service_client_request_builder import CreateServiceClientRequestBuilder
     from .create_user.create_user_request_builder import CreateUserRequestBuilder
@@ -30,8 +32,10 @@ if TYPE_CHECKING:
     from .publish_policy.publish_policy_request_builder import PublishPolicyRequestBuilder
     from .remove_role_assignment.remove_role_assignment_request_builder import RemoveRoleAssignmentRequestBuilder
     from .remove_service_client_key.remove_service_client_key_request_builder import RemoveServiceClientKeyRequestBuilder
+    from .remove_tenant_owner.remove_tenant_owner_request_builder import RemoveTenantOwnerRequestBuilder
     from .remove_user.remove_user_request_builder import RemoveUserRequestBuilder
     from .resend_user_invitation.resend_user_invitation_request_builder import ResendUserInvitationRequestBuilder
+    from .send_change_code.send_change_code_request_builder import SendChangeCodeRequestBuilder
     from .suspend_user.suspend_user_request_builder import SuspendUserRequestBuilder
     from .unsuspend_user.unsuspend_user_request_builder import UnsuspendUserRequestBuilder
     from .update_policy.update_policy_request_builder import UpdatePolicyRequestBuilder
@@ -60,6 +64,15 @@ class ApiRequestBuilder(BaseRequestBuilder):
         return AddServiceClientKeyRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
+    def add_tenant_owner(self) -> AddTenantOwnerRequestBuilder:
+        """
+        The AddTenantOwner property
+        """
+        from .add_tenant_owner.add_tenant_owner_request_builder import AddTenantOwnerRequestBuilder
+
+        return AddTenantOwnerRequestBuilder(self.request_adapter, self.path_parameters)
+    
+    @property
     def assign_role(self) -> AssignRoleRequestBuilder:
         """
         The AssignRole property
@@ -85,6 +98,15 @@ class ApiRequestBuilder(BaseRequestBuilder):
         from .attach_policy_to_role.attach_policy_to_role_request_builder import AttachPolicyToRoleRequestBuilder
 
         return AttachPolicyToRoleRequestBuilder(self.request_adapter, self.path_parameters)
+    
+    @property
+    def confirm_change(self) -> ConfirmChangeRequestBuilder:
+        """
+        The ConfirmChange property
+        """
+        from .confirm_change.confirm_change_request_builder import ConfirmChangeRequestBuilder
+
+        return ConfirmChangeRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
     def create_role(self) -> CreateRoleRequestBuilder:
@@ -267,6 +289,15 @@ class ApiRequestBuilder(BaseRequestBuilder):
         return RemoveServiceClientKeyRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
+    def remove_tenant_owner(self) -> RemoveTenantOwnerRequestBuilder:
+        """
+        The RemoveTenantOwner property
+        """
+        from .remove_tenant_owner.remove_tenant_owner_request_builder import RemoveTenantOwnerRequestBuilder
+
+        return RemoveTenantOwnerRequestBuilder(self.request_adapter, self.path_parameters)
+    
+    @property
     def remove_user(self) -> RemoveUserRequestBuilder:
         """
         The RemoveUser property
@@ -283,6 +314,15 @@ class ApiRequestBuilder(BaseRequestBuilder):
         from .resend_user_invitation.resend_user_invitation_request_builder import ResendUserInvitationRequestBuilder
 
         return ResendUserInvitationRequestBuilder(self.request_adapter, self.path_parameters)
+    
+    @property
+    def send_change_code(self) -> SendChangeCodeRequestBuilder:
+        """
+        The SendChangeCode property
+        """
+        from .send_change_code.send_change_code_request_builder import SendChangeCodeRequestBuilder
+
+        return SendChangeCodeRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
     def suspend_user(self) -> SuspendUserRequestBuilder:

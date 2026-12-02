@@ -339,6 +339,44 @@ public sealed class CasClient : IDisposable
     public Task RemoveUserAsync(RemoveUserRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
         _api.Api.RemoveUser.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken);
 
+    /// <summary>Asks to make an active member of the caller's tenant an owner; nothing changes until the caller confirms it.</summary>
+    public Task<ChangeConfirmationResponse> AddTenantOwnerAsync(TenantOwnerChangeRequest request, CancellationToken cancellationToken = default) =>
+        AddTenantOwnerAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Asks to make an active member of the caller's tenant an owner; nothing changes until the caller confirms it.</summary>
+    /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
+    public Task<ChangeConfirmationResponse> AddTenantOwnerAsync(TenantOwnerChangeRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.Api.AddTenantOwner.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
+
+    /// <summary>Asks to make an owner of the caller's tenant a member with no roles; nothing changes until the caller confirms it.</summary>
+    public Task<ChangeConfirmationResponse> RemoveTenantOwnerAsync(TenantOwnerChangeRequest request, CancellationToken cancellationToken = default) =>
+        RemoveTenantOwnerAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Asks to make an owner of the caller's tenant a member with no roles; nothing changes until the caller confirms it.</summary>
+    /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
+    public Task<ChangeConfirmationResponse> RemoveTenantOwnerAsync(TenantOwnerChangeRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.Api.RemoveTenantOwner.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
+
+    /// <summary>Emails the caller's account a code that confirms one of its waiting changes.</summary>
+    public Task SendChangeCodeAsync(SendChangeCodeRequest request, CancellationToken cancellationToken = default) =>
+        SendChangeCodeAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Emails the caller's account a code that confirms one of its waiting changes.</summary>
+    /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
+    public Task SendChangeCodeAsync(SendChangeCodeRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+        _api.Api.SendChangeCode.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken);
+
+    /// <summary>Confirms one of the caller's waiting changes with a passkey answer or an emailed code, and makes it.</summary>
+    public Task ConfirmChangeAsync(ConfirmChangeRequest request, CancellationToken cancellationToken = default) =>
+        ConfirmChangeAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Confirms one of the caller's waiting changes with a passkey answer or an emailed code, and makes it.</summary>
+    /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
+    public Task ConfirmChangeAsync(ConfirmChangeRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+        _api.Api.ConfirmChange.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken);
+
     /// <summary>Releases the SDK transport. An injected HTTP client remains caller-owned.</summary>
     public void Dispose() => _transport.Dispose();
 }
