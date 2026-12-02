@@ -33,6 +33,8 @@ from .generated.models.attach_policy_to_role_response import AttachPolicyToRoleR
 from .generated.models.authorization_relationship_removed_response import (
     AuthorizationRelationshipRemovedResponse,
 )
+from .generated.models.change_confirmation_response import ChangeConfirmationResponse
+from .generated.models.confirm_change_request import ConfirmChangeRequest
 from .generated.models.create_authorization_role_request import CreateAuthorizationRoleRequest
 from .generated.models.create_authorization_role_response import CreateAuthorizationRoleResponse
 from .generated.models.create_service_client_request import CreateServiceClientRequest
@@ -72,8 +74,10 @@ from .generated.models.remove_service_client_key_request import RemoveServiceCli
 from .generated.models.remove_service_client_key_response import RemoveServiceClientKeyResponse
 from .generated.models.remove_user_request import RemoveUserRequest
 from .generated.models.resend_user_invitation_request import ResendUserInvitationRequest
+from .generated.models.send_change_code_request import SendChangeCodeRequest
 from .generated.models.suspend_user_request import SuspendUserRequest
 from .generated.models.suspend_user_response import SuspendUserResponse
+from .generated.models.tenant_owner_change_request import TenantOwnerChangeRequest
 from .generated.models.unsuspend_user_request import UnsuspendUserRequest
 from .generated.models.unsuspend_user_response import UnsuspendUserResponse
 from .generated.models.update_authorization_role_description_request import (
@@ -215,6 +219,60 @@ class CasClient:
         API operation: ``POST /api/RemoveUser``.
         """
         await self._client.api.remove_user.post(request, _idempotency_request_configuration())
+
+    async def add_tenant_owner(
+        self, request: TenantOwnerChangeRequest
+    ) -> ChangeConfirmationResponse:
+        """Ask to make an active member of the caller's tenant an owner.
+
+        Nothing changes until the caller, an active owner, confirms the returned change with
+        ``confirm_change`` within ten minutes. Show the person its ``description`` first.
+
+        API operation: ``POST /api/AddTenantOwner``.
+        """
+        response = await self._client.api.add_tenant_owner.post(
+            request, _idempotency_request_configuration()
+        )
+        if response is None:
+            raise RuntimeError("CAS AddTenantOwner returned no response body")
+        return response
+
+    async def remove_tenant_owner(
+        self, request: TenantOwnerChangeRequest
+    ) -> ChangeConfirmationResponse:
+        """Ask to make an owner of the caller's tenant a member with no roles.
+
+        Nothing changes until the caller confirms the returned change with ``confirm_change``
+        within ten minutes. The tenant's last active owner is refused (409).
+
+        API operation: ``POST /api/RemoveTenantOwner``.
+        """
+        response = await self._client.api.remove_tenant_owner.post(
+            request, _idempotency_request_configuration()
+        )
+        if response is None:
+            raise RuntimeError("CAS RemoveTenantOwner returned no response body")
+        return response
+
+    async def send_change_code(self, request: SendChangeCodeRequest) -> None:
+        """Email the caller's account a six-digit code that confirms one waiting change.
+
+        A change gets one code; asking again is refused (409), including when a retry follows
+        a send that failed. Ask for the change again to get another.
+
+        API operation: ``POST /api/SendChangeCode``.
+        """
+        await self._client.api.send_change_code.post(request, _idempotency_request_configuration())
+
+    async def confirm_change(self, request: ConfirmChangeRequest) -> None:
+        """Confirm one of the caller's waiting changes, which CAS then makes, once.
+
+        Send exactly one of ``passkey_answer`` and ``code``. The request carries nothing about
+        the change itself, so CAS makes exactly the change that was asked for.
+
+        API operation: ``POST /api/ConfirmChange``.
+        """
+        await self._client.api.confirm_change.post(request, _idempotency_request_configuration())
 
     async def list_s3_roles(self) -> ListS3RolesResponse:
         """
@@ -654,6 +712,8 @@ __all__ = [
     "AttachPolicyToRoleResponse",
     "AuthorizationRelationshipRemovedResponse",
     "CasClient",
+    "ChangeConfirmationResponse",
+    "ConfirmChangeRequest",
     "CreateAuthorizationRoleRequest",
     "CreateAuthorizationRoleResponse",
     "CreateServiceClientRequest",
@@ -690,8 +750,10 @@ __all__ = [
     "RemoveServiceClientKeyResponse",
     "RemoveUserRequest",
     "ResendUserInvitationRequest",
+    "SendChangeCodeRequest",
     "SuspendUserRequest",
     "SuspendUserResponse",
+    "TenantOwnerChangeRequest",
     "UnsuspendUserRequest",
     "UnsuspendUserResponse",
     "UpdateAuthorizationRoleDescriptionRequest",

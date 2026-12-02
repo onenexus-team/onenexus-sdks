@@ -3,9 +3,11 @@
 using Microsoft.Kiota.Abstractions.Extensions;
 using Microsoft.Kiota.Abstractions;
 using OneNexus.Sdk.Cas.Api.AddServiceClientKey;
+using OneNexus.Sdk.Cas.Api.AddTenantOwner;
 using OneNexus.Sdk.Cas.Api.AssignRole;
 using OneNexus.Sdk.Cas.Api.AssumeS3Role;
 using OneNexus.Sdk.Cas.Api.AttachPolicyToRole;
+using OneNexus.Sdk.Cas.Api.ConfirmChange;
 using OneNexus.Sdk.Cas.Api.CreateRole;
 using OneNexus.Sdk.Cas.Api.CreateServiceClient;
 using OneNexus.Sdk.Cas.Api.CreateUser;
@@ -26,8 +28,10 @@ using OneNexus.Sdk.Cas.Api.ListUsers;
 using OneNexus.Sdk.Cas.Api.PublishPolicy;
 using OneNexus.Sdk.Cas.Api.RemoveRoleAssignment;
 using OneNexus.Sdk.Cas.Api.RemoveServiceClientKey;
+using OneNexus.Sdk.Cas.Api.RemoveTenantOwner;
 using OneNexus.Sdk.Cas.Api.RemoveUser;
 using OneNexus.Sdk.Cas.Api.ResendUserInvitation;
+using OneNexus.Sdk.Cas.Api.SendChangeCode;
 using OneNexus.Sdk.Cas.Api.SuspendUser;
 using OneNexus.Sdk.Cas.Api.UnsuspendUser;
 using OneNexus.Sdk.Cas.Api.UpdatePolicy;
@@ -49,6 +53,11 @@ namespace OneNexus.Sdk.Cas.Api
         {
             get => new global::OneNexus.Sdk.Cas.Api.AddServiceClientKey.AddServiceClientKeyRequestBuilder(PathParameters, RequestAdapter);
         }
+        /// <summary>The AddTenantOwner property</summary>
+        public global::OneNexus.Sdk.Cas.Api.AddTenantOwner.AddTenantOwnerRequestBuilder AddTenantOwner
+        {
+            get => new global::OneNexus.Sdk.Cas.Api.AddTenantOwner.AddTenantOwnerRequestBuilder(PathParameters, RequestAdapter);
+        }
         /// <summary>The AssignRole property</summary>
         public global::OneNexus.Sdk.Cas.Api.AssignRole.AssignRoleRequestBuilder AssignRole
         {
@@ -63,6 +72,11 @@ namespace OneNexus.Sdk.Cas.Api
         public global::OneNexus.Sdk.Cas.Api.AttachPolicyToRole.AttachPolicyToRoleRequestBuilder AttachPolicyToRole
         {
             get => new global::OneNexus.Sdk.Cas.Api.AttachPolicyToRole.AttachPolicyToRoleRequestBuilder(PathParameters, RequestAdapter);
+        }
+        /// <summary>The ConfirmChange property</summary>
+        public global::OneNexus.Sdk.Cas.Api.ConfirmChange.ConfirmChangeRequestBuilder ConfirmChange
+        {
+            get => new global::OneNexus.Sdk.Cas.Api.ConfirmChange.ConfirmChangeRequestBuilder(PathParameters, RequestAdapter);
         }
         /// <summary>The CreateRole property</summary>
         public global::OneNexus.Sdk.Cas.Api.CreateRole.CreateRoleRequestBuilder CreateRole
@@ -164,6 +178,11 @@ namespace OneNexus.Sdk.Cas.Api
         {
             get => new global::OneNexus.Sdk.Cas.Api.RemoveServiceClientKey.RemoveServiceClientKeyRequestBuilder(PathParameters, RequestAdapter);
         }
+        /// <summary>The RemoveTenantOwner property</summary>
+        public global::OneNexus.Sdk.Cas.Api.RemoveTenantOwner.RemoveTenantOwnerRequestBuilder RemoveTenantOwner
+        {
+            get => new global::OneNexus.Sdk.Cas.Api.RemoveTenantOwner.RemoveTenantOwnerRequestBuilder(PathParameters, RequestAdapter);
+        }
         /// <summary>The RemoveUser property</summary>
         public global::OneNexus.Sdk.Cas.Api.RemoveUser.RemoveUserRequestBuilder RemoveUser
         {
@@ -173,6 +192,11 @@ namespace OneNexus.Sdk.Cas.Api
         public global::OneNexus.Sdk.Cas.Api.ResendUserInvitation.ResendUserInvitationRequestBuilder ResendUserInvitation
         {
             get => new global::OneNexus.Sdk.Cas.Api.ResendUserInvitation.ResendUserInvitationRequestBuilder(PathParameters, RequestAdapter);
+        }
+        /// <summary>The SendChangeCode property</summary>
+        public global::OneNexus.Sdk.Cas.Api.SendChangeCode.SendChangeCodeRequestBuilder SendChangeCode
+        {
+            get => new global::OneNexus.Sdk.Cas.Api.SendChangeCode.SendChangeCodeRequestBuilder(PathParameters, RequestAdapter);
         }
         /// <summary>The SuspendUser property</summary>
         public global::OneNexus.Sdk.Cas.Api.SuspendUser.SuspendUserRequestBuilder SuspendUser

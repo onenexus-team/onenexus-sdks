@@ -10,6 +10,8 @@ import type {
     AttachPolicyToRoleRequest,
     AttachPolicyToRoleResponse,
     AuthorizationRelationshipRemovedResponse,
+    ChangeConfirmationResponse,
+    ConfirmChangeRequest,
     CreateAuthorizationRoleRequest,
     CreateAuthorizationRoleResponse,
     CreateServiceClientRequest,
@@ -46,8 +48,10 @@ import type {
     RemoveServiceClientKeyResponse,
     RemoveUserRequest,
     ResendUserInvitationRequest,
+    SendChangeCodeRequest,
     SuspendUserRequest,
     SuspendUserResponse,
+    TenantOwnerChangeRequest,
     UnsuspendUserRequest,
     UnsuspendUserResponse,
     UpdateAuthorizationRoleDescriptionRequest,
@@ -61,6 +65,7 @@ import { getAccountProfile } from './generated/account-profile/account-profile.j
 import { getAuthorizationAdministration } from './generated/authorization-administration/authorization-administration.js';
 import { getAuthorizationPolicy } from './generated/authorization-policy/authorization-policy.js';
 import { getAuthorizationRole } from './generated/authorization-role/authorization-role.js';
+import { getChangeConfirmation } from './generated/change-confirmation/change-confirmation.js';
 import { getTenantServiceClient } from './generated/tenant-service-client/tenant-service-client.js';
 import { getTenantS3 } from './generated/tenant-s3/tenant-s3.js';
 import { getTenantUser } from './generated/tenant-user/tenant-user.js';
@@ -142,6 +147,7 @@ export class CasClient extends ClientBase {
     private readonly authorizationAdministration: ReturnType<typeof getAuthorizationAdministration>;
     private readonly authorizationPolicy: ReturnType<typeof getAuthorizationPolicy>;
     private readonly authorizationRole: ReturnType<typeof getAuthorizationRole>;
+    private readonly changeConfirmation: ReturnType<typeof getChangeConfirmation>;
     private readonly tenantUser: ReturnType<typeof getTenantUser>;
     private readonly tenantS3: ReturnType<typeof getTenantS3>;
     private readonly tenantServiceClient: ReturnType<typeof getTenantServiceClient>;
@@ -152,6 +158,7 @@ export class CasClient extends ClientBase {
         this.authorizationAdministration = getAuthorizationAdministration();
         this.authorizationPolicy = getAuthorizationPolicy();
         this.authorizationRole = getAuthorizationRole();
+        this.changeConfirmation = getChangeConfirmation();
         this.tenantUser = getTenantUser();
         this.tenantS3 = getTenantS3();
         this.tenantServiceClient = getTenantServiceClient();
@@ -265,6 +272,77 @@ export class CasClient extends ClientBase {
     removeUser = (req: RemoveUserRequest, options?: CasRequestOptions): Promise<void> =>
         this.tenantUser
             .removeUser(req, createIdempotencyHeaders(), this.mutatorOptions(options))
+            .then(() => undefined);
+
+    // -- Owner changes ---------------------------------------------------------
+
+    /**
+     * Asks to make an active member of the caller's tenant an owner.
+     *
+     * Nothing changes until the caller, an active owner, confirms the returned change with
+     * {@link CasClient.confirmChange} within ten minutes. Show the person its `description` first.
+     * A member who is an owner already is refused (409), and so is an account with ten changes
+     * waiting (429).
+     *
+     * @see POST /api/AddTenantOwner
+     */
+    addTenantOwner = (
+        req: TenantOwnerChangeRequest,
+        options?: CasRequestOptions,
+    ): Promise<ChangeConfirmationResponse> =>
+        this.changeConfirmation.addTenantOwner(
+            req,
+            createIdempotencyHeaders(),
+            this.mutatorOptions(options),
+        );
+
+    /**
+     * Asks to make an owner of the caller's tenant a member with no roles.
+     *
+     * Nothing changes until the caller confirms the returned change with
+     * {@link CasClient.confirmChange} within ten minutes. The caller may name themselves, but the
+     * tenant's last active owner is refused (409).
+     *
+     * @see POST /api/RemoveTenantOwner
+     */
+    removeTenantOwner = (
+        req: TenantOwnerChangeRequest,
+        options?: CasRequestOptions,
+    ): Promise<ChangeConfirmationResponse> =>
+        this.changeConfirmation.removeTenantOwner(
+            req,
+            createIdempotencyHeaders(),
+            this.mutatorOptions(options),
+        );
+
+    /**
+     * Emails the caller's account a six-digit code that confirms one of its waiting changes.
+     *
+     * A change gets one code: asking again is refused (409), including when an automatic retry
+     * follows a send that failed; ask for the change again to get another. An account gets five
+     * such codes an hour and twenty a day (429), apart from its sign-in codes.
+     *
+     * @see POST /api/SendChangeCode
+     */
+    sendChangeCode = (req: SendChangeCodeRequest, options?: CasRequestOptions): Promise<void> =>
+        this.changeConfirmation
+            .sendChangeCode(req, createIdempotencyHeaders(), this.mutatorOptions(options))
+            .then(() => undefined);
+
+    /**
+     * Confirms one of the caller's waiting changes, and makes it, once.
+     *
+     * Send exactly one of `passkeyAnswer`, the browser's answer to the change's `passkeyRequest`
+     * as `PublicKeyCredential.toJSON()` gives it, and `code`, from {@link CasClient.sendChangeCode}.
+     * The request carries nothing about the change itself, so CAS makes exactly the change that
+     * was asked for. A proof that does not confirm it is refused (403); a wrong passkey answer, or
+     * the fifth wrong code, ends the change, which is then not found (404).
+     *
+     * @see POST /api/ConfirmChange
+     */
+    confirmChange = (req: ConfirmChangeRequest, options?: CasRequestOptions): Promise<void> =>
+        this.changeConfirmation
+            .confirmChange(req, createIdempotencyHeaders(), this.mutatorOptions(options))
             .then(() => undefined);
 
     // -- Tenant S3 -----------------------------------------------------------

@@ -19,6 +19,7 @@ from onenexus_cas_client import (
     AssignRoleRequest,
     AttachPolicyToRoleRequest,
     CasClient,
+    ConfirmChangeRequest,
     CreateAuthorizationRoleRequest,
     CreateServiceClientRequest,
     DeleteAuthorizationRoleRequest,
@@ -35,8 +36,10 @@ from onenexus_cas_client import (
     RemoveServiceClientKeyRequest,
     RemoveUserRequest,
     ResendUserInvitationRequest,
+    SendChangeCodeRequest,
     SuspendUserRequest,
     SuspendUserResponse,
+    TenantOwnerChangeRequest,
     UnsuspendUserRequest,
     UnsuspendUserResponse,
     UpdateAuthorizationRoleDescriptionRequest,
@@ -251,6 +254,38 @@ async def test_remove_user_and_list_my_tenants_route_through_kiota() -> None:
     assert tenants.tenants is not None
     assert [(str(t.tenant_id), t.display_name, t.is_owner) for t in tenants.tenants] == [
         (tenant_id, "Acme", True)
+    ]
+
+
+async def test_owner_change_methods_route_through_kiota() -> None:
+    captured: list[tuple[str, object]] = []
+    user_id = UUID("0193fabc-1234-7def-abcd-1234567890ab")
+    change_id = UUID("0193fabc-1234-7def-abcd-1234567890ae")
+    change = {
+        "changeId": str(change_id),
+        "description": "Make Bob an owner of Acme?",
+        "expiresAt": "2026-12-02T10:10:00Z",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append((request.url.path, json.loads(request.content)))
+        if request.url.path in ("/api/SendChangeCode", "/api/ConfirmChange"):
+            return httpx.Response(204)
+        return httpx.Response(200, json=change)
+
+    async with _client(httpx.MockTransport(handler)) as cas:
+        added = await cas.add_tenant_owner(TenantOwnerChangeRequest(user_id=user_id))
+        removed = await cas.remove_tenant_owner(TenantOwnerChangeRequest(user_id=user_id))
+        await cas.send_change_code(SendChangeCodeRequest(change_id=change_id))
+        await cas.confirm_change(ConfirmChangeRequest(change_id=change_id, code="035790"))
+
+    assert added.change_id == removed.change_id == change_id
+    assert added.description == "Make Bob an owner of Acme?"
+    assert captured == [
+        ("/api/AddTenantOwner", {"userId": str(user_id)}),
+        ("/api/RemoveTenantOwner", {"userId": str(user_id)}),
+        ("/api/SendChangeCode", {"changeId": str(change_id)}),
+        ("/api/ConfirmChange", {"changeId": str(change_id), "code": "035790"}),
     ]
 
 

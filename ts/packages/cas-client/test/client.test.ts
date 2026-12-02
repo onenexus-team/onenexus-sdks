@@ -435,6 +435,40 @@ describe('CasClient', () => {
             expect(observedBodies).toEqual([req, req, req, req]);
         });
 
+        it('binds owner-change methods to their generated RPC operations', async () => {
+            const changeId = '0193fabc-1234-7def-abcd-1234567890ae';
+            const userId = '0193fabc-1234-7def-abcd-1234567890af';
+            const change = {
+                changeId,
+                description: 'Make Bob an owner of Acme?',
+                expiresAt: '2026-12-02T10:10:00Z',
+            };
+            const observed: string[] = [];
+            const handle = (operation: string, reply: () => Response) =>
+                http.post(`${BASE_URL}/api/${operation}`, async ({ request }) => {
+                    observed.push(`${operation}:${JSON.stringify(await request.json())}`);
+                    return reply();
+                });
+            server.use(
+                handle('AddTenantOwner', () => HttpResponse.json(change)),
+                handle('RemoveTenantOwner', () => HttpResponse.json(change)),
+                handle('SendChangeCode', () => new HttpResponse(null, { status: 204 })),
+                handle('ConfirmChange', () => new HttpResponse(null, { status: 204 })),
+            );
+
+            const cas = new CasClient({ baseUrl: BASE_URL, credentials: staticCreds() });
+            expect(await cas.addTenantOwner({ userId })).toEqual(change);
+            expect(await cas.removeTenantOwner({ userId })).toEqual(change);
+            await expect(cas.sendChangeCode({ changeId })).resolves.toBeUndefined();
+            await expect(cas.confirmChange({ changeId, code: '035790' })).resolves.toBeUndefined();
+            expect(observed).toEqual([
+                `AddTenantOwner:{"userId":"${userId}"}`,
+                `RemoveTenantOwner:{"userId":"${userId}"}`,
+                `SendChangeCode:{"changeId":"${changeId}"}`,
+                `ConfirmChange:{"changeId":"${changeId}","code":"035790"}`,
+            ]);
+        });
+
         it('binds authorization policy methods to their generated RPC operations', async () => {
             const observedBodies = new Map<string, unknown>();
             const summary = {
