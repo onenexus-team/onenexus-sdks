@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections.abc import Iterable
 import hashlib
 import json
 import os
@@ -34,17 +35,53 @@ SEMVER_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
 def _origin(url: str) -> tuple[str, str | None, int | None]:
     parsed = urllib.parse.urlsplit(url)
-    return parsed.scheme.lower(), parsed.hostname, parsed.port
+    scheme = parsed.scheme.lower()
+    port = parsed.port
+    if port is None:
+        if scheme == "https":
+            port = 443
+        elif scheme == "http":
+            port = 80
+    return scheme, parsed.hostname, port
+
+
+def _require_https_url(url: str) -> None:
+    parsed = urllib.parse.urlsplit(url)
+    scheme, host, _ = _origin(url)
+    if (
+        scheme != "https"
+        or not host
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ValueError(f"insecure_download_url:{url}")
+
+
+def _download_headers(
+    download_url: str, configured_url: str, auth_headers: dict[str, str]
+) -> dict[str, str]:
+    _require_https_url(download_url)
+    if _origin(download_url) == _origin(configured_url):
+        return dict(auth_headers)
+    return {
+        key: value
+        for key, value in auth_headers.items()
+        if key.lower() != "authorization"
+    }
 
 
 class _SafeAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Strip Authorization headers when following redirects to a different origin."""
+    """Strip Authorization on cross-origin redirects and reject HTTPS downgrades."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
         if redirected is None:
             return None
-        if _origin(req.full_url) != _origin(redirected.full_url):
+        old_origin = _origin(req.full_url)
+        new_origin = _origin(redirected.full_url)
+        if old_origin[0] == "https" and new_origin[0] != "https":
+            raise urllib.error.URLError("insecure_redirect")
+        if old_origin != new_origin:
             for key in list(redirected.headers):
                 if key.lower() == "authorization":
                     del redirected.headers[key]
@@ -85,9 +122,57 @@ def _git(*args: str) -> str:
     ).stdout.strip()
 
 
-def check_version_history(version: str, remote_refs: str) -> None:
+def _github_headers(token: str) -> dict[str, str]:
+    if not token:
+        raise RuntimeError("missing_github_token")
+    return {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "onenexus-sdk-release",
+    }
+
+
+def _list_published_release_tags(
+    repo: str,
+    token: str,
+    http_get=_default_http_get,
+) -> list[str]:
+    headers = _github_headers(token)
+    tags: list[str] = []
+    page = 1
+    while True:
+        url = f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}"
+        try:
+            status, body = http_get(url, headers)
+        except Exception as exc:
+            raise RuntimeError(f"releases_list_failed:{exc}") from exc
+        if status != 200:
+            raise RuntimeError(f"releases_list_failed:http_{status}")
+        try:
+            items = json.loads(body.decode("utf-8"))
+        except Exception as exc:
+            raise RuntimeError(f"releases_list_failed:invalid_json:{exc}") from exc
+        if not isinstance(items, list):
+            raise RuntimeError("releases_list_failed:invalid_payload")
+        for item in items:
+            if not isinstance(item, dict) or item.get("draft", False):
+                continue
+            tag_name = item.get("tag_name")
+            if isinstance(tag_name, str):
+                tags.append(tag_name)
+        if len(items) < 100:
+            break
+        page += 1
+    return tags
+
+
+def check_version_history(
+    version: str,
+    remote_refs: str,
+    published_release_tags: Iterable[str] = (),
+) -> None:
     requested = _parse_semver(version)
-    self_ref = f"refs/tags/v{version}"
     for line in remote_refs.splitlines():
         parts = line.split()
         if len(parts) < 2:
@@ -99,10 +184,22 @@ def check_version_history(version: str, remote_refs: str) -> None:
                 raise ValueError(f"legacy_nexusai_version_conflict:{published}")
             if SEMVER_RE.fullmatch(published) and _parse_semver(published) >= requested:
                 raise ValueError(f"legacy_nexusai_version_conflict:{published}")
-        elif ref.startswith("refs/tags/v") and ref != self_ref:
-            published = ref.removeprefix("refs/tags/v")
-            if SEMVER_RE.fullmatch(published) and _parse_semver(published) > requested:
-                raise ValueError(f"newer_sdk_tag_exists:{published}")
+
+    for tag in published_release_tags:
+        if tag.startswith("nexusai-v"):
+            published = tag.removeprefix("nexusai-v")
+            if published == version:
+                raise ValueError(f"legacy_nexusai_version_conflict:{published}")
+            if SEMVER_RE.fullmatch(published) and _parse_semver(published) >= requested:
+                raise ValueError(f"legacy_nexusai_version_conflict:{published}")
+        elif tag.startswith("v"):
+            published = tag.removeprefix("v")
+            if SEMVER_RE.fullmatch(published):
+                pub_semver = _parse_semver(published)
+                if pub_semver == requested:
+                    raise ValueError(f"release_already_exists:{tag}")
+                if pub_semver > requested:
+                    raise ValueError(f"newer_sdk_release_exists:{published}")
 
 
 def check_release_absent(
@@ -111,16 +208,9 @@ def check_release_absent(
     token: str,
     http_get=_default_http_get,
 ) -> None:
-    if not token:
-        raise RuntimeError("missing_github_token")
+    headers = _github_headers(token)
     encoded_tag = urllib.parse.quote(tag, safe="")
     url = f"https://api.github.com/repos/{repo}/releases/tags/{encoded_tag}"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "onenexus-sdk-release",
-    }
     try:
         status, _ = http_get(url, headers)
     except Exception as exc:
@@ -137,15 +227,18 @@ def preflight(
     repo: str = DEFAULT_REPO,
     token: str | None = None,
     remote_refs: str | None = None,
+    published_release_tags: Iterable[str] | None = None,
     http_get=_default_http_get,
 ) -> None:
     _parse_semver(version)
     if remote_refs is None:
-        remote_refs = _git(
-            "ls-remote", "--refs", "origin", "refs/tags/v*", "refs/tags/nexusai-v*"
-        )
-    check_version_history(version, remote_refs)
+        remote_refs = _git("ls-remote", "--refs", "origin", "refs/tags/nexusai-v*")
     resolved_token = token if token is not None else os.environ.get("GH_TOKEN", "")
+    if published_release_tags is None:
+        published_release_tags = _list_published_release_tags(
+            repo, resolved_token, http_get=http_get
+        )
+    check_version_history(version, remote_refs, published_release_tags)
     check_release_absent(f"v{version}", repo, resolved_token, http_get=http_get)
     check_release_absent(f"nexusai-v{version}", repo, resolved_token, http_get=http_get)
 
@@ -198,6 +291,7 @@ def publish_npm(
     if not token:
         raise RuntimeError("missing_npm_token")
     registry = registry.rstrip("/")
+    _require_https_url(registry)
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
@@ -242,8 +336,9 @@ def publish_npm(
         tarball_url = dist.get("tarball")
         if not tarball_url:
             raise ValueError(f"npm_missing_tarball_url:{pkg_name}@{version}")
+        dl_headers = _download_headers(str(tarball_url), registry, headers)
         try:
-            dl_status, remote_bytes = http_get(tarball_url, headers)
+            dl_status, remote_bytes = http_get(str(tarball_url), dl_headers)
         except Exception as exc:
             raise RuntimeError(
                 f"npm_tarball_fetch_failed:{pkg_name}@{version}:{exc}"
@@ -259,7 +354,7 @@ def publish_npm(
 
 
 def _run_nuget_push(package: Path, source: str, token: str) -> None:
-    subprocess.run(
+    result = subprocess.run(
         [
             "dotnet",
             "nuget",
@@ -270,8 +365,12 @@ def _run_nuget_push(package: Path, source: str, token: str) -> None:
             "--source",
             source,
         ],
-        check=True,
+        check=False,
     )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"nuget_push_failed:{package.name}:exit_{result.returncode}"
+        )
 
 
 def _discover_nuget_base_url(
@@ -301,6 +400,7 @@ def publish_nuget(
     _parse_semver(version)
     if not token:
         raise RuntimeError("missing_nuget_token")
+    _require_https_url(source)
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
@@ -318,8 +418,9 @@ def publish_nuget(
         pkg_url = (
             f"{base_url}/{id_lower}/{version_lower}/{id_lower}.{version_lower}.nupkg"
         )
+        dl_headers = _download_headers(pkg_url, source, headers)
         try:
-            status, remote_bytes = http_get(pkg_url, headers)
+            status, remote_bytes = http_get(pkg_url, dl_headers)
         except Exception as exc:
             raise RuntimeError(f"nuget_lookup_failed:{name}@{version}:{exc}") from exc
 

@@ -65,27 +65,76 @@ class GoReleaseTests(unittest.TestCase):
 
     def test_publish_only_atomic_create_of_verified_source(self):
         path=release.build("0.3.4",self.out)
-        with patch.object(release,"preflight") as gate, patch.object(release,"git",return_value="c"*40), patch.object(release.subprocess,"run") as command:
+        with patch.object(release,"preflight",return_value=False) as gate, patch.object(release,"git",return_value="c"*40), patch.object(release.subprocess,"run") as command:
             release.publish("0.3.4",path)
-            gate.assert_called_once_with("0.3.4")
+            gate.assert_called_once_with("0.3.4", allow_existing_sha="c"*40)
             args=command.call_args.args[0]
             self.assertIn("POST",args)
             self.assertIn("ref=refs/tags/go/packages/observability/v0.3.4",args)
             self.assertIn("sha="+"c"*40,args)
             self.assertNotIn("--force",args)
 
+    def test_publish_accepts_existing_tag_at_exact_release_commit_on_retry(self):
+        path = release.build("0.3.4", self.out)
+        release_sha = "c" * 40
+        for ls_remote_output in [
+            f"{release_sha}\trefs/tags/go/packages/observability/v0.3.4",
+            "\n".join(
+                [
+                    f"{'d' * 40}\trefs/tags/go/packages/observability/v0.3.4",
+                    f"{release_sha}\trefs/tags/go/packages/observability/v0.3.4^{{}}",
+                ]
+            ),
+        ]:
+            with self.subTest(ls_remote_output=ls_remote_output):
+                with patch.object(
+                    release,
+                    "git",
+                    side_effect=[release_sha, release_sha, "", "", ls_remote_output],
+                ), patch.object(release.subprocess, "run") as command:
+                    release.publish("0.3.4", path)
+                    command.assert_not_called()
+
+    def test_publish_rejects_existing_tag_pointing_to_different_commit(self):
+        path = release.build("0.3.4", self.out)
+        release_sha = "c" * 40
+        other_sha = "e" * 40
+        with patch.object(
+            release,
+            "git",
+            side_effect=[
+                release_sha,
+                release_sha,
+                "",
+                "",
+                f"{other_sha}\trefs/tags/go/packages/observability/v0.3.4",
+            ],
+        ), patch.object(release.subprocess, "run") as command:
+            with self.assertRaisesRegex(ValueError, "go_module_tag_exists"):
+                release.publish("0.3.4", path)
+            command.assert_not_called()
+
+    def test_publish_verifies_archive_even_when_tag_matches_release_commit(self):
+        path = release.build("0.3.4", self.out)
+        (self.root / "go/packages/observability/package.go").write_text("tampered\n")
+        with patch.object(release, "git") as git_mock, patch.object(release.subprocess, "run") as command:
+            with self.assertRaisesRegex(ValueError, "source_mismatch"):
+                release.publish("0.3.4", path)
+            git_mock.assert_not_called()
+            command.assert_not_called()
+
     def test_go_tag_must_point_to_sdk_release_commit(self):
         path=release.build("0.3.4",self.out)
-        with patch.object(release,"preflight"), patch.object(release,"git",side_effect=["a"*40,"b"*40]), patch.object(release.subprocess,"run") as command:
+        with patch.object(release,"preflight",return_value=False), patch.object(release,"git",side_effect=["a"*40,"b"*40]), patch.object(release.subprocess,"run") as command:
             with self.assertRaisesRegex(ValueError,"match_sdk_release"): release.publish("0.3.4",path)
             command.assert_not_called()
 
     def test_failed_gate_or_racing_create_never_retries_or_deletes(self):
         path=release.build("0.3.4",self.out)
-        with patch.object(release,"preflight",side_effect=ValueError("occupied")), patch.object(release.subprocess,"run") as command:
+        with patch.object(release,"preflight",side_effect=ValueError("occupied")), patch.object(release,"git",return_value="c"*40), patch.object(release.subprocess,"run") as command:
             with self.assertRaises(ValueError): release.publish("0.3.4",path)
             command.assert_not_called()
-        with patch.object(release,"preflight"), patch.object(release,"git",return_value="c"*40), patch.object(release.subprocess,"run",side_effect=subprocess.CalledProcessError(1,["gh"])) as command:
+        with patch.object(release,"preflight",return_value=False), patch.object(release,"git",return_value="c"*40), patch.object(release.subprocess,"run",side_effect=subprocess.CalledProcessError(1,["gh"])) as command:
             with self.assertRaises(subprocess.CalledProcessError): release.publish("0.3.4",path)
             self.assertEqual(command.call_count,1)
 

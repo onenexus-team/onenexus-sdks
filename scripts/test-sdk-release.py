@@ -10,8 +10,11 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -157,29 +160,60 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "python_wheel_record_mismatch"):
             artifacts.verify("python", "0.4.0", self.root)
 
-    def test_preflight_rejects_legacy_nexusai_and_older_versions(self):
+    def test_preflight_uses_published_releases_and_legacy_nexusai_history(self):
         refs = "\n".join(
             [
                 "aaa refs/tags/v0.18.0",
                 "bbb refs/tags/v0.19.0",
                 "ccc refs/tags/nexusai-v1.0.0",
                 "ddd refs/tags/nexusai-v1.1.1",
+                "eee refs/tags/v2.0.0",
             ]
         )
-        with self.assertRaisesRegex(ValueError, "newer_sdk_tag_exists:0.19.0"):
-            release_ops.check_version_history("0.18.0", refs)
+        published_releases = ["v0.18.0", "v0.19.0", "nexusai-v1.1.1"]
 
-        for bad in ["0.19.0", "0.20.0", "1.0.0", "1.1.0", "1.1.1"]:
+        for bad in ["0.18.0", "0.19.0", "0.20.0", "1.0.0", "1.1.0", "1.1.1"]:
             with self.subTest(version=bad):
                 with self.assertRaisesRegex(ValueError, "legacy_nexusai_version_conflict"):
-                    release_ops.check_version_history(bad, refs)
+                    release_ops.check_version_history(bad, refs, published_releases)
 
-        refs_with_newer_sdk = refs + "\neee refs/tags/v1.3.0"
-        with self.assertRaisesRegex(ValueError, "newer_sdk_tag_exists:1.3.0"):
-            release_ops.check_version_history("1.2.0", refs_with_newer_sdk)
+        # An unpublished v2.0.0 tag must NOT block a valid v1.2.1 release.
+        release_ops.check_version_history("1.2.1", refs, published_releases)
 
-        # Pushing v1.2.0 itself is allowed when it is strictly newer than all prior tags.
-        release_ops.check_version_history("1.2.0", refs + "\nfff refs/tags/v1.2.0")
+        # A published unified release newer than requested MUST still block it.
+        with self.assertRaisesRegex(ValueError, "newer_sdk_release_exists:1.3.0"):
+            release_ops.check_version_history(
+                "1.2.1", refs, [*published_releases, "v1.3.0"]
+            )
+
+        # End-to-end preflight ignores draft releases and unpublished tags, and fails closed on API error.
+        def fake_get(url, _headers):
+            if "/releases?" in url:
+                return 200, json.dumps(
+                    [
+                        {"tag_name": "v2.0.0", "draft": True},
+                        {"tag_name": "v1.2.0", "draft": False},
+                        {"tag_name": "nexusai-v1.1.1", "draft": False},
+                    ]
+                ).encode()
+            return 404, b"{}"
+
+        release_ops.preflight(
+            "1.2.1",
+            repo="org/repo",
+            token="tok",
+            remote_refs=refs,
+            http_get=fake_get,
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "releases_list_failed:http_500"):
+            release_ops.preflight(
+                "1.2.1",
+                repo="org/repo",
+                token="tok",
+                remote_refs=refs,
+                http_get=lambda _u, _h: (500, b""),
+            )
 
     def test_release_absence_check_requires_confirmed_404(self):
         release_ops.check_release_absent(
@@ -229,7 +263,10 @@ class ReleaseTests(unittest.TestCase):
             }
         ).encode()
 
-        def fake_get(url, _headers):
+        seen_headers = {}
+
+        def fake_get(url, headers):
+            seen_headers[url] = dict(headers)
             if url.endswith("%2Fsdk-core"):
                 return 200, sdk_core_meta
             if url == "https://npm.pkg.github.com/download/sdk-core.tgz":
@@ -256,6 +293,12 @@ class ReleaseTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
+            seen_headers["https://npm.pkg.github.com/download/sdk-core.tgz"].get(
+                "Authorization"
+            ),
+            "Bearer tok",
+        )
+        self.assertEqual(
             published,
             [
                 "onenexus-team-cas-client-1.2.0.tgz",
@@ -265,10 +308,10 @@ class ReleaseTests(unittest.TestCase):
         )
 
         # Mismatched remote tarball bytes must fail closed.
-        def tampered_get(url, _headers):
+        def tampered_get(url, headers):
             if url == "https://npm.pkg.github.com/download/sdk-core.tgz":
                 return 200, b"different-bytes"
-            return fake_get(url, _headers)
+            return fake_get(url, headers)
 
         with self.assertRaisesRegex(ValueError, "npm_artifact_mismatch"):
             release_ops.publish_npm(
@@ -278,6 +321,72 @@ class ReleaseTests(unittest.TestCase):
                 http_get=tampered_get,
                 publisher=lambda *_args: None,
             )
+
+    def test_npm_download_credentials_scoped_to_registry_origin_and_https(self):
+        version = "1.2.0"
+        for name in release_ops.NPM_PACKAGES:
+            (self.root / f"onenexus-team-{name}-{version}.tgz").write_bytes(
+                f"tarball-{name}-{version}".encode()
+            )
+        sdk_core_data = (self.root / f"onenexus-team-sdk-core-{version}.tgz").read_bytes()
+
+        def meta_for(tarball_url: str) -> bytes:
+            return json.dumps(
+                {
+                    "versions": {
+                        version: {
+                            "dist": {
+                                "shasum": hashlib.sha1(sdk_core_data).hexdigest(),
+                                "integrity": "sha512-"
+                                + base64.b64encode(
+                                    hashlib.sha512(sdk_core_data).digest()
+                                ).decode(),
+                                "tarball": tarball_url,
+                            }
+                        }
+                    }
+                }
+            ).encode()
+
+        external_url = "https://cdn.example.net/downloads/sdk-core.tgz"
+        captured = {}
+
+        def external_get(url, headers):
+            captured[url] = dict(headers)
+            if url.endswith("%2Fsdk-core"):
+                return 200, meta_for(external_url)
+            if url == external_url:
+                return 200, sdk_core_data
+            return 404, b"{}"
+
+        release_ops.publish_npm(
+            version,
+            self.root,
+            token="secret-npm-tok",
+            http_get=external_get,
+            publisher=lambda *_args: None,
+        )
+        self.assertNotIn("Authorization", captured[external_url])
+
+        # Plain HTTP download URLs must be rejected before any request is sent.
+        insecure_url = "http://npm.pkg.github.com/download/sdk-core.tgz"
+        requested_urls = []
+
+        def insecure_get(url, headers):
+            requested_urls.append(url)
+            if url.endswith("%2Fsdk-core"):
+                return 200, meta_for(insecure_url)
+            return 404, b"{}"
+
+        with self.assertRaisesRegex(ValueError, "insecure_download_url"):
+            release_ops.publish_npm(
+                version,
+                self.root,
+                token="secret-npm-tok",
+                http_get=insecure_get,
+                publisher=lambda *_args: None,
+            )
+        self.assertNotIn(insecure_url, requested_urls)
 
     def test_resumable_nuget_publish_verifies_existing_and_publishes_missing(self):
         version = "1.2.0"
@@ -339,6 +448,93 @@ class ReleaseTests(unittest.TestCase):
                 publisher=lambda *_args: None,
             )
 
+    def test_nuget_download_credentials_scoped_to_source_origin_and_https(self):
+        version = "1.2.0"
+        for name in release_ops.NUGET_PACKAGES:
+            (self.root / f"{name}.{version}.nupkg").write_bytes(
+                f"nupkg-{name}-{version}".encode()
+            )
+        core_bytes = (self.root / f"OneNexus.Sdk.Core.{version}.nupkg").read_bytes()
+
+        external_base = "https://packages-cdn.example.net/v3-flatcontainer/"
+        external_index = json.dumps(
+            {
+                "resources": [
+                    {
+                        "@id": external_base,
+                        "@type": "PackageBaseAddress/3.0.0",
+                    }
+                ]
+            }
+        ).encode()
+        captured = {}
+
+        def external_get(url, headers):
+            captured[url] = dict(headers)
+            if url.endswith("/index.json"):
+                return 200, external_index
+            if url.endswith("/onenexus.sdk.core/1.2.0/onenexus.sdk.core.1.2.0.nupkg"):
+                return 200, core_bytes
+            return 404, b""
+
+        release_ops.publish_nuget(
+            version,
+            self.root,
+            token="secret-nuget-tok",
+            http_get=external_get,
+            publisher=lambda *_args: None,
+        )
+        self.assertEqual(
+            captured[release_ops.DEFAULT_NUGET_SOURCE].get("Authorization"),
+            "Bearer secret-nuget-tok",
+        )
+        core_url = (
+            f"{external_base}onenexus.sdk.core/1.2.0/onenexus.sdk.core.1.2.0.nupkg"
+        )
+        self.assertNotIn("Authorization", captured[core_url])
+
+        # Plain HTTP PackageBaseAddress must be rejected before any GET.
+        insecure_index = json.dumps(
+            {
+                "resources": [
+                    {
+                        "@id": "http://nuget.pkg.github.com/onenexus-team/download/",
+                        "@type": "PackageBaseAddress/3.0.0",
+                    }
+                ]
+            }
+        ).encode()
+        seen = []
+
+        def insecure_get(url, _headers):
+            seen.append(url)
+            if url.endswith("/index.json"):
+                return 200, insecure_index
+            return 404, b""
+
+        with self.assertRaisesRegex(ValueError, "insecure_download_url"):
+            release_ops.publish_nuget(
+                version,
+                self.root,
+                token="secret-nuget-tok",
+                http_get=insecure_get,
+                publisher=lambda *_args: None,
+            )
+        self.assertEqual(seen, [release_ops.DEFAULT_NUGET_SOURCE])
+
+    def test_nuget_push_failure_omits_api_key_from_diagnostics(self):
+        pkg = self.root / "OneNexus.Sdk.Core.1.2.0.nupkg"
+        pkg.write_bytes(b"pkg")
+        secret = "super-secret-nuget-api-key"
+        failed = subprocess.CompletedProcess(args=["dotnet"], returncode=1)
+        with patch.object(release_ops.subprocess, "run", return_value=failed):
+            with self.assertRaises(RuntimeError) as ctx:
+                release_ops._run_nuget_push(pkg, release_ops.DEFAULT_NUGET_SOURCE, secret)
+        message = str(ctx.exception)
+        self.assertIn("OneNexus.Sdk.Core.1.2.0.nupkg", message)
+        self.assertIn("exit_1", message)
+        self.assertNotIn(secret, message)
+
     def test_redirect_handler_strips_authorization_on_cross_origin_redirect(self):
         handler = release_ops._SafeAuthRedirectHandler()
         req = urllib.request.Request(
@@ -365,6 +561,16 @@ class ReleaseTests(unittest.TestCase):
             "https://nuget.pkg.github.com/onenexus-team/download/other.nupkg",
         )
         self.assertEqual(same.headers.get("Authorization"), "Bearer secret-token")
+
+        with self.assertRaises(urllib.error.URLError):
+            handler.redirect_request(
+                req,
+                None,
+                302,
+                "Found",
+                {},
+                "http://nuget.pkg.github.com/onenexus-team/download/other.nupkg",
+            )
 
     def test_nuget_dependencies_distinguish_core_from_external_libraries(self):
         version = "9.9.9"
