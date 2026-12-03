@@ -3,7 +3,7 @@ using System.Runtime.Serialization;
 using System;
 namespace OneNexus.Sdk.Cas.Models
 {
-    /// <summary>The member&apos;s lifecycle state after the operation.</summary>
+    /// <summary>The user&apos;s lifecycle state. Only `Active` users can sign in orbe authorized.</summary>
     [global::System.CodeDom.Compiler.GeneratedCode("Kiota", "1.0.0")]
     public enum UserLifecycleState
     {

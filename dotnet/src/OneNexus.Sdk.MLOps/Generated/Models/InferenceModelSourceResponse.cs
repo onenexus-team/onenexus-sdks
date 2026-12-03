@@ -57,7 +57,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public static global::OneNexus.Sdk.MLOps.Models.InferenceModelSourceResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
-            if (parseNode.GetChildNode("source")?.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceModelSourceResponse_source>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Source'.");
+            if (parseNode.GetChildNode("source") is not { } __enumNode_0 || __enumNode_0.GetStringValue() is not ("huggingface" or "platform") || __enumNode_0.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceModelSourceResponse_source>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Source'.");
             return new global::OneNexus.Sdk.MLOps.Models.InferenceModelSourceResponse();
         }
         /// <summary>
@@ -71,7 +71,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "huggingface_id", n => { HuggingfaceId = n.GetStringValue(); } },
                 { "model", n => { Model = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.InferenceResourceReference>(global::OneNexus.Sdk.MLOps.Models.InferenceResourceReference.CreateFromDiscriminatorValue); } },
                 { "model_version", n => { ModelVersion = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.InferenceResourceReference>(global::OneNexus.Sdk.MLOps.Models.InferenceResourceReference.CreateFromDiscriminatorValue); } },
-                { "source", n => { Source = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceModelSourceResponse_source>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Source'."); } },
+                { "source", n => { Source = n.GetStringValue() is ("huggingface" or "platform") && n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceModelSourceResponse_source>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Source'."); } },
             };
         }
         /// <summary>

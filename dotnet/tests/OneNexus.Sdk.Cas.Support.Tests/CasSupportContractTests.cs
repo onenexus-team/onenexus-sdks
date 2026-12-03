@@ -62,6 +62,10 @@ public sealed class CasSupportContractTests
     [DataRow("""{"data":{"tenantId":"0193fabc-1234-7def-abcd-1234567890aa","displayName":"Acme Inc","status":null,"createdAt":"2026-05-13T10:00:00Z"}}""", DisplayName = "Explicit null enum")]
     [DataRow("""{"data":{"tenantId":"0193fabc-1234-7def-abcd-1234567890aa","displayName":"Acme Inc","createdAt":"2026-05-13T10:00:00Z"}}""", DisplayName = "Omitted required enum")]
     [DataRow("""{"data":{"tenantId":"0193fabc-1234-7def-abcd-1234567890aa","displayName":"Acme Inc","status":"98","createdAt":"2026-05-13T10:00:00Z"}}""", DisplayName = "Unnamed numeric enum string")]
+    [DataRow("""{"data":{"tenantId":"0193fabc-1234-7def-abcd-1234567890aa","displayName":"Acme Inc","status":"0","createdAt":"2026-05-13T10:00:00Z"}}""", DisplayName = "Numeric zero string")]
+    [DataRow("""{"data":{"tenantId":"0193fabc-1234-7def-abcd-1234567890aa","displayName":"Acme Inc","status":0,"createdAt":"2026-05-13T10:00:00Z"}}""", DisplayName = "JSON integer enum value")]
+    [DataRow("""{"data":{"tenantId":"0193fabc-1234-7def-abcd-1234567890aa","displayName":"Acme Inc","status":"Suspended, Provisioning","createdAt":"2026-05-13T10:00:00Z"}}""", DisplayName = "Comma-combined flag list")]
+    [DataRow("""{"data":{"tenantId":"0193fabc-1234-7def-abcd-1234567890aa","displayName":"Acme Inc","status":"active","createdAt":"2026-05-13T10:00:00Z"}}""", DisplayName = "Wrong-case wire string")]
     public async Task RejectsInvalidOrMissingRequiredEnumValue(string payload)
     {
         using var http = new HttpClient(new TestHandler((_, _) => Task.FromResult(TestHandler.Json(payload))));
@@ -78,6 +82,8 @@ public sealed class CasSupportContractTests
     [TestMethod]
     [DataRow("Active", TenantStatus.Active)]
     [DataRow("Suspended", TenantStatus.Suspended)]
+    [DataRow("Provisioning", TenantStatus.Provisioning)]
+    [DataRow("Deleted", TenantStatus.Deleted)]
     public async Task AcceptsDefinedRequiredEnumValues(string wireStatus, TenantStatus expected)
     {
         string payload = $$$"""{"data":{"tenantId":"0193fabc-1234-7def-abcd-1234567890aa","displayName":"Acme Inc","status":"{{{wireStatus}}}","createdAt":"2026-05-13T10:00:00Z"}}""";

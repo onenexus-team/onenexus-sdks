@@ -61,7 +61,7 @@ namespace OneNexus.Sdk.Cas.Support.Models
         public static global::OneNexus.Sdk.Cas.Support.Models.PlatformUserSummary CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
-            if (parseNode.GetChildNode("status")?.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserLifecycleState>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
+            if (parseNode.GetChildNode("status") is not { } __enumNode_0 || __enumNode_0.GetStringValue() is not ("PendingActivation" or "Invited" or "Provisioned" or "Active" or "Suspended" or "Deprovisioned" or "Deleted") || __enumNode_0.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserLifecycleState>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
             return new global::OneNexus.Sdk.Cas.Support.Models.PlatformUserSummary();
         }
         /// <summary>
@@ -74,7 +74,7 @@ namespace OneNexus.Sdk.Cas.Support.Models
             {
                 { "displayName", n => { if (n.GetStringValue() is { } v) DisplayName = v; } },
                 { "email", n => { if (n.GetStringValue() is { } v) Email = v; } },
-                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserLifecycleState>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
+                { "status", n => { Status = n.GetStringValue() is ("PendingActivation" or "Invited" or "Provisioned" or "Active" or "Suspended" or "Deprovisioned" or "Deleted") && n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserLifecycleState>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "tenantId", n => { if (n.GetGuidValue() is { } v) TenantId = v; } },
                 { "tenantName", n => { if (n.GetStringValue() is { } v) TenantName = v; } },
                 { "userId", n => { if (n.GetGuidValue() is { } v) UserId = v; } },

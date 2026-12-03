@@ -20,9 +20,10 @@
 //                 files with `// @ts-nocheck` so `exactOptionalPropertyTypes`
 //                 stays strict.
 //   - csharp:     makes required non-nullable properties non-nullable in
-//                 `Models/*.cs`, validates required enum presence and defined
-//                 membership in `CreateFromDiscriminatorValue` and
-//                 `GetFieldDeserializers()`, and updates deserializer lambdas safely.
+//                 `Models/*.cs`, validates required enum presence, exact schema
+//                 wire string membership, and defined enum membership in
+//                 `CreateFromDiscriminatorValue` and `GetFieldDeserializers()`,
+//                 and updates deserializer lambdas safely.
 //   - python:     switches dataclasses with required fields to `kw_only=True`,
 //                 removes `Optional[...]` / `= None` on required fields, and
 //                 updates `create_from_discriminator_value` to initialize defaults
@@ -100,7 +101,11 @@ return rootCommand.Parse(args).Invoke();
 // Shared OpenAPI 3.0 / 3.1 schema catalog
 // ============================================================================
 
-internal readonly record struct PropertyConstraint(bool IsRequired, bool IsNullable, bool AcceptsNumericString);
+internal readonly record struct PropertyConstraint(
+    bool IsRequired,
+    bool IsNullable,
+    bool AcceptsNumericString,
+    IReadOnlyList<string>? EnumWireValues);
 
 internal sealed record SchemaInfo(IReadOnlyDictionary<string, PropertyConstraint> Properties, bool IsRequestModel);
 
@@ -223,7 +228,8 @@ internal sealed class OpenApiSchemaCatalog
             props[wireName] = new PropertyConstraint(
                 IsRequired: required.Contains(wireName),
                 IsNullable: IsNullable(propSchema, visited: new HashSet<string>(StringComparer.Ordinal)),
-                AcceptsNumericString: AcceptsNumericString(propSchema, visited: new HashSet<string>(StringComparer.Ordinal)));
+                AcceptsNumericString: AcceptsNumericString(propSchema, visited: new HashSet<string>(StringComparer.Ordinal)),
+                EnumWireValues: ExtractEnumWireValues(propSchema, visited: new HashSet<string>(StringComparer.Ordinal)));
         }
 
         var info = new SchemaInfo(props, _requestSchemas.Contains(className));
@@ -399,6 +405,61 @@ internal sealed class OpenApiSchemaCatalog
         }
 
         return false;
+    }
+
+    private IReadOnlyList<string>? ExtractEnumWireValues(JsonElement schema, HashSet<string> visited)
+    {
+        if (schema.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        if (schema.TryGetProperty("enum", out var enumProp) && enumProp.ValueKind == JsonValueKind.Array)
+        {
+            var values = new List<string>();
+            foreach (var item in enumProp.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && item.GetString() is { } wireValue)
+                {
+                    values.Add(wireValue);
+                }
+            }
+            return values.Count > 0 ? values : null;
+        }
+
+        if (schema.TryGetProperty("$ref", out var refProp)
+            && refProp.ValueKind == JsonValueKind.String
+            && refProp.GetString() is { } refStr
+            && refStr.StartsWith("#/components/schemas/", StringComparison.Ordinal))
+        {
+            var refName = refStr["#/components/schemas/".Length..];
+            if (visited.Add(refName) && _rawSchemas.TryGetValue(refName, out var target))
+            {
+                return ExtractEnumWireValues(target, visited);
+            }
+            return null;
+        }
+
+        foreach (var combinator in new[] { "allOf", "anyOf", "oneOf" })
+        {
+            if (schema.TryGetProperty(combinator, out var branches) && branches.ValueKind == JsonValueKind.Array)
+            {
+                var merged = new List<string>();
+                foreach (var branch in branches.EnumerateArray())
+                {
+                    if (ExtractEnumWireValues(branch, visited) is { } branchValues)
+                    {
+                        merged.AddRange(branchValues);
+                    }
+                }
+                if (merged.Count > 0)
+                {
+                    return merged.Distinct(StringComparer.Ordinal).ToList();
+                }
+            }
+        }
+
+        return null;
     }
 
     private static string NormalizeKey(string name)
@@ -796,7 +857,7 @@ internal static class CSharpProcessor
         braceDepth = 0;
         inTopClass = false;
         var tightenedProps = new HashSet<string>(StringComparer.Ordinal);
-        var requiredEnums = new List<(string WireName, string CsProp, string EnumType)>();
+        var requiredEnums = new List<(string WireName, string CsProp, string EnumType, IReadOnlyList<string>? WireValues)>();
         var discriminatorNullCheckIdx = -1;
 
         for (var idx = 0; idx < lines.Count; idx++)
@@ -861,9 +922,15 @@ internal static class CSharpProcessor
                         if (enumMatch.Success)
                         {
                             var enumType = enumMatch.Groups[1].Value;
-                            requiredEnums.Add((wireName, csProp, enumType));
+                            var wireValues = schemaInfo.Properties.TryGetValue(wireName, out var enumConstraint)
+                                ? enumConstraint.EnumWireValues
+                                : null;
+                            requiredEnums.Add((wireName, csProp, enumType, wireValues));
+                            var wireCheck = wireValues is { Count: > 0 }
+                                ? $"n.GetStringValue() is {FormatCSharpStringPattern(wireValues)} && "
+                                : "";
                             lines[idx] =
-                                $"{dm.Groups[1].Value}{csProp} = {rhs} is {{ }} v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException(\"Unrecognized or null value for required enum property '{csProp}'.\"){dm.Groups[6].Value}";
+                                $"{dm.Groups[1].Value}{csProp} = {wireCheck}{rhs} is {{ }} v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException(\"Unrecognized or null value for required enum property '{csProp}'.\"){dm.Groups[6].Value}";
                         }
                         else
                         {
@@ -877,18 +944,23 @@ internal static class CSharpProcessor
             braceDepth += CountBraceDelta(line);
         }
 
-        // Validate presence and defined membership for required enum properties inside
-        // CreateFromDiscriminatorValue so missing or null JSON properties cannot silently
-        // fall back to CLR default(TEnum) when Kiota skips the field setter.
+        // Validate presence, exact schema wire string, and defined enum membership for required
+        // enum properties inside CreateFromDiscriminatorValue so missing, null, numeric ("0"),
+        // or comma-combined ("Suspended, Provisioning") wire values cannot slip through
+        // Enum.TryParse or fall back to CLR default(TEnum).
         if (requiredEnums.Count > 0 && discriminatorNullCheckIdx >= 0)
         {
             var indent = new string(lines[discriminatorNullCheckIdx].TakeWhile(char.IsWhiteSpace).ToArray());
             var guardLines = new List<string>(requiredEnums.Count);
             for (var enumIdx = 0; enumIdx < requiredEnums.Count; enumIdx++)
             {
-                var (wireName, csProp, enumType) = requiredEnums[enumIdx];
+                var (wireName, csProp, enumType, wireValues) = requiredEnums[enumIdx];
+                var nodeVar = $"__enumNode_{enumIdx}";
+                var wireGuard = wireValues is { Count: > 0 }
+                    ? $" || {nodeVar}.GetStringValue() is not {FormatCSharpStringPattern(wireValues)}"
+                    : "";
                 guardLines.Add(
-                    $"{indent}if (parseNode.GetChildNode(\"{wireName}\")?.GetEnumValue<{enumType}>() is not {{ }} __enum_{enumIdx} || !global::System.Enum.IsDefined(__enum_{enumIdx})) throw new global::System.InvalidOperationException(\"Missing, null, or unrecognized value for required enum property '{csProp}'.\");");
+                    $"{indent}if (parseNode.GetChildNode(\"{wireName}\") is not {{ }} {nodeVar}{wireGuard} || {nodeVar}.GetEnumValue<{enumType}>() is not {{ }} __enum_{enumIdx} || !global::System.Enum.IsDefined(__enum_{enumIdx})) throw new global::System.InvalidOperationException(\"Missing, null, or unrecognized value for required enum property '{csProp}'.\");");
             }
             lines.InsertRange(discriminatorNullCheckIdx + 1, guardLines);
             modified = true;
@@ -911,6 +983,34 @@ internal static class CSharpProcessor
         }
 
         File.WriteAllText(filePath, result, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    private static string FormatCSharpStringPattern(IReadOnlyList<string> wireValues)
+    {
+        var literals = wireValues.Select(EscapeCSharpStringLiteral).ToList();
+        return literals.Count == 1
+            ? literals[0]
+            : "(" + string.Join(" or ", literals) + ")";
+    }
+
+    private static string EscapeCSharpStringLiteral(string value)
+    {
+        var sb = new StringBuilder(value.Length + 2);
+        sb.Append('"');
+        foreach (var ch in value)
+        {
+            switch (ch)
+            {
+                case '\\': sb.Append(@"\\"); break;
+                case '"': sb.Append(@"\"""); break;
+                case '\r': sb.Append(@"\r"); break;
+                case '\n': sb.Append(@"\n"); break;
+                case '\t': sb.Append(@"\t"); break;
+                default: sb.Append(ch); break;
+            }
+        }
+        sb.Append('"');
+        return sb.ToString();
     }
 
     private static int CountBraceDelta(string line)

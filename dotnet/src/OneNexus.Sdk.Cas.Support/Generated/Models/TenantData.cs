@@ -36,7 +36,7 @@ namespace OneNexus.Sdk.Cas.Support.Models
         public static global::OneNexus.Sdk.Cas.Support.Models.TenantData CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
-            if (parseNode.GetChildNode("status")?.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.TenantStatus>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
+            if (parseNode.GetChildNode("status") is not { } __enumNode_0 || __enumNode_0.GetStringValue() is not ("Active" or "Suspended" or "Provisioning" or "Deleted") || __enumNode_0.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.TenantStatus>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
             return new global::OneNexus.Sdk.Cas.Support.Models.TenantData();
         }
         /// <summary>
@@ -49,7 +49,7 @@ namespace OneNexus.Sdk.Cas.Support.Models
             {
                 { "createdAt", n => { if (n.GetDateTimeOffsetValue() is { } v) CreatedAt = v; } },
                 { "displayName", n => { if (n.GetStringValue() is { } v) DisplayName = v; } },
-                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.TenantStatus>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
+                { "status", n => { Status = n.GetStringValue() is ("Active" or "Suspended" or "Provisioning" or "Deleted") && n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.TenantStatus>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "tenantId", n => { if (n.GetGuidValue() is { } v) TenantId = v; } },
             };
         }

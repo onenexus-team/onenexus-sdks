@@ -1,11 +1,16 @@
 import {
     type AdditionalDataHolder,
+    createUntypedObject,
+    createUntypedString,
     HttpMethod,
+    type ModelSerializerFunction,
     type Parsable,
     type ParseNode,
     RequestInformation,
     type RequestOption,
     type SerializationWriter,
+    serializeUntypedNode,
+    type UntypedNode,
 } from '@microsoft/kiota-abstractions';
 import type { Middleware } from '@microsoft/kiota-http-fetchlibrary';
 import { http, HttpResponse } from 'msw';
@@ -181,6 +186,41 @@ describe('createKiotaAdapter', () => {
         expect(observedAuth).toEqual(['Bearer at-initial', 'Bearer at-initial']);
         expect(credentials.resolveSpy).toHaveBeenCalledTimes(2);
         expect(credentials.resolveSpy).toHaveBeenCalledWith(context, expect.any(AbortSignal));
+    });
+
+    it('preserves Kiota UntypedNode request bodies when serializeUntypedNode is supplied', async () => {
+        const context = testContext();
+        const credentials = makeCredentials(token('untyped'));
+        const observedBodies: unknown[] = [];
+
+        server.use(
+            http.post(`${BASE_URL}/api/Untyped`, async ({ request }) => {
+                observedBodies.push(await request.json());
+                return HttpResponse.json({ ok: true });
+            }),
+        );
+
+        const adapter = createKiotaAdapter({ baseUrl: BASE_URL, credentials, context });
+        const untypedSerializer = serializeUntypedNode as unknown as ModelSerializerFunction<UntypedNode>;
+
+        const req = new RequestInformation(HttpMethod.POST, '{+baseurl}/api/Untyped');
+        req.setContentFromParsable<UntypedNode>(
+            adapter,
+            'application/json',
+            createUntypedObject({
+                region: createUntypedString('west'),
+                getValue: createUntypedString('monthly'),
+            }),
+            untypedSerializer,
+        );
+        const res = await adapter.send<PingPayload>(
+            req,
+            createPingPayloadFromDiscriminatorValue,
+            undefined,
+        );
+
+        expect(res).toEqual({ ok: true });
+        expect(observedBodies).toEqual([{ region: 'west', getValue: 'monthly' }]);
     });
 
     it('preserves explicit JSON nulls on nested objects and scalars and parses numeric strings', async () => {
@@ -844,14 +884,17 @@ describe('createKiotaAdapter', () => {
 describe('PlatformJsonSerializationWriter & PlatformJsonParseNode', () => {
     it('escapes arbitrary property keys, handles getValue plain objects, and writes numeric strings cleanly', () => {
         const writer = new PlatformJsonSerializationWriter();
+        const untypedSerializer = serializeUntypedNode as unknown as ModelSerializerFunction<UntypedNode>;
         const plainContext: Record<string, unknown> = {
             getValue: 'monthly',
             'quote"key': 'ok',
             '': 'empty',
         };
+        const wrappedContext = toUntypedNode(plainContext);
         writer.writeObjectValue(undefined, { context: plainContext }, (w) => {
             w.writeObjectValue('context', plainContext);
-            w.writeObjectValue('wrapped', toUntypedNode(plainContext));
+            w.writeObjectValue('wrapped', wrappedContext);
+            w.writeObjectValue('wrappedWithSerializer', wrappedContext, untypedSerializer);
             w.writeNumberValue('limit', '20' as unknown as number);
             w.writeAdditionalData({ 'a"b\\c': true, '': 1 });
         });
@@ -863,6 +906,7 @@ describe('PlatformJsonSerializationWriter & PlatformJsonParseNode', () => {
         expect(parsed).toEqual({
             context: { getValue: 'monthly', 'quote"key': 'ok', '': 'empty' },
             wrapped: { getValue: 'monthly', 'quote"key': 'ok', '': 'empty' },
+            wrappedWithSerializer: { getValue: 'monthly', 'quote"key': 'ok', '': 'empty' },
             limit: '20',
             'a"b\\c': true,
             '': 1,

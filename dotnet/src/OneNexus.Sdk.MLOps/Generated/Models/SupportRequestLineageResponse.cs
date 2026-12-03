@@ -62,7 +62,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public static global::OneNexus.Sdk.MLOps.Models.SupportRequestLineageResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
-            if (parseNode.GetChildNode("status")?.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.SupportRequestLineageResponse_status>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
+            if (parseNode.GetChildNode("status") is not { } __enumNode_0 || __enumNode_0.GetStringValue() is not ("PLATFORM_ATTEMPTS_FOUND" or "PLATFORM_NOT_OBSERVED") || __enumNode_0.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.SupportRequestLineageResponse_status>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
             return new global::OneNexus.Sdk.MLOps.Models.SupportRequestLineageResponse();
         }
         /// <summary>
@@ -77,7 +77,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "coverage", n => { Coverage = n.GetStringValue(); } },
                 { "next_cursor", n => { NextCursor = n.GetStringValue(); } },
                 { "retention_days", n => { RetentionDays = n.GetIntValue(); } },
-                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.SupportRequestLineageResponse_status>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
+                { "status", n => { Status = n.GetStringValue() is ("PLATFORM_ATTEMPTS_FOUND" or "PLATFORM_NOT_OBSERVED") && n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.SupportRequestLineageResponse_status>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
             };
         }
         /// <summary>

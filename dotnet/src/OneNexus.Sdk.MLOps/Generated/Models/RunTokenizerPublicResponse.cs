@@ -59,7 +59,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public static global::OneNexus.Sdk.MLOps.Models.RunTokenizerPublicResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
-            if (parseNode.GetChildNode("status")?.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunTokenizerStatus>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
+            if (parseNode.GetChildNode("status") is not { } __enumNode_0 || __enumNode_0.GetStringValue() is not ("UPLOADING" or "FINALIZING" or "FINALIZED" or "READY" or "FAILED" or "UPLOAD_FAILING" or "UPLOAD_FAILED" or "UPLOAD_CANCELING" or "UPLOAD_CANCELED" or "DELETING" or "DELETED" or "DELETE_FAILED") || __enumNode_0.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunTokenizerStatus>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
             return new global::OneNexus.Sdk.MLOps.Models.RunTokenizerPublicResponse();
         }
         /// <summary>
@@ -75,7 +75,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "id", n => { if (n.GetGuidValue() is { } v) Id = v; } },
                 { "message_code", n => { if (n.GetStringValue() is { } v) MessageCode = v; } },
                 { "size_bytes", n => { if (n.GetIntValue() is { } v) SizeBytes = v; } },
-                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunTokenizerStatus>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
+                { "status", n => { Status = n.GetStringValue() is ("UPLOADING" or "FINALIZING" or "FINALIZED" or "READY" or "FAILED" or "UPLOAD_FAILING" or "UPLOAD_FAILED" or "UPLOAD_CANCELING" or "UPLOAD_CANCELED" or "DELETING" or "DELETED" or "DELETE_FAILED") && n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunTokenizerStatus>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "status_message", n => { if (n.GetStringValue() is { } v) StatusMessage = v; } },
                 { "updated_at", n => { UpdatedAt = n.GetDateTimeOffsetValue(); } },
             };

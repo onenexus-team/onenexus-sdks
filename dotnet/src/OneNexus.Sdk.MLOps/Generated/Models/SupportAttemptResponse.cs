@@ -72,7 +72,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public static global::OneNexus.Sdk.MLOps.Models.SupportAttemptResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
-            if (parseNode.GetChildNode("decision")?.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.SupportAttemptResponse_decision>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Decision'.");
+            if (parseNode.GetChildNode("decision") is not { } __enumNode_0 || __enumNode_0.GetStringValue() is not ("ADMITTED" or "DENIED") || __enumNode_0.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.SupportAttemptResponse_decision>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Decision'.");
             return new global::OneNexus.Sdk.MLOps.Models.SupportAttemptResponse();
         }
         /// <summary>
@@ -83,7 +83,7 @@ namespace OneNexus.Sdk.MLOps.Models
         {
             return new Dictionary<string, Action<IParseNode>>
             {
-                { "decision", n => { Decision = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.SupportAttemptResponse_decision>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Decision'."); } },
+                { "decision", n => { Decision = n.GetStringValue() is ("ADMITTED" or "DENIED") && n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.SupportAttemptResponse_decision>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Decision'."); } },
                 { "event_id", n => { if (n.GetStringValue() is { } v) EventId = v; } },
                 { "observed_at", n => { if (n.GetDateTimeOffsetValue() is { } v) ObservedAt = v; } },
                 { "policy_status", n => { if (n.GetIntValue() is { } v) PolicyStatus = v; } },

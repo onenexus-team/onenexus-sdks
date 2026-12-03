@@ -18,6 +18,7 @@ import {
     type PrimitiveTypesForDeserializationForCollection,
     type SerializationWriter,
     type SerializationWriterFactory,
+    serializeUntypedNode,
     TimeOnly,
     type UntypedNode,
 } from '@microsoft/kiota-abstractions';
@@ -349,9 +350,10 @@ export class PlatformJsonParseNodeFactory implements ParseNodeFactory {
  *
  * - Escapes every property key via `JSON.stringify(key)` (fixing Kiota's
  *   unescaped key interpolation and empty-key handling).
- * - Serializes plain JavaScript objects passed to untyped (`serializerMethod
- *   === undefined`) properties via `JSON.stringify` without interpreting keys
- *   such as `getValue` as Kiota `UntypedNode` methods.
+ * - Unwraps actual Kiota `UntypedNode` values (even when Kiota's no-op
+ *   `serializeUntypedNode` is passed) and serializes plain JavaScript objects
+ *   passed to untyped properties via `JSON.stringify` without interpreting
+ *   plain keys such as `getValue` as `UntypedNode` methods.
  * - Serializes decimal string values passed to `writeNumberValue` cleanly as
  *   JSON strings for OpenAPI 3.1 `type: ["integer", "string"]` request fields.
  */
@@ -536,7 +538,11 @@ export class PlatformJsonSerializationWriter implements SerializationWriter {
             this.writeNullValue(key);
             return;
         }
-        if (serializerMethod === undefined) {
+        if (
+            serializerMethod === undefined ||
+            (serializerMethod as unknown) === serializeUntypedNode ||
+            isRealUntypedNode(value)
+        ) {
             const plain = unwrapUntyped(value);
             this.writeRawJson(key, JSON.stringify(plain));
             return;

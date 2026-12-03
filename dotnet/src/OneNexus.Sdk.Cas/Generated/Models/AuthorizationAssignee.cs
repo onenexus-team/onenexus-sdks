@@ -33,7 +33,7 @@ namespace OneNexus.Sdk.Cas.Models
         public static global::OneNexus.Sdk.Cas.Models.AuthorizationAssignee CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
-            if (parseNode.GetChildNode("kind")?.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationAssigneeKind>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Kind'.");
+            if (parseNode.GetChildNode("kind") is not { } __enumNode_0 || __enumNode_0.GetStringValue() is not ("User" or "Workload" or "ServiceClient") || __enumNode_0.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationAssigneeKind>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Kind'.");
             return new global::OneNexus.Sdk.Cas.Models.AuthorizationAssignee();
         }
         /// <summary>
@@ -44,7 +44,7 @@ namespace OneNexus.Sdk.Cas.Models
         {
             return new Dictionary<string, Action<IParseNode>>
             {
-                { "kind", n => { Kind = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationAssigneeKind>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Kind'."); } },
+                { "kind", n => { Kind = n.GetStringValue() is ("User" or "Workload" or "ServiceClient") && n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationAssigneeKind>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Kind'."); } },
                 { "uri", n => { if (n.GetStringValue() is { } v) Uri = v; } },
             };
         }

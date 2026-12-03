@@ -99,7 +99,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public static global::OneNexus.Sdk.MLOps.Models.RunSummaryResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
-            if (parseNode.GetChildNode("status")?.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunStatus>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
+            if (parseNode.GetChildNode("status") is not { } __enumNode_0 || __enumNode_0.GetStringValue() is not ("QUEUED" or "VALIDATING" or "TOKENIZING" or "SCHEDULING" or "PENDING" or "RUNNING" or "STOPPING" or "CANCELLING" or "DELETING" or "WAITING_CONDITION" or "RETRYING" or "SUCCEEDED" or "FAILED" or "CANCELED" or "STOPPED" or "DELETED" or "STOP_FAILED" or "CANCEL_FAILED" or "DELETE_FAILED" or "DELETE_BLOCKED" or "ACTION_REQUIRED") || __enumNode_0.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunStatus>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
             return new global::OneNexus.Sdk.MLOps.Models.RunSummaryResponse();
         }
         /// <summary>
@@ -119,7 +119,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "input_model", n => { if (n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.TrainingModelSourceResponse>(global::OneNexus.Sdk.MLOps.Models.TrainingModelSourceResponse.CreateFromDiscriminatorValue) is { } v) InputModel = v; } },
                 { "message_code", n => { if (n.GetStringValue() is { } v) MessageCode = v; } },
                 { "name", n => { if (n.GetStringValue() is { } v) Name = v; } },
-                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunStatus>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
+                { "status", n => { Status = n.GetStringValue() is ("QUEUED" or "VALIDATING" or "TOKENIZING" or "SCHEDULING" or "PENDING" or "RUNNING" or "STOPPING" or "CANCELLING" or "DELETING" or "WAITING_CONDITION" or "RETRYING" or "SUCCEEDED" or "FAILED" or "CANCELED" or "STOPPED" or "DELETED" or "STOP_FAILED" or "CANCEL_FAILED" or "DELETE_FAILED" or "DELETE_BLOCKED" or "ACTION_REQUIRED") && n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunStatus>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "step", n => { Step = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunStep>(); } },
                 { "training_type", n => { if (n.GetStringValue() is { } v) TrainingType = v; } },
                 { "updated_at", n => { if (n.GetDateTimeOffsetValue() is { } v) UpdatedAt = v; } },
