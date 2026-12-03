@@ -368,8 +368,11 @@ class ReleaseTests(unittest.TestCase):
         )
         self.assertNotIn("Authorization", captured[external_url])
 
-        # Plain HTTP download URLs must be rejected before any request is sent.
-        insecure_url = "http://npm.pkg.github.com/download/sdk-core.tgz"
+        # Plain HTTP download URLs must be rejected before any request is sent,
+        # without echoing signed query strings into diagnostics.
+        insecure_url = (
+            "http://npm.pkg.github.com/download/sdk-core.tgz?sig=signed-query-secret"
+        )
         requested_urls = []
 
         def insecure_get(url, headers):
@@ -378,7 +381,7 @@ class ReleaseTests(unittest.TestCase):
                 return 200, meta_for(insecure_url)
             return 404, b"{}"
 
-        with self.assertRaisesRegex(ValueError, "insecure_download_url"):
+        with self.assertRaises(ValueError) as ctx:
             release_ops.publish_npm(
                 version,
                 self.root,
@@ -386,7 +389,24 @@ class ReleaseTests(unittest.TestCase):
                 http_get=insecure_get,
                 publisher=lambda *_args: None,
             )
+        self.assertEqual(str(ctx.exception), "insecure_download_url")
+        self.assertNotIn("signed-query-secret", str(ctx.exception))
         self.assertNotIn(insecure_url, requested_urls)
+
+    def test_rejected_url_diagnostics_omit_userinfo_and_query_values(self):
+        cases = [
+            "https://release-user:embedded-pass@npm.pkg.github.com/pkg?sig=signed-token",
+            "http://nuget.pkg.github.com/download/pkg.nupkg?sig=signed-token",
+            "https://release-user:embedded-pass@npm.pkg.github.com:badport/?sig=signed-token",
+        ]
+        for bad_url in cases:
+            with self.subTest(url=bad_url):
+                with self.assertRaises(ValueError) as ctx:
+                    release_ops._require_https_url(bad_url)
+                message = str(ctx.exception)
+                self.assertEqual(message, "insecure_download_url")
+                for secret in ("release-user", "embedded-pass", "signed-token", "sig="):
+                    self.assertNotIn(secret, message)
 
     def test_resumable_nuget_publish_verifies_existing_and_publishes_missing(self):
         version = "1.2.0"

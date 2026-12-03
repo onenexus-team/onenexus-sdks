@@ -46,15 +46,18 @@ def _origin(url: str) -> tuple[str, str | None, int | None]:
 
 
 def _require_https_url(url: str) -> None:
-    parsed = urllib.parse.urlsplit(url)
-    scheme, host, _ = _origin(url)
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        scheme, host, _ = _origin(url)
+    except ValueError:
+        raise ValueError("insecure_download_url") from None
     if (
         scheme != "https"
         or not host
         or parsed.username is not None
         or parsed.password is not None
     ):
-        raise ValueError(f"insecure_download_url:{url}")
+        raise ValueError("insecure_download_url")
 
 
 def _download_headers(
