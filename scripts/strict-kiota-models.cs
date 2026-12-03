@@ -12,8 +12,10 @@
 // Kiota currently emits every generated model property as optional/nullable even
 // when OpenAPI marks a property `required` and non-nullable. This tool tightens
 // the generated models deterministically right after `kiota generate`:
-//   - typescript: emits `public-models.ts` with strict interfaces + companion
-//                 enum const/type exports, and marks internal Kiota files with
+//   - typescript: tightens model interfaces in place in `models/index.ts`, emits
+//                 a thin `public-models.ts` re-export barrel (keeping internal
+//                 Kiota serializers/deserializers private and adding companion
+//                 enum value exports), and marks internal Kiota files with
 //                 `// @ts-nocheck` so `exactOptionalPropertyTypes` stays strict.
 //   - csharp:     makes required non-nullable properties non-nullable in
 //                 `Models/*.cs` and updates `GetFieldDeserializers()` safely.
@@ -309,9 +311,9 @@ internal sealed class OpenApiSchemaCatalog
 
 internal static class TypeScriptProcessor
 {
-    private static readonly Regex KiotaImportRegex = new(
-        @"^import\s*\{([^}]+)\}\s*from\s*'@microsoft/kiota-abstractions';",
-        RegexOptions.Multiline | RegexOptions.Compiled);
+    private const string TrackingComment =
+        "// Strict required/non-nullable properties applied in place by scripts/strict-kiota-models.cs\n" +
+        "// (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).";
 
     private static readonly Regex EnumTypeRegex = new(
         @"^export\s+type\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\(typeof\s+\1Object\)\[keyof\s+typeof\s+\1Object\];$",
@@ -325,8 +327,6 @@ internal static class TypeScriptProcessor
         @"^(\s*)((?:'[^']+'|""[^""]+""|[A-Za-z_$][A-Za-z0-9_$]*))(\??)\s*:\s*(.+);$",
         RegexOptions.Compiled);
 
-    private static readonly Regex IdentifierRegex = new(@"\b[A-Za-z_][A-Za-z0-9_]*\b", RegexOptions.Compiled);
-
     public static int Process(OpenApiSchemaCatalog catalog, DirectoryInfo outputDir)
     {
         var modelsPath = Path.Combine(outputDir.FullName, "models", "index.ts");
@@ -337,57 +337,19 @@ internal static class TypeScriptProcessor
         }
 
         var modelsText = File.ReadAllText(modelsPath);
-        var availableKiotaTypes = new HashSet<string>(StringComparer.Ordinal);
-        foreach (Match m in KiotaImportRegex.Matches(modelsText))
-        {
-            foreach (var rawPart in m.Groups[1].Value.Split(','))
-            {
-                var part = rawPart.Trim();
-                if (part.StartsWith("type ", StringComparison.Ordinal))
-                {
-                    part = part["type ".Length..].Trim();
-                }
-                if (part.Length > 0)
-                {
-                    availableKiotaTypes.Add(part);
-                }
-            }
-        }
-
-        var usedKiotaTypes = new HashSet<string>(StringComparer.Ordinal);
-        var enumNames = new List<string>();
-        var interfaceBlocks = new List<string>();
-
         var lines = modelsText.Replace("\r\n", "\n").Split('\n');
-        var i = 0;
-        var pendingDoc = new List<string>();
+        var enumNames = new List<string>();
+        var interfaceNames = new List<string>();
 
+        var i = 0;
         while (i < lines.Length)
         {
-            var line = lines[i];
-            var trimmed = line.Trim();
-
-            if (trimmed.StartsWith("/**", StringComparison.Ordinal))
-            {
-                pendingDoc.Clear();
-                while (i < lines.Length)
-                {
-                    pendingDoc.Add(lines[i]);
-                    if (lines[i].Contains("*/", StringComparison.Ordinal))
-                    {
-                        i++;
-                        break;
-                    }
-                    i++;
-                }
-                continue;
-            }
+            var trimmed = lines[i].Trim();
 
             var enumMatch = EnumTypeRegex.Match(trimmed);
             if (enumMatch.Success)
             {
                 enumNames.Add(enumMatch.Groups[1].Value);
-                pendingDoc.Clear();
                 i++;
                 continue;
             }
@@ -396,25 +358,13 @@ internal static class TypeScriptProcessor
             if (ifaceMatch.Success)
             {
                 var ifaceName = ifaceMatch.Groups[1].Value;
-                var heritage = ifaceMatch.Groups[2].Success ? ifaceMatch.Groups[2].Value.TrimEnd() : "";
-                CollectRefs(heritage, availableKiotaTypes, usedKiotaTypes);
-
+                interfaceNames.Add(ifaceName);
                 var schemaInfo = catalog.FindSchema(ifaceName);
-                var block = new List<string>();
-                if (pendingDoc.Count > 0)
-                {
-                    block.AddRange(pendingDoc);
-                }
-                pendingDoc.Clear();
-
-                block.Add($"export interface {ifaceName}{heritage} {{");
                 i++;
 
-                var memberDoc = new List<string>();
                 while (i < lines.Length)
                 {
-                    var memberLine = lines[i];
-                    var memberTrimmed = memberLine.Trim();
+                    var memberTrimmed = lines[i].Trim();
                     if (memberTrimmed == "}")
                     {
                         i++;
@@ -423,10 +373,8 @@ internal static class TypeScriptProcessor
 
                     if (memberTrimmed.StartsWith("/**", StringComparison.Ordinal))
                     {
-                        memberDoc.Clear();
                         while (i < lines.Length)
                         {
-                            memberDoc.Add($"    {lines[i].TrimStart()}");
                             if (lines[i].Contains("*/", StringComparison.Ordinal))
                             {
                                 i++;
@@ -437,85 +385,60 @@ internal static class TypeScriptProcessor
                         continue;
                     }
 
-                    if (string.IsNullOrWhiteSpace(memberTrimmed))
+                    if (schemaInfo is not null)
                     {
-                        i++;
-                        continue;
-                    }
+                        var propMatch = PropertyLineRegex.Match(lines[i]);
+                        if (propMatch.Success)
+                        {
+                            var indent = propMatch.Groups[1].Value;
+                            var rawKey = propMatch.Groups[2].Value;
+                            var propName = Unquote(rawKey);
+                            var typeText = propMatch.Groups[4].Value.Trim();
 
-                    var propMatch = PropertyLineRegex.Match(memberLine);
-                    if (propMatch.Success)
-                    {
-                        if (memberDoc.Count > 0)
-                        {
-                            block.AddRange(memberDoc);
-                            memberDoc.Clear();
+                            if (schemaInfo.Properties.TryGetValue(propName, out var constraint))
+                            {
+                                var finalType = constraint.IsNullable ? typeText : StripNullUnion(typeText);
+                                var optToken = constraint.IsRequired ? "" : "?";
+                                lines[i] = $"{indent}{rawKey}{optToken}: {finalType};";
+                            }
                         }
-
-                        var rawKey = propMatch.Groups[2].Value;
-                        var propName = Unquote(rawKey);
-                        var typeText = propMatch.Groups[4].Value.Trim();
-                        CollectRefs(typeText, availableKiotaTypes, usedKiotaTypes);
-
-                        if (schemaInfo is not null && schemaInfo.Properties.TryGetValue(propName, out var constraint))
-                        {
-                            var finalType = constraint.IsNullable ? typeText : StripNullUnion(typeText);
-                            var optToken = constraint.IsRequired ? "" : "?";
-                            block.Add($"    {rawKey}{optToken}: {finalType};");
-                        }
-                        else
-                        {
-                            block.Add($"    {memberTrimmed}");
-                        }
-                    }
-                    else
-                    {
-                        if (memberDoc.Count > 0)
-                        {
-                            block.AddRange(memberDoc);
-                            memberDoc.Clear();
-                        }
-                        CollectRefs(memberTrimmed, availableKiotaTypes, usedKiotaTypes);
-                        block.Add($"    {memberTrimmed}");
                     }
 
                     i++;
                 }
 
-                block.Add("}");
-                interfaceBlocks.Add(string.Join("\n", block));
                 continue;
             }
 
-            if (!string.IsNullOrWhiteSpace(trimmed))
-            {
-                pendingDoc.Clear();
-            }
             i++;
         }
+
+        var updatedModels = string.Join("\n", lines);
+        if (!updatedModels.Contains("scripts/strict-kiota-models.cs", StringComparison.Ordinal))
+        {
+            updatedModels = TrackingComment + "\n" + updatedModels;
+        }
+        if (!updatedModels.StartsWith("// @ts-nocheck", StringComparison.Ordinal))
+        {
+            updatedModels = "// @ts-nocheck\n" + updatedModels;
+        }
+
+        File.WriteAllText(modelsPath, updatedModels, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
         var outLines = new List<string>
         {
             "/* eslint-disable */",
             "// Generated by scripts/strict-kiota-models.cs — do not edit manually.",
             "//",
-            "// Temporary post-generation layer that applies OpenAPI `required` and",
-            "// non-nullable constraints on top of Kiota TypeScript models.",
-            "// Eliminate once Kiota natively supports non-nullable required properties:",
-            "//   - https://github.com/microsoft/kiota/issues/3911 (Kiota v2.0)",
-            "//   - https://github.com/microsoft/kiota/issues/3492 (Kiota v3.0)",
+            "// Re-exports only the public model interfaces and enum value companions from",
+            "// `./models/index.js` (already tightened in place) so internal Kiota",
+            "// serializers, deserializers, and discriminator factories remain private.",
             "",
         };
 
-        if (usedKiotaTypes.Count > 0)
+        var sortedEnums = enumNames.Distinct(StringComparer.Ordinal).OrderBy(static x => x, StringComparer.Ordinal).ToList();
+        if (sortedEnums.Count > 0)
         {
-            var sorted = usedKiotaTypes.OrderBy(static x => x, StringComparer.Ordinal).Select(static t => $"type {t}");
-            outLines.Add($"import {{ {string.Join(", ", sorted)} }} from '@microsoft/kiota-abstractions';");
-        }
-
-        if (enumNames.Count > 0)
-        {
-            var sortedEnums = enumNames.Distinct(StringComparer.Ordinal).OrderBy(static x => x, StringComparer.Ordinal).ToList();
             var imports = sortedEnums.SelectMany(static n => new[] { $"{n}Object", $"type {n} as {n}Type" });
             outLines.Add($"import {{ {string.Join(", ", imports)} }} from './models/index.js';");
             outLines.Add("");
@@ -525,16 +448,24 @@ internal static class TypeScriptProcessor
                 outLines.Add($"export const {n} = {n}Object;");
                 outLines.Add($"export type {n} = {n}Type;");
             }
+            outLines.Add("");
         }
 
-        outLines.Add("");
-        outLines.Add(string.Join("\n\n", interfaceBlocks));
-        outLines.Add("");
+        var sortedInterfaces = interfaceNames.Distinct(StringComparer.Ordinal).OrderBy(static x => x, StringComparer.Ordinal).ToList();
+        if (sortedInterfaces.Count > 0)
+        {
+            outLines.Add("export type {");
+            foreach (var name in sortedInterfaces)
+            {
+                outLines.Add($"    {name},");
+            }
+            outLines.Add("} from './models/index.js';");
+            outLines.Add("");
+        }
 
         var outPath = Path.Combine(outputDir.FullName, "public-models.ts");
         File.WriteAllText(outPath, string.Join("\n", outLines), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
-        PrependTsNoCheck(modelsPath);
         foreach (var file in outputDir.EnumerateFiles("*GeneratedClient.ts"))
         {
             PrependTsNoCheck(file.FullName);
@@ -560,17 +491,6 @@ internal static class TypeScriptProcessor
             return rawKey[1..^1];
         }
         return rawKey;
-    }
-
-    private static void CollectRefs(string text, HashSet<string> available, HashSet<string> used)
-    {
-        foreach (Match m in IdentifierRegex.Matches(text))
-        {
-            if (available.Contains(m.Value))
-            {
-                used.Add(m.Value);
-            }
-        }
     }
 
     private static string StripNullUnion(string typeText)

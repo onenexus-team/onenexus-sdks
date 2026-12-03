@@ -151,7 +151,8 @@ it to its package directory (`<service>-client`) and generated client class name
 (`<Service>GeneratedClient`). The script runs the pinned Kiota CLI from
 `python/dotnet-tools.json` and then executes
 [`scripts/strict-kiota-models.cs`](../scripts/strict-kiota-models.cs)
-(`--language typescript`) to emit `src/generated/public-models.ts`.
+(`--language typescript`) to tighten `src/generated/models/index.ts` in place
+and emit the thin `src/generated/public-models.ts` re-export barrel.
 
 ### 3. Create the package directory
 
@@ -389,9 +390,11 @@ runs the shared .NET 11 single-file post-processor
 [`scripts/strict-kiota-models.cs`](../scripts/strict-kiota-models.cs)
 (`--language typescript`) immediately after Kiota to:
 
-1. emit `src/generated/public-models.ts` with tightened `required` /
-   non-nullable interfaces (preserving JSDoc) plus companion enum `const` +
-   `type` exports; and
+1. tighten `required` / non-nullable interface properties **in place** inside
+   `src/generated/models/index.ts` and emit a thin `src/generated/public-models.ts`
+   re-export barrel (exposing only public model types and companion enum `const`
+   + `type` exports while keeping internal Kiota serializers/deserializers
+   private); and
 2. prepend `// @ts-nocheck` to Kiota's internal `models/index.ts` and
    `*GeneratedClient.ts` while keeping `public-models.ts` and all hand-written
    code strictly typechecked.
