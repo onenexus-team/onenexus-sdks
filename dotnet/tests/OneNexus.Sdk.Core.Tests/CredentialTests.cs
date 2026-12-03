@@ -6,6 +6,8 @@ using System.Net;
 using System.Net.Http;
 using System.Security.Authentication;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
@@ -80,6 +82,128 @@ public sealed class CredentialTests
         await credential.GetTokenAsync(new ClientContext(new TestClock(context.UtcNow.AddMinutes(60))));
         CollectionAssert.AreEqual(ExpectedRefreshTokens, grants);
         Assert.AreEqual(1, discoveryCount);
+    }
+
+    [TestMethod]
+    public async Task AbandonedFailedRefreshDoesNotSurfaceUnobservedTaskExceptionAndRecovers()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFailure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        var unobserved = new List<Exception>();
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs args)
+        {
+            if (args.Exception.InnerException is HttpRequestException { Message: "abandoned-refresh-failure" })
+            {
+                unobserved.Add(args.Exception);
+                args.SetObserved();
+            }
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            using var http = new HttpClient(new TestHandler(async (_, ct) =>
+            {
+                if (Interlocked.Increment(ref attempts) == 1)
+                {
+                    started.TrySetResult();
+                    await releaseFailure.Task.WaitAsync(ct);
+                    throw new HttpRequestException("abandoned-refresh-failure");
+                }
+                return TestHandler.Json("""{"access_token":"recovered","expires_in":3600}""");
+            }));
+            using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+            var grant = new TokenGrant(new AccessToken("expired", DateTimeOffset.UnixEpoch)) { RefreshToken = "rt" };
+            TokenGrantCredentials credential = sdk.CreateTokenGrantCredentials(grant, new OidcOptions(Issuer)
+            {
+                ClientId = "application",
+                TokenEndpoint = Endpoint,
+            });
+            var context = new ClientContext();
+
+            await RunAbandonedRefreshAsync(credential, context, started, releaseFailure);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+
+            Assert.IsEmpty(unobserved);
+            AccessToken recovered = await credential.GetTokenAsync(context);
+            Assert.AreEqual("recovered", recovered.Value);
+            Assert.AreEqual(2, attempts);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+
+        static async Task RunAbandonedRefreshAsync(
+            TokenGrantCredentials credential,
+            ClientContext context,
+            TaskCompletionSource started,
+            TaskCompletionSource releaseFailure)
+        {
+            using var cts = new CancellationTokenSource();
+            Task<AccessToken> first = credential.GetTokenAsync(context, cts.Token).AsTask();
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cts.Cancel();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => first);
+            releaseFailure.SetResult();
+            // Let the abandoned refresh reach its fault handler before collecting.
+            await Task.Delay(50);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("""{"expires_in":3600}""")]
+    [DataRow("""{"access_token":123,"expires_in":3600}""")]
+    [DataRow("""{"access_token":"tok","expires_in":"3600"}""")]
+    [DataRow("""{"access_token":"tok","token_type":"MAC","expires_in":3600}""")]
+    [DataRow("""null""")]
+    public async Task RejectsMalformedOidcTokenPayloadWithJsonException(string payload)
+    {
+        using var http = new HttpClient(new TestHandler((_, _) => Task.FromResult(TestHandler.Json(payload))));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        var grant = new TokenGrant(new AccessToken("expired", DateTimeOffset.UnixEpoch)) { RefreshToken = "rt" };
+        TokenGrantCredentials credential = sdk.CreateTokenGrantCredentials(grant, new OidcOptions(Issuer)
+        {
+            ClientId = "application",
+            TokenEndpoint = Endpoint,
+        });
+        await Assert.ThrowsExactlyAsync<JsonException>(() => credential.GetTokenAsync(sdk.Context).AsTask());
+    }
+
+    [TestMethod]
+    [DataRow("""{"token_endpoint":"https://issuer.example.test/connect/token"}""")]
+    [DataRow("""{"issuer":"https://issuer.example.test"}""")]
+    [DataRow("""{"issuer":"https://issuer.example.test","token_endpoint":"not-a-uri"}""")]
+    public async Task RejectsMalformedDiscoveryMetadataWithJsonException(string metadata)
+    {
+        using var http = new HttpClient(new TestHandler((_, _) => Task.FromResult(TestHandler.Json(metadata))));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        var grant = new TokenGrant(new AccessToken("expired", DateTimeOffset.UnixEpoch)) { RefreshToken = "rt" };
+        TokenGrantCredentials credential = sdk.CreateTokenGrantCredentials(grant, new OidcOptions(Issuer) { ClientId = "application" });
+        await Assert.ThrowsExactlyAsync<JsonException>(() => credential.GetTokenAsync(sdk.Context).AsTask());
+    }
+
+    [TestMethod]
+    public async Task NonJsonBadRequestOnTokenExchangeSurfacesHttpRequestException()
+    {
+        using var http = new HttpClient(new TestHandler((_, _) => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("<html>Bad Request</html>", Encoding.UTF8, "text/html"),
+            })));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        var grant = new TokenGrant(new AccessToken("expired", DateTimeOffset.UnixEpoch)) { RefreshToken = "rt" };
+        TokenGrantCredentials credential = sdk.CreateTokenGrantCredentials(grant, new OidcOptions(Issuer)
+        {
+            ClientId = "application",
+            TokenEndpoint = Endpoint,
+        });
+
+        HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => credential.GetTokenAsync(sdk.Context).AsTask());
+        Assert.AreEqual(HttpStatusCode.BadRequest, error.StatusCode);
     }
 
     [TestMethod]

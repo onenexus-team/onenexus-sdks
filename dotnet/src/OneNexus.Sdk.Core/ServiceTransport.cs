@@ -69,18 +69,25 @@ internal static class ServiceTransport
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             _sdk.ThrowIfDisposed();
-            using CancellationTokenSource? timeoutCts = _sdk.CreateTimeoutTokenSource(cancellationToken);
-            CancellationToken effectiveCt = timeoutCts?.Token ?? cancellationToken;
-            HttpResponseMessage response = await base.SendAsync(request, effectiveCt).ConfigureAwait(false);
+            using OneNexusSdk.TimeoutScope? timeout = _sdk.CreateTimeoutScope(cancellationToken);
+            CancellationToken effectiveCt = timeout?.Token ?? cancellationToken;
             try
             {
-                await PlatformException.ThrowIfFailedAsync(response, effectiveCt).ConfigureAwait(false);
-                return response;
+                HttpResponseMessage response = await base.SendAsync(request, effectiveCt).ConfigureAwait(false);
+                try
+                {
+                    await PlatformException.ThrowIfFailedAsync(response, effectiveCt).ConfigureAwait(false);
+                    return response;
+                }
+                catch
+                {
+                    response.Dispose();
+                    throw;
+                }
             }
-            catch
+            catch (OperationCanceledException ex) when (timeout?.IsTimedOut == true)
             {
-                response.Dispose();
-                throw;
+                throw _sdk.CreateTimeoutException(ex);
             }
         }
     }
@@ -129,7 +136,12 @@ internal static class ServiceTransport
                 }
                 catch (HttpRequestException ex) when (attempt < maxRetries && ex.StatusCode is null)
                 {
-                    await Task.Delay(Backoff(attempt), cancellationToken).ConfigureAwait(false);
+                    await Task.Delay(Backoff(attempt), _sdk.Context.Clock, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+                catch (TaskCanceledException ex) when (attempt < maxRetries && !cancellationToken.IsCancellationRequested && ex.InnerException is TimeoutException)
+                {
+                    await Task.Delay(Backoff(attempt), _sdk.Context.Clock, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
 
@@ -176,7 +188,7 @@ internal static class ServiceTransport
                 response.Dispose();
                 if (delay > TimeSpan.Zero)
                 {
-                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                    await Task.Delay(delay, _sdk.Context.Clock, cancellationToken).ConfigureAwait(false);
                 }
             }
         }

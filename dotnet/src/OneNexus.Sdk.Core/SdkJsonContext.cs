@@ -4,7 +4,8 @@ using System.Text.Json.Serialization;
 namespace OneNexus.Sdk.Core;
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, GenerationMode = JsonSourceGenerationMode.Metadata)]
-[JsonSerializable(typeof(JsonDocument))]
-[JsonSerializable(typeof(JsonElement))]
+[JsonSerializable(typeof(OidcClient.DiscoveryMetadata))]
+[JsonSerializable(typeof(OidcClient.ErrorResponse))]
+[JsonSerializable(typeof(OidcClient.TokenResponse))]
 [JsonSerializable(typeof(PlatformException.Problem))]
 internal sealed partial class SdkJsonContext : JsonSerializerContext;

@@ -115,17 +115,13 @@ public sealed class OneNexusSdk : IDisposable
         return _http.SendAsync(request, cancellationToken);
     }
 
-    internal CancellationTokenSource? CreateTimeoutTokenSource(CancellationToken cancellationToken)
-    {
-        if (Timeout == System.Threading.Timeout.InfiniteTimeSpan)
-        {
-            return null;
-        }
+    internal TimeoutScope? CreateTimeoutScope(CancellationToken cancellationToken) =>
+        Timeout == System.Threading.Timeout.InfiniteTimeSpan
+            ? null
+            : new TimeoutScope(Timeout, Context.Clock, cancellationToken);
 
-        CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        cts.CancelAfter(Timeout);
-        return cts;
-    }
+    internal TaskCanceledException CreateTimeoutException(OperationCanceledException inner) =>
+        new TaskCanceledException($"The request timed out after {Timeout}.", new TimeoutException($"The request timed out after {Timeout}.", inner));
 
     internal Uri ResolveCasIssuer(Uri? issuer)
     {
@@ -162,5 +158,37 @@ public sealed class OneNexusSdk : IDisposable
         }
 
         throw new InvalidOperationException($"No endpoint is configured for service '{serviceName}'.");
+    }
+
+    internal sealed class TimeoutScope : IDisposable
+    {
+        private readonly CancellationTokenSource _timerCts;
+        private readonly CancellationTokenSource? _linkedCts;
+        private readonly CancellationToken _callerToken;
+
+        internal TimeoutScope(TimeSpan timeout, TimeProvider clock, CancellationToken callerToken)
+        {
+            _callerToken = callerToken;
+            _timerCts = new CancellationTokenSource(timeout, clock);
+            if (callerToken.CanBeCanceled)
+            {
+                _linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_timerCts.Token, callerToken);
+                Token = _linkedCts.Token;
+            }
+            else
+            {
+                Token = _timerCts.Token;
+            }
+        }
+
+        internal CancellationToken Token { get; }
+
+        internal bool IsTimedOut => _timerCts.IsCancellationRequested && !_callerToken.IsCancellationRequested;
+
+        public void Dispose()
+        {
+            _linkedCts?.Dispose();
+            _timerCts.Dispose();
+        }
     }
 }

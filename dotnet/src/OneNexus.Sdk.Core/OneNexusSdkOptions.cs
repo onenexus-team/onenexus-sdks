@@ -16,15 +16,16 @@ public sealed class OneNexusSdkOptions
     /// <summary>Applies the SDK's default HTTP transport settings to a <see cref="SocketsHttpHandler"/>.</summary>
     /// <remarks>
     /// Automatic redirects and cookies are disabled, automatic decompression is set to <see cref="DecompressionMethods.All"/>,
-    /// and pooled connections rotate every five minutes for DNS updates. Keep redirects disabled so token grant bodies are
-    /// never resent to another endpoint. Compatible with <c>IHttpClientBuilder.UseSocketsHttpHandler</c> when paired with
-    /// <c>SetHandlerLifetime(Timeout.InfiniteTimeSpan)</c>.
+    /// new TCP connections time out after ten seconds, and pooled connections rotate every five minutes for DNS updates.
+    /// Keep redirects disabled so token grant bodies are never resent to another endpoint. Compatible with
+    /// <c>IHttpClientBuilder.UseSocketsHttpHandler</c> when paired with <c>SetHandlerLifetime(Timeout.InfiniteTimeSpan)</c>.
     /// </remarks>
     public static void ConfigureHttpHandler(SocketsHttpHandler handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
         handler.AllowAutoRedirect = false;
         handler.AutomaticDecompression = DecompressionMethods.All;
+        handler.ConnectTimeout = TimeSpan.FromSeconds(10);
         handler.UseCookies = false;
         handler.PooledConnectionLifetime = TimeSpan.FromMinutes(5);
     }

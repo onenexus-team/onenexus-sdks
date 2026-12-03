@@ -21,6 +21,7 @@ public sealed class OneNexusSdkTests
         Assert.IsFalse(first.AllowAutoRedirect);
         Assert.IsFalse(first.UseCookies);
         Assert.AreEqual(DecompressionMethods.All, first.AutomaticDecompression);
+        Assert.AreEqual(TimeSpan.FromSeconds(10), first.ConnectTimeout);
         Assert.AreEqual(TimeSpan.FromMinutes(5), first.PooledConnectionLifetime);
     }
 
@@ -32,6 +33,7 @@ public sealed class OneNexusSdkTests
             AllowAutoRedirect = true,
             UseCookies = true,
             AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(60),
             PooledConnectionLifetime = TimeSpan.FromMinutes(30),
         };
 
@@ -40,6 +42,7 @@ public sealed class OneNexusSdkTests
         Assert.IsFalse(handler.AllowAutoRedirect);
         Assert.IsFalse(handler.UseCookies);
         Assert.AreEqual(DecompressionMethods.All, handler.AutomaticDecompression);
+        Assert.AreEqual(TimeSpan.FromSeconds(10), handler.ConnectTimeout);
         Assert.AreEqual(TimeSpan.FromMinutes(5), handler.PooledConnectionLifetime);
     }
 
@@ -121,18 +124,22 @@ public sealed class OneNexusSdkTests
     }
 
     [TestMethod]
-    public async Task OidcRequestsRespectSdkTimeout()
+    public async Task OidcRequestsRespectSdkTimeoutAndSurfaceTimeoutException()
     {
+        var clock = new ManualTimeProvider(DateTimeOffset.FromUnixTimeSeconds(1800000000));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var http = new HttpClient(new TestHandler(async (_, ct) =>
         {
-            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
             return TestHandler.Json("{}");
         }));
 
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions
         {
             HttpClient = http,
-            Timeout = TimeSpan.FromMilliseconds(150),
+            Context = new ClientContext(clock),
+            Timeout = TimeSpan.FromSeconds(30),
         });
         var grant = new TokenGrant(new AccessToken("expired", DateTimeOffset.UnixEpoch)) { RefreshToken = "rt" };
         TokenGrantCredentials credentials = sdk.CreateTokenGrantCredentials(grant, new OidcOptions(new Uri("https://auth.example.test"))
@@ -141,7 +148,14 @@ public sealed class OneNexusSdkTests
             TokenEndpoint = new Uri("https://auth.example.test/connect/token"),
         });
 
-        await Assert.ThrowsAsync<OperationCanceledException>(() => credentials.GetTokenAsync(sdk.Context).AsTask());
+        Task<AccessToken> pending = credentials.GetTokenAsync(sdk.Context).AsTask();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await clock.WaitForTimersAsync(1).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsFalse(pending.IsCompleted);
+
+        clock.Advance(TimeSpan.FromSeconds(30));
+        TaskCanceledException error = await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => pending);
+        Assert.IsInstanceOfType<TimeoutException>(error.InnerException);
     }
 
     [TestMethod]

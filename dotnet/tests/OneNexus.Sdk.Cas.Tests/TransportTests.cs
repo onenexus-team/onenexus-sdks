@@ -2,6 +2,7 @@ using System;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OneNexus.Sdk.Cas.Models;
@@ -56,8 +57,9 @@ public sealed class TransportTests
     }
 
     [TestMethod]
-    public async Task TimeoutIncludesServerRequestedDelay()
+    public async Task TimeoutIncludesServerRequestedDelayAndSurfacesTimeoutException()
     {
+        var clock = new ManualTimeProvider(DateTimeOffset.FromUnixTimeSeconds(1800000000));
         var attempts = 0;
         using var http = new HttpClient(new TestHandler((_, _) =>
         {
@@ -66,10 +68,110 @@ public sealed class TransportTests
             response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(5));
             return Task.FromResult(response);
         }));
-        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, Timeout = TimeSpan.FromMilliseconds(250) });
-        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
-        await Assert.ThrowsAsync<OperationCanceledException>(() => client.ListUsersAsync());
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions
+        {
+            HttpClient = http,
+            Context = new ClientContext(clock),
+            Timeout = TimeSpan.FromSeconds(2),
+        });
+        var credentials = new TokenGrantCredentials(new AccessToken("opaque", clock.GetUtcNow().AddHours(1)));
+        CasClient client = sdk.CreateCasClient(credentials, WireTests.Origin);
+        Task<ListUsersResponse> pending = client.ListUsersAsync();
+
+        // One timer for the logical timeout and one for the 5-second Retry-After delay.
+        await clock.WaitForTimersAsync(2).WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Advance(TimeSpan.FromSeconds(2));
+
+        TaskCanceledException error = await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => pending);
+        Assert.IsInstanceOfType<TimeoutException>(error.InnerException);
         Assert.AreEqual(1, attempts);
+    }
+
+    [TestMethod]
+    public async Task RetryDelayUsesClientContextTimeProvider()
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.FromUnixTimeSeconds(1800000000));
+        var attempts = 0;
+        using var http = new HttpClient(new TestHandler((_, _) =>
+        {
+            if (++attempts == 1)
+            {
+                var retry = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                retry.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(5));
+                return Task.FromResult(retry);
+            }
+            return Task.FromResult(TestHandler.Json("{}"));
+        }));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions
+        {
+            HttpClient = http,
+            Context = new ClientContext(clock),
+            MaxRetryDelay = TimeSpan.FromSeconds(10),
+            Timeout = TimeSpan.FromSeconds(30),
+        });
+        var credentials = new TokenGrantCredentials(new AccessToken("opaque", clock.GetUtcNow().AddHours(1)));
+        CasClient client = sdk.CreateCasClient(credentials, WireTests.Origin);
+
+        Task<ListUsersResponse> pending = client.ListUsersAsync();
+        await clock.WaitForTimersAsync(2).WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Assert.IsFalse(pending.IsCompleted);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(2, attempts);
+    }
+
+    [TestMethod]
+    public async Task CallerCancellationDoesNotWrapInTimeoutException()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var http = new HttpClient(new TestHandler(async (_, ct) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return TestHandler.Json("{}");
+        }));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, Timeout = TimeSpan.FromSeconds(30) });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
+        using var cts = new CancellationTokenSource();
+
+        Task<ListUsersResponse> pending = client.ListUsersAsync(cancellationToken: cts.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cts.Cancel();
+
+        OperationCanceledException error = await Assert.ThrowsAsync<OperationCanceledException>(() => pending);
+        Assert.IsNotInstanceOfType<TimeoutException>(error.InnerException);
+    }
+
+    [TestMethod]
+    public async Task PerAttemptConnectTimeoutRetriesWithinLogicalBudget()
+    {
+        var attempts = 0;
+        using var http = new HttpClient(new TestHandler((_, _) =>
+        {
+            if (++attempts == 1)
+            {
+                throw new TaskCanceledException("Connect timed out.", new TimeoutException("Connect timed out."));
+            }
+            return Task.FromResult(TestHandler.Json("{}"));
+        }));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
+        await client.ListUsersAsync();
+        Assert.AreEqual(2, attempts);
+
+        var noRetryAttempts = 0;
+        using var failingHttp = new HttpClient(new TestHandler((_, _) =>
+        {
+            noRetryAttempts++;
+            throw new TaskCanceledException("Connect timed out.", new TimeoutException("Connect timed out."));
+        }));
+        using var noRetrySdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = failingHttp, MaxRetries = 0 });
+        CasClient noRetryClient = noRetrySdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
+        TaskCanceledException error = await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => noRetryClient.ListUsersAsync());
+        Assert.IsInstanceOfType<TimeoutException>(error.InnerException);
+        Assert.AreEqual(1, noRetryAttempts);
     }
 
     [TestMethod]
