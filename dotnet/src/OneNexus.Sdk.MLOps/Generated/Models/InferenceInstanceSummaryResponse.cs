@@ -111,6 +111,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public static global::OneNexus.Sdk.MLOps.Models.InferenceInstanceSummaryResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
+            if (parseNode.GetChildNode("status")?.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceInstanceStatus>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
             return new global::OneNexus.Sdk.MLOps.Models.InferenceInstanceSummaryResponse();
         }
         /// <summary>
@@ -131,7 +132,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "name", n => { if (n.GetStringValue() is { } v) Name = v; } },
                 { "pd_live_edit", n => { PdLiveEdit = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.InferencePdLiveEditResponse>(global::OneNexus.Sdk.MLOps.Models.InferencePdLiveEditResponse.CreateFromDiscriminatorValue); } },
                 { "served_model_name", n => { if (n.GetStringValue() is { } v) ServedModelName = v; } },
-                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceInstanceStatus>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceInstanceStatus>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "status_detail", n => { StatusDetail = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.InferenceStatusDetailResponse>(global::OneNexus.Sdk.MLOps.Models.InferenceStatusDetailResponse.CreateFromDiscriminatorValue); } },
                 { "updated_at", n => { if (n.GetDateTimeOffsetValue() is { } v) UpdatedAt = v; } },
             };

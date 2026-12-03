@@ -1,5 +1,3 @@
-import { toUntypedNode } from '@onenexus-team/sdk-core';
-
 import type {
     CedarDiagnosticEntity as GeneratedCedarDiagnosticEntity,
     CedarDiagnosticEntityUid,
@@ -125,20 +123,38 @@ export function toWireEvaluateAuthorizationRequest(
         principal: req.principal,
         action: req.action,
         resource: req.resource,
-        ...(req.context !== undefined && { context: toUntypedNode(req.context) }),
+        ...(req.context !== undefined && {
+            context: req.context as unknown as NonNullable<
+                GeneratedEvaluateAuthorizationRequest['context']
+            >,
+        }),
     };
+}
+
+function copyAdditionalData(
+    source: Record<string, unknown> | undefined,
+): Record<string, CedarDiagnosticValue> {
+    const target: Record<string, CedarDiagnosticValue> = {};
+    if (source === undefined) {
+        return target;
+    }
+    for (const key of Object.keys(source)) {
+        Object.defineProperty(target, key, {
+            value: source[key],
+            writable: true,
+            enumerable: true,
+            configurable: true,
+        });
+    }
+    return target;
 }
 
 function mapCedarDiagnosticEntity(entity: GeneratedCedarDiagnosticEntity): CedarDiagnosticEntity {
     return {
         uid: entity.uid,
         parents: entity.parents,
-        attributes: {
-            ...(entity.attributes?.additionalData ?? {}),
-        } as CedarDiagnosticEntityAttributes,
-        tags: {
-            ...(entity.tags?.additionalData ?? {}),
-        } as CedarDiagnosticEntityTags,
+        attributes: copyAdditionalData(entity.attributes?.additionalData),
+        tags: copyAdditionalData(entity.tags?.additionalData),
     };
 }
 

@@ -49,7 +49,19 @@ export function toKiotaJsonElement(value: JsonElement): GeneratedJsonElement {
 }
 
 export function fromKiotaJsonElement(value: GeneratedJsonElement): JsonElement {
-    return { ...(value.additionalData ?? {}) };
+    const out: JsonElement = {};
+    const source = value.additionalData;
+    if (source !== undefined) {
+        for (const key of Object.keys(source)) {
+            Object.defineProperty(out, key, {
+                value: source[key],
+                writable: true,
+                enumerable: true,
+                configurable: true,
+            });
+        }
+    }
+    return out;
 }
 
 export function mapChangeConfirmationResponse(

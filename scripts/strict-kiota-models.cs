@@ -12,14 +12,17 @@
 // Kiota currently emits every generated model property as optional/nullable even
 // when OpenAPI marks a property `required` and non-nullable. This tool tightens
 // the generated models deterministically right after `kiota generate`:
-//   - typescript: tightens model interfaces in place in `models/index.ts`, emits
-//                 a thin `public-models.ts` re-export barrel (keeping internal
-//                 Kiota serializers/deserializers private and adding companion
-//                 enum value exports), and marks internal Kiota files with
-//                 `// @ts-nocheck` so `exactOptionalPropertyTypes` stays strict.
+//   - typescript: tightens model interfaces in place in `models/index.ts`,
+//                 preserves `number | string` on OpenAPI 3.1 `["integer", "string"]`
+//                 request fields, emits a thin `public-models.ts` re-export barrel
+//                 (keeping internal Kiota serializers/deserializers private and
+//                 adding companion enum value exports), and marks internal Kiota
+//                 files with `// @ts-nocheck` so `exactOptionalPropertyTypes`
+//                 stays strict.
 //   - csharp:     makes required non-nullable properties non-nullable in
-//                 `Models/*.cs` and updates `GetFieldDeserializers()` safely
-//                 (throwing on unrecognized or null values for required enums).
+//                 `Models/*.cs`, validates required enum presence and defined
+//                 membership in `CreateFromDiscriminatorValue` and
+//                 `GetFieldDeserializers()`, and updates deserializer lambdas safely.
 //   - python:     switches dataclasses with required fields to `kw_only=True`,
 //                 removes `Optional[...]` / `= None` on required fields, and
 //                 updates `create_from_discriminator_value` to initialize defaults
@@ -97,19 +100,21 @@ return rootCommand.Parse(args).Invoke();
 // Shared OpenAPI 3.0 / 3.1 schema catalog
 // ============================================================================
 
-internal readonly record struct PropertyConstraint(bool IsRequired, bool IsNullable);
+internal readonly record struct PropertyConstraint(bool IsRequired, bool IsNullable, bool AcceptsNumericString);
 
-internal sealed record SchemaInfo(IReadOnlyDictionary<string, PropertyConstraint> Properties);
+internal sealed record SchemaInfo(IReadOnlyDictionary<string, PropertyConstraint> Properties, bool IsRequestModel);
 
 internal sealed class OpenApiSchemaCatalog
 {
     private readonly Dictionary<string, JsonElement> _rawSchemas;
     private readonly Dictionary<string, string> _normalizedLookup;
+    private readonly HashSet<string> _requestSchemas;
     private readonly Dictionary<string, SchemaInfo> _cache = new(StringComparer.Ordinal);
 
-    private OpenApiSchemaCatalog(Dictionary<string, JsonElement> rawSchemas)
+    private OpenApiSchemaCatalog(Dictionary<string, JsonElement> rawSchemas, HashSet<string> requestSchemas)
     {
         _rawSchemas = rawSchemas;
+        _requestSchemas = requestSchemas;
         _normalizedLookup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var key in rawSchemas.Keys)
         {
@@ -132,7 +137,61 @@ internal sealed class OpenApiSchemaCatalog
                 schemas[prop.Name] = prop.Value;
             }
         }
-        return new OpenApiSchemaCatalog(schemas);
+
+        var requestSchemas = new HashSet<string>(StringComparer.Ordinal);
+        if (root.TryGetProperty("paths", out var paths) && paths.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var pathItem in paths.EnumerateObject())
+            {
+                if (pathItem.Value.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+                foreach (var operation in pathItem.Value.EnumerateObject())
+                {
+                    if (operation.Value.ValueKind == JsonValueKind.Object
+                        && operation.Value.TryGetProperty("requestBody", out var requestBody))
+                    {
+                        CollectReferencedSchemas(requestBody, schemas, requestSchemas);
+                    }
+                }
+            }
+        }
+
+        return new OpenApiSchemaCatalog(schemas, requestSchemas);
+    }
+
+    private static void CollectReferencedSchemas(
+        JsonElement node,
+        Dictionary<string, JsonElement> schemas,
+        HashSet<string> collected)
+    {
+        switch (node.ValueKind)
+        {
+            case JsonValueKind.Object:
+                if (node.TryGetProperty("$ref", out var refProp)
+                    && refProp.ValueKind == JsonValueKind.String
+                    && refProp.GetString() is { } refStr
+                    && refStr.StartsWith("#/components/schemas/", StringComparison.Ordinal))
+                {
+                    var refName = refStr["#/components/schemas/".Length..];
+                    if (collected.Add(refName) && schemas.TryGetValue(refName, out var target))
+                    {
+                        CollectReferencedSchemas(target, schemas, collected);
+                    }
+                }
+                foreach (var prop in node.EnumerateObject())
+                {
+                    CollectReferencedSchemas(prop.Value, schemas, collected);
+                }
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in node.EnumerateArray())
+                {
+                    CollectReferencedSchemas(item, schemas, collected);
+                }
+                break;
+        }
     }
 
     public SchemaInfo? FindSchema(string className)
@@ -163,10 +222,11 @@ internal sealed class OpenApiSchemaCatalog
         {
             props[wireName] = new PropertyConstraint(
                 IsRequired: required.Contains(wireName),
-                IsNullable: IsNullable(propSchema, visited: new HashSet<string>(StringComparer.Ordinal)));
+                IsNullable: IsNullable(propSchema, visited: new HashSet<string>(StringComparer.Ordinal)),
+                AcceptsNumericString: AcceptsNumericString(propSchema, visited: new HashSet<string>(StringComparer.Ordinal)));
         }
 
-        var info = new SchemaInfo(props);
+        var info = new SchemaInfo(props, _requestSchemas.Contains(className));
         _cache[className] = info;
         return info;
     }
@@ -293,6 +353,54 @@ internal sealed class OpenApiSchemaCatalog
         return false;
     }
 
+    private bool AcceptsNumericString(JsonElement schema, HashSet<string> visited)
+    {
+        if (schema.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (schema.TryGetProperty("type", out var typeProp) && typeProp.ValueKind == JsonValueKind.Array)
+        {
+            var hasString = false;
+            var hasNumeric = false;
+            foreach (var item in typeProp.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+                var t = item.GetString();
+                if (t == "string")
+                {
+                    hasString = true;
+                }
+                else if (t is "integer" or "number")
+                {
+                    hasNumeric = true;
+                }
+            }
+            if (hasString && hasNumeric)
+            {
+                return true;
+            }
+        }
+
+        if (schema.TryGetProperty("$ref", out var refProp)
+            && refProp.ValueKind == JsonValueKind.String
+            && refProp.GetString() is { } refStr
+            && refStr.StartsWith("#/components/schemas/", StringComparison.Ordinal))
+        {
+            var refName = refStr["#/components/schemas/".Length..];
+            if (visited.Add(refName) && _rawSchemas.TryGetValue(refName, out var target))
+            {
+                return AcceptsNumericString(target, visited);
+            }
+        }
+
+        return false;
+    }
+
     private static string NormalizeKey(string name)
     {
         var sb = new StringBuilder(name.Length);
@@ -400,6 +508,10 @@ internal static class TypeScriptProcessor
                             if (schemaInfo.Properties.TryGetValue(propName, out var constraint))
                             {
                                 var finalType = constraint.IsNullable ? typeText : StripNullUnion(typeText);
+                                if (schemaInfo.IsRequestModel && constraint.AcceptsNumericString)
+                                {
+                                    finalType = AddStringUnionToNumber(finalType);
+                                }
                                 var optToken = constraint.IsRequired ? "" : "?";
                                 lines[i] = $"{indent}{rawKey}{optToken}: {finalType};";
                             }
@@ -502,6 +614,18 @@ internal static class TypeScriptProcessor
         return kept.Count > 0 ? string.Join(" | ", kept) : typeText;
     }
 
+    private static string AddStringUnionToNumber(string typeText)
+    {
+        var parts = SplitTopLevelUnion(typeText);
+        if (!parts.Contains("number", StringComparer.Ordinal) || parts.Contains("string", StringComparer.Ordinal))
+        {
+            return typeText;
+        }
+        var numberIndex = parts.FindIndex(static p => string.Equals(p, "number", StringComparison.Ordinal));
+        parts.Insert(numberIndex + 1, "string");
+        return string.Join(" | ", parts);
+    }
+
     private static List<string> SplitTopLevelUnion(string text)
     {
         var result = new List<string>();
@@ -546,6 +670,10 @@ internal static class CSharpProcessor
         @"^(\s*\{\s*""([^""]+)""\s*,\s*n\s*=>\s*\{\s*)(@?[A-Za-z_][A-Za-z0-9_]*)(\s*=\s*)(.+?)(;\s*\}\s*\},?\s*)$",
         RegexOptions.Compiled);
 
+    private static readonly Regex EnumGetRegex = new(
+        @"\.GetEnumValue<([^>]+)>\(\)",
+        RegexOptions.Compiled);
+
     private static readonly Regex PropertyDeclRegex = new(
         @"^(\s*public\s+)(.+?)(\??)(\s+)(@?[A-Za-z_][A-Za-z0-9_]*)(\s*\{\s*get;\s*set;\s*\})(\s*=\s*default!;)?\s*$",
         RegexOptions.Compiled);
@@ -571,12 +699,12 @@ internal static class CSharpProcessor
     {
         var original = File.ReadAllText(filePath);
         var usesCrlf = original.Contains("\r\n", StringComparison.Ordinal);
-        var lines = original.Replace("\r\n", "\n").Split('\n');
+        var lines = original.Replace("\r\n", "\n").Split('\n').ToList();
 
         // Find the top-level model class declaration and skip ApiError subclasses.
         string? topClassName = null;
         var topClassLine = -1;
-        for (var idx = 0; idx < lines.Length; idx++)
+        for (var idx = 0; idx < lines.Count; idx++)
         {
             var m = ClassDeclRegex.Match(lines[idx]);
             if (m.Success)
@@ -610,7 +738,7 @@ internal static class CSharpProcessor
         var inTopClass = false;
         var topClassDepth = 0;
 
-        for (var idx = 0; idx < lines.Length; idx++)
+        for (var idx = 0; idx < lines.Count; idx++)
         {
             var line = lines[idx];
             if (idx == topClassLine)
@@ -668,8 +796,10 @@ internal static class CSharpProcessor
         braceDepth = 0;
         inTopClass = false;
         var tightenedProps = new HashSet<string>(StringComparer.Ordinal);
+        var requiredEnums = new List<(string WireName, string CsProp, string EnumType)>();
+        var discriminatorNullCheckIdx = -1;
 
-        for (var idx = 0; idx < lines.Length; idx++)
+        for (var idx = 0; idx < lines.Count; idx++)
         {
             var line = lines[idx];
             var trimmed = line.Trim();
@@ -713,16 +843,27 @@ internal static class CSharpProcessor
             }
             else if (inTopClass && braceDepth > topClassDepth)
             {
+                if (discriminatorNullCheckIdx == -1
+                    && trimmed == "if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));")
+                {
+                    discriminatorNullCheckIdx = idx;
+                }
+
                 var dm = DeserializerEntryRegex.Match(line);
                 if (dm.Success)
                 {
+                    var wireName = dm.Groups[2].Value;
                     var csProp = dm.Groups[3].Value;
                     if (tightenedProps.Contains(csProp))
                     {
                         var rhs = dm.Groups[5].Value.Trim();
-                        if (rhs.Contains(".GetEnumValue<", StringComparison.Ordinal))
+                        var enumMatch = EnumGetRegex.Match(rhs);
+                        if (enumMatch.Success)
                         {
-                            lines[idx] = $"{dm.Groups[1].Value}{csProp} = {rhs} ?? throw new global::System.InvalidOperationException(\"Unrecognized or null value for required enum property '{csProp}'.\"){dm.Groups[6].Value}";
+                            var enumType = enumMatch.Groups[1].Value;
+                            requiredEnums.Add((wireName, csProp, enumType));
+                            lines[idx] =
+                                $"{dm.Groups[1].Value}{csProp} = {rhs} is {{ }} v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException(\"Unrecognized or null value for required enum property '{csProp}'.\"){dm.Groups[6].Value}";
                         }
                         else
                         {
@@ -734,6 +875,23 @@ internal static class CSharpProcessor
             }
 
             braceDepth += CountBraceDelta(line);
+        }
+
+        // Validate presence and defined membership for required enum properties inside
+        // CreateFromDiscriminatorValue so missing or null JSON properties cannot silently
+        // fall back to CLR default(TEnum) when Kiota skips the field setter.
+        if (requiredEnums.Count > 0 && discriminatorNullCheckIdx >= 0)
+        {
+            var indent = new string(lines[discriminatorNullCheckIdx].TakeWhile(char.IsWhiteSpace).ToArray());
+            var guardLines = new List<string>(requiredEnums.Count);
+            for (var enumIdx = 0; enumIdx < requiredEnums.Count; enumIdx++)
+            {
+                var (wireName, csProp, enumType) = requiredEnums[enumIdx];
+                guardLines.Add(
+                    $"{indent}if (parseNode.GetChildNode(\"{wireName}\")?.GetEnumValue<{enumType}>() is not {{ }} __enum_{enumIdx} || !global::System.Enum.IsDefined(__enum_{enumIdx})) throw new global::System.InvalidOperationException(\"Missing, null, or unrecognized value for required enum property '{csProp}'.\");");
+            }
+            lines.InsertRange(discriminatorNullCheckIdx + 1, guardLines);
+            modified = true;
         }
 
         if (!modified)

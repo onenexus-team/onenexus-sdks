@@ -59,6 +59,7 @@ namespace OneNexus.Sdk.Cas.Models
         public static global::OneNexus.Sdk.Cas.Models.ServiceClient CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
+            if (parseNode.GetChildNode("lifecycleState")?.GetEnumValue<global::OneNexus.Sdk.Cas.Models.OidcApplicationLifecycleState>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'LifecycleState'.");
             return new global::OneNexus.Sdk.Cas.Models.ServiceClient();
         }
         /// <summary>
@@ -73,7 +74,7 @@ namespace OneNexus.Sdk.Cas.Models
                 { "displayName", n => { if (n.GetStringValue() is { } v) DisplayName = v; } },
                 { "id", n => { if (n.GetGuidValue() is { } v) Id = v; } },
                 { "keys", n => { if (n.GetCollectionOfObjectValues<global::OneNexus.Sdk.Cas.Models.ServiceClientKey>(global::OneNexus.Sdk.Cas.Models.ServiceClientKey.CreateFromDiscriminatorValue)?.AsList() is { } v) Keys = v; } },
-                { "lifecycleState", n => { LifecycleState = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.OidcApplicationLifecycleState>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'LifecycleState'."); } },
+                { "lifecycleState", n => { LifecycleState = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.OidcApplicationLifecycleState>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'LifecycleState'."); } },
                 { "uri", n => { if (n.GetStringValue() is { } v) Uri = v; } },
             };
         }

@@ -2257,7 +2257,7 @@ export interface ListAuthorizationRolesRequest extends Parsable {
     /**
      * Maximum number of roles to return, from 1 through 200.
      */
-    limit?: number;
+    limit?: number | string;
 }
 /**
  * Response body for `POST /api/ListRoles`.
@@ -2297,7 +2297,7 @@ export interface ListPoliciesRequest extends Parsable {
     /**
      * Maximum page size, from 1 through int ListPoliciesRequest.MaxLimit.
      */
-    limit?: number;
+    limit?: number | string;
 }
 /**
  * Response body for `POST /api/ListPolicies`.
@@ -2331,7 +2331,7 @@ export interface ListPolicyAttachmentsRequest extends Parsable {
     /**
      * Maximum number of attachments to return, from 1 through 200.
      */
-    limit?: number;
+    limit?: number | string;
     /**
      * Policy whose direct role attachments to return.
      */
@@ -2373,7 +2373,7 @@ export interface ListRoleAssignmentsRequest extends Parsable {
     /**
      * Maximum number of assignments to return, from 1 through 200.
      */
-    limit?: number;
+    limit?: number | string;
     /**
      * Role URI to filter by. Supply this or AuthorizationAssignee? ListRoleAssignmentsRequest.Assignee, but not both.
      */
@@ -2411,7 +2411,7 @@ export interface ListRolePoliciesRequest extends Parsable {
     /**
      * Maximum number of attachments to return, from 1 through 200.
      */
-    limit?: number;
+    limit?: number | string;
     /**
      * Role whose direct policy attachments to return.
      */
@@ -2450,7 +2450,7 @@ export interface ListUsersRequest extends Parsable {
     /**
      * Maximum number of items returned by this page.
      */
-    limit?: number;
+    limit?: number | string;
     /**
      * Optional search text. Only users whose display name or email matchesare returned: every word of the query must be the start of a word inthe name or email, ignoring case, accents, and punctuation, so`nguyen an` finds "Nguyễn Văn An" and `acme` finds`an.nguyen@acme.vn`. A complete user id finds exactly that user.Blank means no filter. Start from the first page whenever the querychanges.
      */
@@ -3981,7 +3981,7 @@ export const AuthorizationAssigneeKindObject = {
     ServiceClient: "ServiceClient",
 } as const;
 /**
- * The catalogue that owns the newly published policy.
+ * Whether the policy is tenant-managed or platform-managed.
  */
 export const AuthorizationPolicyKindObject = {
     TenantManaged: "TenantManaged",
@@ -3996,7 +3996,7 @@ export const AuthorizationPolicyLifecycleStatusObject = {
     Archived: "Archived",
 } as const;
 /**
- * Publication outcome.
+ * Publication pipeline outcome.
  */
 export const AuthorizationPolicyPublicationDispositionObject = {
     Published: "Published",

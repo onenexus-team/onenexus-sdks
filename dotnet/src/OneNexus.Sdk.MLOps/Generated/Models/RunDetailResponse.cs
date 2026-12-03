@@ -141,6 +141,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public static global::OneNexus.Sdk.MLOps.Models.RunDetailResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
+            if (parseNode.GetChildNode("status")?.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunStatus>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
             return new global::OneNexus.Sdk.MLOps.Models.RunDetailResponse();
         }
         /// <summary>
@@ -166,7 +167,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "name", n => { if (n.GetStringValue() is { } v) Name = v; } },
                 { "output_model", n => { OutputModel = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.TrainingResourceReference>(global::OneNexus.Sdk.MLOps.Models.TrainingResourceReference.CreateFromDiscriminatorValue); } },
                 { "output_model_version", n => { OutputModelVersion = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.TrainingResourceReference>(global::OneNexus.Sdk.MLOps.Models.TrainingResourceReference.CreateFromDiscriminatorValue); } },
-                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunStatus>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunStatus>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "step", n => { Step = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunStep>(); } },
                 { "training_type", n => { if (n.GetStringValue() is { } v) TrainingType = v; } },
                 { "updated_at", n => { if (n.GetDateTimeOffsetValue() is { } v) UpdatedAt = v; } },

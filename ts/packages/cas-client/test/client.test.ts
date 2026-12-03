@@ -16,6 +16,8 @@ import {
     UserLifecycleStateObject,
     type CreateUserRequest,
     type ListMyTenantsResponse,
+    type ListPoliciesRequest,
+    type ListUsersRequest,
     type ListUsersResponse,
     type SuspendUserResponse,
     type UnsuspendUserResponse,
@@ -147,6 +149,28 @@ describe('CasClient', () => {
 
             expect(await cas.listUsers(req)).toEqual(expected);
             expect(observedBody).toEqual(req);
+        });
+
+        it('listUsers accepts quoted string page limits and serializes them cleanly', async () => {
+            let observedBody: unknown;
+            server.use(
+                http.post(`${BASE_URL}/api/ListUsers`, async ({ request }) => {
+                    observedBody = await request.json();
+                    return HttpResponse.json({ items: [], before: null, after: null });
+                }),
+            );
+
+            const cas = new CasClient({ baseUrl: BASE_URL, credentials: staticCreds() });
+            const result = await cas.listUsers({ limit: '20' });
+
+            expect(result).toEqual({ items: [], before: null, after: null });
+            expect(observedBody).toEqual({ limit: '20' });
+            expectTypeOf<ListUsersRequest['limit']>().toEqualTypeOf<
+                number | string | undefined
+            >();
+            expectTypeOf<ListPoliciesRequest['limit']>().toEqualTypeOf<
+                number | string | undefined
+            >();
         });
 
         it.each([
@@ -512,6 +536,11 @@ describe('CasClient', () => {
                 cas.confirmChange({
                     changeId,
                     code: '035790',
+                }),
+            ).resolves.toBeUndefined();
+            await expect(
+                cas.confirmChange({
+                    changeId,
                     passkeyAnswer: {
                         id: 'cred-1',
                         response: { clientDataJSON: 'eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0=' },
@@ -522,7 +551,8 @@ describe('CasClient', () => {
                 `AddTenantOwner:{"userId":"${userId}"}`,
                 `RemoveTenantOwner:{"userId":"${userId}"}`,
                 `SendChangeCode:{"changeId":"${changeId}"}`,
-                `ConfirmChange:{"changeId":"${changeId}","code":"035790","passkeyAnswer":{"id":"cred-1","response":{"clientDataJSON":"eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0="}}}`,
+                `ConfirmChange:{"changeId":"${changeId}","code":"035790"}`,
+                `ConfirmChange:{"changeId":"${changeId}","passkeyAnswer":{"id":"cred-1","response":{"clientDataJSON":"eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0="}}}`,
             ]);
         });
 
@@ -830,6 +860,22 @@ describe('CasClient', () => {
     });
 
     describe('error mapping', () => {
+        it('rejects a 200 response with a top-level JSON null body', async () => {
+            server.use(
+                http.post(
+                    `${BASE_URL}/api/ListUsers`,
+                    () =>
+                        new HttpResponse('null', {
+                            status: 200,
+                            headers: { 'content-type': 'application/json' },
+                        }),
+                ),
+            );
+
+            const cas = new CasClient({ baseUrl: BASE_URL, credentials: staticCreds() });
+            await expect(cas.listUsers()).rejects.toThrow(/empty or null response body/);
+        });
+
         it('translates a 409 with already_exists into AlreadyExistsError', async () => {
             server.use(
                 http.post(`${BASE_URL}/api/CreateUser`, () =>

@@ -87,6 +87,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public static global::OneNexus.Sdk.MLOps.Models.RunCheckpointPublicResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
+            if (parseNode.GetChildNode("status")?.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunCheckpointStatus>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
             return new global::OneNexus.Sdk.MLOps.Models.RunCheckpointPublicResponse();
         }
         /// <summary>
@@ -106,7 +107,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "name", n => { if (n.GetStringValue() is { } v) Name = v; } },
                 { "size_bytes", n => { if (n.GetIntValue() is { } v) SizeBytes = v; } },
                 { "source_attempt", n => { SourceAttempt = n.GetIntValue(); } },
-                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunCheckpointStatus>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunCheckpointStatus>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "status_message", n => { if (n.GetStringValue() is { } v) StatusMessage = v; } },
                 { "step", n => { Step = n.GetIntValue(); } },
                 { "updated_at", n => { UpdatedAt = n.GetDateTimeOffsetValue(); } },

@@ -27,6 +27,7 @@ namespace OneNexus.Sdk.Cas.Support.Models
         public static global::OneNexus.Sdk.Cas.Support.Models.SuspendTenantUserResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
+            if (parseNode.GetChildNode("status")?.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserLifecycleState>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
             return new global::OneNexus.Sdk.Cas.Support.Models.SuspendTenantUserResponse();
         }
         /// <summary>
@@ -37,7 +38,7 @@ namespace OneNexus.Sdk.Cas.Support.Models
         {
             return new Dictionary<string, Action<IParseNode>>
             {
-                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserLifecycleState>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserLifecycleState>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "userId", n => { if (n.GetGuidValue() is { } v) UserId = v; } },
             };
         }

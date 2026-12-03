@@ -161,7 +161,7 @@ public sealed class MLOpsContractTests
             }
             Assert.AreEqual("training", body.RootElement.GetProperty("name").GetString());
             Assert.AreEqual(2, body.RootElement.GetProperty("page").GetInt32());
-            return TestHandler.Json("""{"items":[{"name":"training"}],"total_pages":3}""");
+            return TestHandler.Json("""{"items":[{"name":"training","status":"READY"}],"total_pages":3}""");
         }));
         var credentials = new TokenGrantCredentials(new AccessToken("cas", DateTimeOffset.UtcNow.AddHours(1)));
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
@@ -223,6 +223,7 @@ public sealed class MLOpsContractTests
     [DynamicData(nameof(PagedOperations))]
     public async Task ListAllReadsEveryPage(string path, string method, int limit)
     {
+        var item = WireTests.MinimalPagedItemJson("mlops", path);
         var pages = new List<int>();
         using var http = new HttpClient(new TestHandler(async (request, ct) =>
         {
@@ -230,7 +231,7 @@ public sealed class MLOpsContractTests
             JsonNode body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
             Assert.AreEqual(limit, (int?)body["limit"] ?? 0);
             pages.Add((int)body["page"]!);
-            return TestHandler.Json("""{"items":[{}],"total_pages":2}""");
+            return TestHandler.Json($$"""{"items":[{{item}}],"total_pages":2}""");
         }));
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
         MLOpsClient client = sdk.CreateMLOpsClient(new TokenGrantCredentials(new AccessToken("cas", DateTimeOffset.UtcNow.AddHours(1))), Origin);
@@ -250,7 +251,7 @@ public sealed class MLOpsContractTests
         {
             JsonNode body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
             bodies.Add(body);
-            var items = (int)body["page"]! < firstEmptyPage ? """[{"name":"training"}]""" : "[]";
+            var items = (int)body["page"]! < firstEmptyPage ? """[{"name":"training","status":"READY"}]""" : "[]";
             return TestHandler.Json($$"""{"items":{{items}},"total_pages":{{totalPages}}}""");
         }));
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });

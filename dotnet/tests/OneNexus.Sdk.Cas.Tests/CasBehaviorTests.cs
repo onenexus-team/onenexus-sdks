@@ -166,7 +166,7 @@ public sealed class CasBehaviorTests
         {
             bodies.Add(JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!);
             // An empty page can still carry a cursor to the next one.
-            return TestHandler.Json(bodies.Count % 2 == 1 ? """{"items":[],"after":"next"}""" : """{"items":[{"displayName":"An"}]}""");
+            return TestHandler.Json(bodies.Count % 2 == 1 ? """{"items":[],"after":"next"}""" : """{"items":[{"displayName":"An","kind":"Member","status":"Active"}]}""");
         }));
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
         CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
@@ -202,7 +202,7 @@ public sealed class CasBehaviorTests
         using var http = new HttpClient(new TestHandler((_, _) =>
         {
             calls++;
-            return Task.FromResult(TestHandler.Json("""{"items":[{}],"after":"same"}"""));
+            return Task.FromResult(TestHandler.Json("""{"items":[{"kind":"Member","status":"Active"}],"after":"same"}"""));
         }));
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
         CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
@@ -223,11 +223,11 @@ public sealed class CasBehaviorTests
         {
             if (request.RequestUri?.AbsolutePath == "/api/GetPolicy")
             {
-                return TestHandler.Json("{\"policy\":{\"document\":" + document + "}}");
+                return TestHandler.Json("{\"policy\":{\"kind\":\"TenantManaged\",\"status\":\"Published\",\"document\":" + document + "}}");
             }
             var body = await request.Content!.ReadAsStringAsync(ct);
             Assert.IsTrue(JsonNode.DeepEquals(JsonNode.Parse(document), JsonNode.Parse(body)?["document"]));
-            return TestHandler.Json("{}");
+            return TestHandler.Json("""{"kind":"TenantManaged","disposition":"Published"}""");
         }));
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
         CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);

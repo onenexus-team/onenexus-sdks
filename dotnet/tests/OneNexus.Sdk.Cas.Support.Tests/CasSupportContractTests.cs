@@ -58,20 +58,13 @@ public sealed class CasSupportContractTests
     }
 
     [TestMethod]
-    public async Task RejectsUnrecognizedRequiredEnumValue()
+    [DataRow("""{"data":{"tenantId":"0193fabc-1234-7def-abcd-1234567890aa","displayName":"Acme Inc","status":"Maintenance","createdAt":"2026-05-13T10:00:00Z"}}""", DisplayName = "Unrecognized enum name")]
+    [DataRow("""{"data":{"tenantId":"0193fabc-1234-7def-abcd-1234567890aa","displayName":"Acme Inc","status":null,"createdAt":"2026-05-13T10:00:00Z"}}""", DisplayName = "Explicit null enum")]
+    [DataRow("""{"data":{"tenantId":"0193fabc-1234-7def-abcd-1234567890aa","displayName":"Acme Inc","createdAt":"2026-05-13T10:00:00Z"}}""", DisplayName = "Omitted required enum")]
+    [DataRow("""{"data":{"tenantId":"0193fabc-1234-7def-abcd-1234567890aa","displayName":"Acme Inc","status":"98","createdAt":"2026-05-13T10:00:00Z"}}""", DisplayName = "Unnamed numeric enum string")]
+    public async Task RejectsInvalidOrMissingRequiredEnumValue(string payload)
     {
-        using var http = new HttpClient(new TestHandler((_, _) =>
-            Task.FromResult(TestHandler.Json(
-                """
-                {
-                  "data": {
-                    "tenantId": "0193fabc-1234-7def-abcd-1234567890aa",
-                    "displayName": "Acme Inc",
-                    "status": "Maintenance",
-                    "createdAt": "2026-05-13T10:00:00Z"
-                  }
-                }
-                """))));
+        using var http = new HttpClient(new TestHandler((_, _) => Task.FromResult(TestHandler.Json(payload))));
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
         CasSupportClient client = sdk.CreateCasSupportClient(WireTests.Token(), WireTests.Origin);
 
@@ -82,10 +75,34 @@ public sealed class CasSupportContractTests
             }));
     }
 
+    [TestMethod]
+    [DataRow("Active", TenantStatus.Active)]
+    [DataRow("Suspended", TenantStatus.Suspended)]
+    public async Task AcceptsDefinedRequiredEnumValues(string wireStatus, TenantStatus expected)
+    {
+        string payload = $$$"""{"data":{"tenantId":"0193fabc-1234-7def-abcd-1234567890aa","displayName":"Acme Inc","status":"{{{wireStatus}}}","createdAt":"2026-05-13T10:00:00Z"}}""";
+        using var http = new HttpClient(new TestHandler((_, _) => Task.FromResult(TestHandler.Json(payload))));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasSupportClient client = sdk.CreateCasSupportClient(WireTests.Token(), WireTests.Origin);
+
+        DescribeTenantResponse response = await client.DescribeTenantAsync(new DescribeTenantRequest
+        {
+            TenantId = Guid.Parse("0193fabc-1234-7def-abcd-1234567890aa"),
+        });
+
+        Assert.AreEqual(expected, response.Data.Status);
+    }
+
     public static IEnumerable<object[]> Operations => WireTests.Operations("cas-support");
 
     [TestMethod]
     [DynamicData(nameof(Operations))]
     public async Task SendsContractRequest(string operation, string path, bool keyed, bool noContent) =>
-        await WireTests.ExerciseAsync(sdk => sdk.CreateCasSupportClient(WireTests.Token(), WireTests.Origin), operation, path, keyed, noContent);
+        await WireTests.ExerciseAsync(
+            sdk => sdk.CreateCasSupportClient(WireTests.Token(), WireTests.Origin),
+            operation,
+            path,
+            keyed,
+            noContent,
+            WireTests.MinimalResponseJson("cas-support", path));
 }

@@ -51,6 +51,7 @@ namespace OneNexus.Sdk.Cas.Models
         public static global::OneNexus.Sdk.Cas.Models.UpdatePolicyResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
+            if (parseNode.GetChildNode("disposition")?.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyPublicationDisposition>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Disposition'.");
             return new global::OneNexus.Sdk.Cas.Models.UpdatePolicyResponse();
         }
         /// <summary>
@@ -63,7 +64,7 @@ namespace OneNexus.Sdk.Cas.Models
             {
                 { "contentStateToken", n => { ContentStateToken = n.GetStringValue(); } },
                 { "diagnostics", n => { if (n.GetCollectionOfPrimitiveValues<string>()?.AsList() is { } v) Diagnostics = v; } },
-                { "disposition", n => { Disposition = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyPublicationDisposition>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Disposition'."); } },
+                { "disposition", n => { Disposition = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyPublicationDisposition>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Disposition'."); } },
                 { "kind", n => { Kind = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyKind>(); } },
                 { "reasonCode", n => { if (n.GetStringValue() is { } v) ReasonCode = v; } },
             };

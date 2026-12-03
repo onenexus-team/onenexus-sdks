@@ -107,7 +107,7 @@ internal static class Program
                 {
                     if (body.RootElement.GetProperty("kind").GetString() == "TenantManaged")
                     {
-                        return TestHandler.Json("""{"policy":{"kind":"TenantManaged","document":{"rules":[{"enabled":true}]}}}""");
+                        return TestHandler.Json("""{"policy":{"kind":"TenantManaged","status":"Published","document":{"rules":[{"enabled":true}]}}}""");
                     }
                 }
                 break;
@@ -116,18 +116,18 @@ internal static class Program
                 {
                     if (body.RootElement.GetProperty("document").GetProperty("rules")[0].GetProperty("enabled").GetBoolean())
                     {
-                        return TestHandler.Json("{}");
+                        return TestHandler.Json("""{"kind":"TenantManaged","disposition":"Published"}""");
                     }
                 }
                 break;
             case "/support-api/ListTenants" when request.Headers.Authorization?.Parameter == "service":
-                return TestHandler.Json("""{"items":[{"displayName":"Example"}]}""");
+                return TestHandler.Json("""{"items":[{"displayName":"Example","status":"Active"}]}""");
             case "/api/v1/DataHub/ListDatasets" when request.Headers.Authorization?.Parameter == "user":
                 using (var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken)))
                 {
                     if (body.RootElement.GetProperty("name").GetString() == "training")
                     {
-                        return TestHandler.Json("""{"items":[{"name":"training"}],"total_pages":1}""");
+                        return TestHandler.Json("""{"items":[{"name":"training","status":"READY"}],"total_pages":1}""");
                     }
                 }
                 break;

@@ -1244,7 +1244,7 @@ export interface ListTenantsRequest extends Parsable {
     /**
      * Maximum number of items returned in the page. Defaults toint ListTenantsRequest.DefaultLimit when omitted from the request body.Must be between 1 and int ListTenantsRequest.MaxLimit inclusive.
      */
-    limit?: number;
+    limit?: number | string;
     /**
      * Search text, at most 256 characters and at least 2 after trimming.Every word of the query must be the start of a word in the tenant'sdisplay name, ignoring case, accents, and punctuation, so`an binh` finds "Công ty TNHH An Bình" and `acme` finds"Acme-Corp". A complete tenant id finds exactly that tenant.Returns the first int ListTenantsRequest.Limit matches in id order, with nocursors.
      */
@@ -1286,7 +1286,7 @@ export interface ListTenantUsersRequest extends Parsable {
     /**
      * Maximum number of items returned in the page. Defaults toint ListTenantUsersRequest.DefaultLimit when omitted from the request body.Must be between 1 and int ListTenantUsersRequest.MaxLimit inclusive.
      */
-    limit?: number;
+    limit?: number | string;
     /**
      * Optional search text. Only users whose display name or email matchesare returned: every word of the query must be the start of a word inthe name or email, ignoring case, accents, and punctuation, so`nguyen an` finds "Nguyễn Văn An" and `acme` finds`an.nguyen@acme.vn`. A complete user id finds exactly that user.Blank means no filter. Start from the first page whenever the querychanges.
      */
@@ -1502,7 +1502,7 @@ export interface SearchUsersRequest extends Parsable {
     /**
      * Maximum number of items returned by this page.
      */
-    limit?: number;
+    limit?: number | string;
     /**
      * Search text. Every word of the query must be the start of a word inthe user's display name or email, ignoring case, accents, andpunctuation, so `nguyen an` finds "Nguyễn Văn An" and`an.nguyen@acme.vn` finds that address. A complete user id findsexactly that user. Start from the first page whenever the query changes.
      */
@@ -2355,7 +2355,7 @@ export interface ValidationProblemDetails extends AdditionalDataHolder, ApiError
 export interface ValidationProblemDetails_errors extends AdditionalDataHolder, Parsable {
 }
 /**
- * Lifecycle status.
+ * The current status after the operation.
  */
 export const TenantStatusObject = {
     Active: "Active",
@@ -2371,7 +2371,7 @@ export const UserKindObject = {
     Member: "Member",
 } as const;
 /**
- * The user's lifecycle state after the operation.
+ * The user's lifecycle state.
  */
 export const UserLifecycleStateObject = {
     PendingActivation: "PendingActivation",

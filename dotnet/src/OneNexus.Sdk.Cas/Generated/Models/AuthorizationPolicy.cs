@@ -85,6 +85,8 @@ namespace OneNexus.Sdk.Cas.Models
         public static global::OneNexus.Sdk.Cas.Models.AuthorizationPolicy CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
+            if (parseNode.GetChildNode("kind")?.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyKind>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Kind'.");
+            if (parseNode.GetChildNode("status")?.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyLifecycleStatus>() is not { } __enum_1 || !global::System.Enum.IsDefined(__enum_1)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
             return new global::OneNexus.Sdk.Cas.Models.AuthorizationPolicy();
         }
         /// <summary>
@@ -100,10 +102,10 @@ namespace OneNexus.Sdk.Cas.Models
                 { "description", n => { if (n.GetStringValue() is { } v) Description = v; } },
                 { "document", n => { if (n.GetObjectValue<global::OneNexus.Sdk.Cas.Models.JsonElement>(global::OneNexus.Sdk.Cas.Models.JsonElement.CreateFromDiscriminatorValue) is { } v) Document = v; } },
                 { "documentHash", n => { if (n.GetStringValue() is { } v) DocumentHash = v; } },
-                { "kind", n => { Kind = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyKind>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Kind'."); } },
+                { "kind", n => { Kind = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyKind>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Kind'."); } },
                 { "name", n => { if (n.GetStringValue() is { } v) Name = v; } },
                 { "publishedAtUtc", n => { PublishedAtUtc = n.GetDateTimeOffsetValue(); } },
-                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyLifecycleStatus>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyLifecycleStatus>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "updatedByUri", n => { if (n.GetStringValue() is { } v) UpdatedByUri = v; } },
             };
         }

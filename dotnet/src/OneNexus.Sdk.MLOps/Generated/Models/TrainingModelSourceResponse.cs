@@ -57,6 +57,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public static global::OneNexus.Sdk.MLOps.Models.TrainingModelSourceResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
+            if (parseNode.GetChildNode("source")?.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.TrainingModelSourceResponse_source>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Source'.");
             return new global::OneNexus.Sdk.MLOps.Models.TrainingModelSourceResponse();
         }
         /// <summary>
@@ -70,7 +71,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "huggingface_id", n => { HuggingfaceId = n.GetStringValue(); } },
                 { "model", n => { Model = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.TrainingResourceReference>(global::OneNexus.Sdk.MLOps.Models.TrainingResourceReference.CreateFromDiscriminatorValue); } },
                 { "model_version", n => { ModelVersion = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.TrainingResourceReference>(global::OneNexus.Sdk.MLOps.Models.TrainingResourceReference.CreateFromDiscriminatorValue); } },
-                { "source", n => { Source = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.TrainingModelSourceResponse_source>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Source'."); } },
+                { "source", n => { Source = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.TrainingModelSourceResponse_source>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Source'."); } },
             };
         }
         /// <summary>

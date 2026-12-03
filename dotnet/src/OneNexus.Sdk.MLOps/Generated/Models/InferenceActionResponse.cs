@@ -53,6 +53,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public static global::OneNexus.Sdk.MLOps.Models.InferenceActionResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
+            if (parseNode.GetChildNode("status")?.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceInstanceStatus>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
             return new global::OneNexus.Sdk.MLOps.Models.InferenceActionResponse();
         }
         /// <summary>
@@ -67,7 +68,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "message_code", n => { if (n.GetStringValue() is { } v) MessageCode = v; } },
                 { "operation_id", n => { OperationId = n.GetGuidValue(); } },
                 { "resource_id", n => { if (n.GetGuidValue() is { } v) ResourceId = v; } },
-                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceInstanceStatus>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceInstanceStatus>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
             };
         }
         /// <summary>

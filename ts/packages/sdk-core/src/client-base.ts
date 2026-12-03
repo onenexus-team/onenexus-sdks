@@ -105,9 +105,9 @@ export abstract class ClientBase {
         promise: Promise<Parsable | undefined>,
     ): Promise<TResponse> {
         const result = await promise;
-        if (result === undefined) {
+        if (result === undefined || result === null) {
             throw new Error(
-                'Server returned an empty response body for an operation that requires a payload.',
+                'Server returned an empty or null response body for an operation that requires a payload.',
             );
         }
         return result as TResponse;

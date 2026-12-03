@@ -57,6 +57,8 @@ namespace OneNexus.Sdk.Cas.Support.Models
         public static global::OneNexus.Sdk.Cas.Support.Models.TenantUserSummary CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
+            if (parseNode.GetChildNode("kind")?.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserKind>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Kind'.");
+            if (parseNode.GetChildNode("status")?.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserLifecycleState>() is not { } __enum_1 || !global::System.Enum.IsDefined(__enum_1)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
             return new global::OneNexus.Sdk.Cas.Support.Models.TenantUserSummary();
         }
         /// <summary>
@@ -71,8 +73,8 @@ namespace OneNexus.Sdk.Cas.Support.Models
                 { "displayName", n => { if (n.GetStringValue() is { } v) DisplayName = v; } },
                 { "email", n => { if (n.GetStringValue() is { } v) Email = v; } },
                 { "emailConfirmed", n => { if (n.GetBoolValue() is { } v) EmailConfirmed = v; } },
-                { "kind", n => { Kind = n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserKind>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Kind'."); } },
-                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserLifecycleState>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
+                { "kind", n => { Kind = n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserKind>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Kind'."); } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserLifecycleState>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "userId", n => { if (n.GetGuidValue() is { } v) UserId = v; } },
                 { "userUri", n => { if (n.GetStringValue() is { } v) UserUri = v; } },
             };

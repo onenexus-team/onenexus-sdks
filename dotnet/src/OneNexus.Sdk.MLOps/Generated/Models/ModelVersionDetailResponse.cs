@@ -98,6 +98,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public static global::OneNexus.Sdk.MLOps.Models.ModelVersionDetailResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
+            if (parseNode.GetChildNode("status")?.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.ModelVersionStatus>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'Status'.");
             return new global::OneNexus.Sdk.MLOps.Models.ModelVersionDetailResponse();
         }
         /// <summary>
@@ -119,7 +120,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "model_id", n => { if (n.GetGuidValue() is { } v) ModelId = v; } },
                 { "name", n => { if (n.GetStringValue() is { } v) Name = v; } },
                 { "source", n => { if (n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.ModelVersionSourceResponse>(global::OneNexus.Sdk.MLOps.Models.ModelVersionSourceResponse.CreateFromDiscriminatorValue) is { } v) Source = v; } },
-                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.ModelVersionStatus>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.ModelVersionStatus>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "status_message", n => { if (n.GetStringValue() is { } v) StatusMessage = v; } },
                 { "total_size_bytes", n => { if (n.GetIntValue() is { } v) TotalSizeBytes = v; } },
                 { "updated_at", n => { if (n.GetDateTimeOffsetValue() is { } v) UpdatedAt = v; } },

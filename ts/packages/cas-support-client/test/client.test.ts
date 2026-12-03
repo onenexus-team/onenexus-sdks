@@ -19,6 +19,8 @@ import {
     type CedarDiagnosticValue,
     type CreateTenantRequest,
     type EvaluateAuthorizationRequest,
+    type ListTenantsRequest,
+    type ListTenantUsersRequest,
     type ListTenantUsersResponse,
     type SearchUsersRequest,
     type SearchUsersResponse,
@@ -242,6 +244,46 @@ describe('CasSupportClient', () => {
             expect(observedAuth).toBe('Bearer at-static');
         });
 
+        it('accepts quoted string page limits on listTenants, listTenantUsers, and searchUsers', async () => {
+            const observed = new Map<string, unknown>();
+            server.use(
+                http.post(`${BASE_URL}/support-api/ListTenants`, async ({ request }) => {
+                    observed.set('listTenants', await request.json());
+                    return HttpResponse.json({ items: [] });
+                }),
+                http.post(`${BASE_URL}/support-api/ListTenantUsers`, async ({ request }) => {
+                    observed.set('listTenantUsers', await request.json());
+                    return HttpResponse.json({ items: [] });
+                }),
+                http.post(`${BASE_URL}/support-api/SearchUsers`, async ({ request }) => {
+                    observed.set('searchUsers', await request.json());
+                    return HttpResponse.json({ items: [] });
+                }),
+            );
+
+            const support = new CasSupportClient({ baseUrl: BASE_URL, credentials: staticCreds() });
+            await support.listTenants({ limit: '20' });
+            await support.listTenantUsers({ tenantId: TENANT_ID, limit: '25' });
+            await support.searchUsers({ query: 'alice', limit: '30' });
+
+            expect(observed).toEqual(
+                new Map<string, unknown>([
+                    ['listTenants', { limit: '20' }],
+                    ['listTenantUsers', { tenantId: TENANT_ID, limit: '25' }],
+                    ['searchUsers', { query: 'alice', limit: '30' }],
+                ]),
+            );
+            expectTypeOf<ListTenantsRequest['limit']>().toEqualTypeOf<
+                number | string | undefined
+            >();
+            expectTypeOf<ListTenantUsersRequest['limit']>().toEqualTypeOf<
+                number | string | undefined
+            >();
+            expectTypeOf<SearchUsersRequest['limit']>().toEqualTypeOf<
+                number | string | undefined
+            >();
+        });
+
         it.each([
             ['suspendTenantUser', 'SuspendTenantUser', 'Suspended'],
             ['unsuspendTenantUser', 'UnsuspendTenantUser', 'Active'],
@@ -449,7 +491,7 @@ describe('CasSupportClient', () => {
             expect(result.status).toBe('Active');
         });
 
-        it('evaluateAuthorization serializes plain JSON context and returns typed Cedar attributes and tags', async () => {
+        it('evaluateAuthorization serializes plain JSON context (including getValue and quoted keys) and preserves Object.prototype attribute names', async () => {
             let observedBody: unknown;
             const wireEntities = [
                 {
@@ -469,9 +511,11 @@ describe('CasSupportClient', () => {
                             fields: { region: { kind: 'string', value: 'ric1' } },
                         },
                         clientIp: { kind: 'extension', function: 'ip', value: '192.0.2.1' },
+                        toString: { kind: 'string', value: 'custom-attr' },
                     },
                     tags: {
                         env: { kind: 'string', value: 'prod' },
+                        toString: { kind: 'string', value: 'custom-tag' },
                     },
                 },
             ];
@@ -494,7 +538,9 @@ describe('CasSupportClient', () => {
                 resource: 'onenexus:resource/document-1',
                 context: {
                     source: 'sdk-test',
-                    nested: { flag: true, count: 2 },
+                    getValue: 'monthly',
+                    'quote"key': 'ok',
+                    nested: { flag: true, count: 2, getValue: 'inner' },
                 },
             };
             const result = await support.evaluateAuthorization(req);
@@ -506,14 +552,25 @@ describe('CasSupportClient', () => {
                 resource: 'onenexus:resource/document-1',
                 context: {
                     source: 'sdk-test',
-                    nested: { flag: true, count: 2 },
+                    getValue: 'monthly',
+                    'quote"key': 'ok',
+                    nested: { flag: true, count: 2, getValue: 'inner' },
                 },
             });
 
             const entity = result.cedarEntities[0];
+            const toStringKey = 'toString';
             expect(entity).toEqual(wireEntities[0]);
             expect(entity?.attributes['department']).toEqual({ kind: 'string', value: 'ops' });
+            expect(Object.getOwnPropertyDescriptor(entity?.attributes, toStringKey)?.value).toEqual({
+                kind: 'string',
+                value: 'custom-attr',
+            });
             expect(entity?.tags['env']).toEqual({ kind: 'string', value: 'prod' });
+            expect(Object.getOwnPropertyDescriptor(entity?.tags, toStringKey)?.value).toEqual({
+                kind: 'string',
+                value: 'custom-tag',
+            });
 
             const dept: CedarDiagnosticValue | undefined = entity?.attributes['department'];
             expect(dept?.kind === 'string' ? dept.value : undefined).toBe('ops');

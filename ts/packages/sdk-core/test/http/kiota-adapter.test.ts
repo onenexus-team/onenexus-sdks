@@ -1,4 +1,5 @@
 import {
+    type AdditionalDataHolder,
     HttpMethod,
     type Parsable,
     type ParseNode,
@@ -11,6 +12,7 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { ClientBase, type ClientBaseConfig } from '../../src/client-base.js';
 import type { AccessToken, ClientContext, Credentials } from '../../src/credentials/credentials.js';
 import { AuthenticationError, StaleCredentialsError } from '../../src/credentials/credentials.js';
 import {
@@ -20,6 +22,11 @@ import {
     ResourceExhaustedError,
     UnavailableError,
 } from '../../src/http/errors.js';
+import {
+    PlatformJsonParseNodeFactory,
+    PlatformJsonSerializationWriter,
+    toUntypedNode,
+} from '../../src/http/json-serialization.js';
 import { createKiotaAdapter } from '../../src/http/kiota-adapter.js';
 import {
     type PlatformMiddlewareFactory,
@@ -831,5 +838,83 @@ describe('createKiotaAdapter', () => {
         expect(fetchB).toHaveBeenCalledOnce();
         expect(seenHeadersA).toEqual(['Bearer at-custom|applied']);
         expect(seenHeadersB).toEqual(['Bearer at-custom|applied']);
+    });
+});
+
+describe('PlatformJsonSerializationWriter & PlatformJsonParseNode', () => {
+    it('escapes arbitrary property keys, handles getValue plain objects, and writes numeric strings cleanly', () => {
+        const writer = new PlatformJsonSerializationWriter();
+        const plainContext: Record<string, unknown> = {
+            getValue: 'monthly',
+            'quote"key': 'ok',
+            '': 'empty',
+        };
+        writer.writeObjectValue(undefined, { context: plainContext }, (w) => {
+            w.writeObjectValue('context', plainContext);
+            w.writeObjectValue('wrapped', toUntypedNode(plainContext));
+            w.writeNumberValue('limit', '20' as unknown as number);
+            w.writeAdditionalData({ 'a"b\\c': true, '': 1 });
+        });
+
+        const parsed = JSON.parse(new TextDecoder().decode(writer.getSerializedContent())) as Record<
+            string,
+            unknown
+        >;
+        expect(parsed).toEqual({
+            context: { getValue: 'monthly', 'quote"key': 'ok', '': 'empty' },
+            wrapped: { getValue: 'monthly', 'quote"key': 'ok', '': 'empty' },
+            limit: '20',
+            'a"b\\c': true,
+            '': 1,
+        });
+    });
+
+    it('uses own-property deserializer lookup so Object.prototype keys land safely in additionalData', () => {
+        interface MapHolder extends Parsable, AdditionalDataHolder {}
+        const factory = () => () => ({});
+        const factoryNode = new PlatformJsonParseNodeFactory();
+        const rawJson = '{"region":{"kind":"string","value":"ric1"},"toString":{"kind":"string","value":"custom"},"__proto__":{"kind":"string","value":"proto-val"}}';
+        const parseNode = factoryNode.getRootParseNode(
+            'application/json',
+            new TextEncoder().encode(rawJson).buffer,
+        );
+
+        const result = parseNode.getObjectValue<MapHolder>(factory);
+        const toStringKey = 'toString';
+        expect(result.additionalData).toBeDefined();
+        expect(Object.getPrototypeOf(result.additionalData)).toBeNull();
+        expect(result.additionalData?.['region']).toEqual({ kind: 'string', value: 'ric1' });
+        expect(Object.getOwnPropertyDescriptor(result.additionalData, toStringKey)?.value).toEqual({
+            kind: 'string',
+            value: 'custom',
+        });
+        expect(Object.getOwnPropertyDescriptor(result.additionalData, '__proto__')?.value).toEqual({
+            kind: 'string',
+            value: 'proto-val',
+        });
+    });
+
+    it('ClientBase.required rejects both undefined and top-level JSON null responses', async () => {
+        class TestClient extends ClientBase {
+            constructor(config: ClientBaseConfig) {
+                super(config);
+            }
+
+            check<T extends Parsable>(value: T | null | undefined): Promise<T> {
+                return this.required<T>(Promise.resolve(value as Parsable | undefined));
+            }
+        }
+
+        const client = new TestClient({
+            baseUrl: BASE_URL,
+            credentials: makeCredentials(token('ok')),
+        });
+        await expect(client.check<PingPayload>({ ok: true })).resolves.toEqual({ ok: true });
+        await expect(client.check<PingPayload>(undefined)).rejects.toThrow(
+            /empty or null response body/,
+        );
+        await expect(client.check<PingPayload>(null)).rejects.toThrow(
+            /empty or null response body/,
+        );
     });
 });
