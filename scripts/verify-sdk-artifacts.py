@@ -93,14 +93,17 @@ def verify(language, version, directory):
     for name in expected:
         path = root / name
         if language == "python":
+            expected_package = name.removesuffix(f"-{version}-py3-none-any.whl")
             with zipfile.ZipFile(path) as z:
                 (metadata,) = [
                     n for n in z.namelist() if n.endswith(".dist-info/METADATA")
                 ]
                 m = BytesParser().parsebytes(z.read(metadata))
+                normalized_name = re.sub(r"[-_.]+", "_", m["Name"] or "").lower()
                 if (
                     m["Version"] != version
-                    or m["Name"].replace("-", "_") not in EXPECTED["python"]
+                    or normalized_name != expected_package
+                    or metadata != f"{expected_package}-{version}.dist-info/METADATA"
                 ):
                     raise ValueError("python_sdk_version_or_name_mismatch")
                 requires_dist = [x.strip() for x in m.get_all("Requires-Dist", [])]
@@ -110,11 +113,11 @@ def verify(language, version, directory):
                 ):
                     raise ValueError("separate_contract_dependency")
                 if (
-                    "observability_python" in name
+                    expected_package == "onenexus_observability_python"
                     and "onenexus_observability/schema.json" not in z.namelist()
                 ):
                     raise ValueError("missing_embedded_rules")
-                if m["Name"] == "nexusai":
+                if expected_package == "nexusai":
                     names = set(z.namelist())
                     if "nexusai/py.typed" not in names:
                         raise ValueError("missing_nexusai_py_typed")

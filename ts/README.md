@@ -46,12 +46,14 @@ local tarballs under `ts/.local-packages/`.
 ## Release packages
 
 Local TypeScript package versions are synchronized from the repository-level
-`../VERSION` file before packaging. Publishing a GitHub release with a tag such
-as `v0.0.6` triggers the SDK release workflow, which derives `0.0.6` from the tag
-and uses it as every registered release package's version. Both jobs use
-`self-hosted` runners. The TypeScript job caches pnpm package restores, builds
-and tests the workspace, attaches the `.tgz` tarballs to the triggering release,
-and publishes the packages to GitHub Packages' npm registry.
+`../VERSION` file before packaging. Pushing an unused stable tag such as
+`v1.2.0` on `main` triggers the unified SDK release workflow
+(`workflow_dispatch` runs a dry-run build without publishing), which derives
+`1.2.0` from the tag and uses it as every release package's version. Do not
+pre-create the GitHub Release manually; the workflow builds and tests all
+languages, publishes the packages to GitHub Packages' npm registry, and creates
+the immutable GitHub Release with all `.tgz` tarballs and `SHA256SUMS`
+attached.
 
 Consumers using GitHub Packages need an npm token that can read packages and a
 scope mapping for the OneNexus packages:
@@ -64,7 +66,7 @@ scope mapping for the OneNexus packages:
 Then install package versions normally:
 
 ```sh
-pnpm add @onenexus-team/sdk-core@0.0.1 @onenexus-team/cas-client@0.0.1
+pnpm add @onenexus-team/sdk-core@1.2.0 @onenexus-team/cas-client@1.2.0
 ```
 
 The generated release also contains tarballs that can be installed directly from
@@ -359,10 +361,12 @@ The key must be created outside transport retry middleware so retries reuse it.
 ### 8. Register the package for releases
 
 Add the new package's `package.json` path to `packagePaths` in
-[`scripts/sync-ts-package-versions.mjs`](../scripts/sync-ts-package-versions.mjs).
-Add its package directory to the publish loop in
-[`.github/workflows/sdk-release.yml`](../.github/workflows/sdk-release.yml), after
-any packages it depends on. These lists are explicit; creating a workspace
+[`scripts/sync-ts-package-versions.mjs`](../scripts/sync-ts-package-versions.mjs),
+add it to `scripts/build-sdk-artifacts.sh` and `EXPECTED["typescript"]` in
+[`scripts/verify-sdk-artifacts.py`](../scripts/verify-sdk-artifacts.py), and
+add it to `NPM_PACKAGES` in
+[`scripts/sdk-release-ops.py`](../scripts/sdk-release-ops.py) after any
+packages it depends on. These lists are explicit; creating a workspace
 directory does not update them. Keep release packages publishable by omitting
 `"private": true` and retaining the `publishConfig` shown above.
 

@@ -33,10 +33,23 @@ Verify the wheel against the SHA256 stored in Platform Catalog before
 installing it in a production image. The MLOps upload instruction resolves the
 current reviewed release URL from Platform Catalog.
 
-For repository development, run this from the SDK repository root:
+For repository development, use the `uv` workspace from `python/` so internal
+dependencies (`onenexus-sdk-core` and `onenexus-cas-client`) resolve to the
+local sibling packages:
 
 ```bash
-python -m pip install -e python/packages/nexusai
+cd python
+uv sync --all-extras
+```
+
+Without `uv`, install the local sibling packages together from the SDK
+repository root:
+
+```bash
+python -m pip install \
+  -e python/packages/sdk-core \
+  -e python/packages/cas-client \
+  -e python/packages/nexusai
 ```
 
 ## Authentication

@@ -16,9 +16,12 @@ def test_unified_sdk_release_pipeline_is_fail_closed() -> None:
     assert "workflow_dispatch:" in release
     assert "needs: prepare" in release
     assert "needs: [prepare, build]" in release
+    assert "sdk-release-ops.py preflight" in release
+    assert "sdk-release-ops.py check-release-absent" in release
+    assert "sdk-release-ops.py publish-npm" in release
+    assert "sdk-release-ops.py publish-nuget" in release
     assert "sha256sum" in release
     assert "actions/attest-build-provenance@v4.2.2" in release
-    assert "refusing to overwrite it" in release
 
     assert "uv sync --all-extras --frozen" in build_script
     assert "ruff check ." in build_script
@@ -36,5 +39,12 @@ def test_manual_dispatch_does_not_publish_a_release() -> None:
     release = (WORKFLOWS / "sdk-release.yml").read_text()
 
     assert 'should_publish="false"' in release
-    publish_job = release.split("  publish:\n", maxsplit=1)[1]
-    assert "if: needs.prepare.outputs.should_publish == 'true'" in publish_job
+    for job in (
+        "stage",
+        "publish-npm",
+        "publish-nuget",
+        "publish-go",
+        "publish-github-release",
+    ):
+        section = release.split(f"  {job}:\n", maxsplit=1)[1]
+        assert "if: needs.prepare.outputs.should_publish == 'true'" in section

@@ -7,9 +7,12 @@ from email.message import EmailMessage
 import hashlib
 import importlib.util
 import io
+import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
+import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +27,7 @@ def _load_script(name: str, filename: str):
 
 artifacts = _load_script("artifacts", "verify-sdk-artifacts.py")
 pin_deps = _load_script("pin_deps", "pin-nexusai-wheel-deps.py")
+release_ops = _load_script("release_ops", "sdk-release-ops.py")
 
 
 def _record_row(path: str, data: bytes) -> list[str]:
@@ -96,6 +100,15 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "version_or_name"):
             artifacts.verify("python", "0.4.0", self.root)
 
+    def test_swapped_wheel_under_another_filename_is_rejected(self):
+        self.wheels()
+        shutil.copyfile(
+            self.root / "onenexus_sdk_core-0.4.0-py3-none-any.whl",
+            self.root / "nexusai-0.4.0-py3-none-any.whl",
+        )
+        with self.assertRaisesRegex(ValueError, "python_sdk_version_or_name_mismatch"):
+            artifacts.verify("python", "0.4.0", self.root)
+
     def test_contract_dependency_is_rejected(self):
         self.wheels(dependency="onenexus-log-contract==0.3.2")
         with self.assertRaisesRegex(ValueError, "contract_dependency"):
@@ -144,6 +157,215 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "python_wheel_record_mismatch"):
             artifacts.verify("python", "0.4.0", self.root)
 
+    def test_preflight_rejects_legacy_nexusai_and_older_versions(self):
+        refs = "\n".join(
+            [
+                "aaa refs/tags/v0.18.0",
+                "bbb refs/tags/v0.19.0",
+                "ccc refs/tags/nexusai-v1.0.0",
+                "ddd refs/tags/nexusai-v1.1.1",
+            ]
+        )
+        with self.assertRaisesRegex(ValueError, "newer_sdk_tag_exists:0.19.0"):
+            release_ops.check_version_history("0.18.0", refs)
+
+        for bad in ["0.19.0", "0.20.0", "1.0.0", "1.1.0", "1.1.1"]:
+            with self.subTest(version=bad):
+                with self.assertRaisesRegex(ValueError, "legacy_nexusai_version_conflict"):
+                    release_ops.check_version_history(bad, refs)
+
+        refs_with_newer_sdk = refs + "\neee refs/tags/v1.3.0"
+        with self.assertRaisesRegex(ValueError, "newer_sdk_tag_exists:1.3.0"):
+            release_ops.check_version_history("1.2.0", refs_with_newer_sdk)
+
+        # Pushing v1.2.0 itself is allowed when it is strictly newer than all prior tags.
+        release_ops.check_version_history("1.2.0", refs + "\nfff refs/tags/v1.2.0")
+
+    def test_release_absence_check_requires_confirmed_404(self):
+        release_ops.check_release_absent(
+            "v1.2.0", "org/repo", "tok", http_get=lambda _u, _h: (404, b"{}")
+        )
+        with self.assertRaisesRegex(ValueError, "release_already_exists:v1.2.0"):
+            release_ops.check_release_absent(
+                "v1.2.0", "org/repo", "tok", http_get=lambda _u, _h: (200, b"{}")
+            )
+        for status in (401, 403, 429, 500):
+            with self.subTest(status=status):
+                with self.assertRaisesRegex(RuntimeError, f"http_{status}"):
+                    release_ops.check_release_absent(
+                        "v1.2.0",
+                        "org/repo",
+                        "tok",
+                        http_get=lambda _u, _h, code=status: (code, b""),
+                    )
+
+        def boom(_u, _h):
+            raise OSError("network down")
+
+        with self.assertRaisesRegex(RuntimeError, "release_lookup_failed"):
+            release_ops.check_release_absent("v1.2.0", "org/repo", "tok", http_get=boom)
+
+    def test_resumable_npm_publish_verifies_existing_and_publishes_missing(self):
+        version = "1.2.0"
+        payloads = {}
+        for name in release_ops.NPM_PACKAGES:
+            data = f"tarball-{name}-{version}".encode()
+            (self.root / f"onenexus-team-{name}-{version}.tgz").write_bytes(data)
+            payloads[name] = data
+
+        sdk_core_data = payloads["sdk-core"]
+        sdk_core_meta = json.dumps(
+            {
+                "versions": {
+                    version: {
+                        "dist": {
+                            "shasum": hashlib.sha1(sdk_core_data).hexdigest(),
+                            "integrity": "sha512-"
+                            + base64.b64encode(hashlib.sha512(sdk_core_data).digest()).decode(),
+                            "tarball": "https://npm.pkg.github.com/download/sdk-core.tgz",
+                        }
+                    }
+                }
+            }
+        ).encode()
+
+        def fake_get(url, _headers):
+            if url.endswith("%2Fsdk-core"):
+                return 200, sdk_core_meta
+            if url == "https://npm.pkg.github.com/download/sdk-core.tgz":
+                return 200, sdk_core_data
+            if url.endswith("%2Fcas-client"):
+                return 200, json.dumps({"versions": {"0.18.0": {}}}).encode()
+            return 404, b"{}"
+
+        published = []
+        actions = release_ops.publish_npm(
+            version,
+            self.root,
+            token="tok",
+            http_get=fake_get,
+            publisher=lambda p, _r, _t: published.append(p.name),
+        )
+        self.assertEqual(
+            actions,
+            [
+                "verified_existing:@onenexus-team/sdk-core@1.2.0",
+                "published:@onenexus-team/cas-client@1.2.0",
+                "published:@onenexus-team/cas-support-client@1.2.0",
+                "published:@onenexus-team/observability@1.2.0",
+            ],
+        )
+        self.assertEqual(
+            published,
+            [
+                "onenexus-team-cas-client-1.2.0.tgz",
+                "onenexus-team-cas-support-client-1.2.0.tgz",
+                "onenexus-team-observability-1.2.0.tgz",
+            ],
+        )
+
+        # Mismatched remote tarball bytes must fail closed.
+        def tampered_get(url, _headers):
+            if url == "https://npm.pkg.github.com/download/sdk-core.tgz":
+                return 200, b"different-bytes"
+            return fake_get(url, _headers)
+
+        with self.assertRaisesRegex(ValueError, "npm_artifact_mismatch"):
+            release_ops.publish_npm(
+                version,
+                self.root,
+                token="tok",
+                http_get=tampered_get,
+                publisher=lambda *_args: None,
+            )
+
+    def test_resumable_nuget_publish_verifies_existing_and_publishes_missing(self):
+        version = "1.2.0"
+        payloads = {}
+        for name in release_ops.NUGET_PACKAGES:
+            data = f"nupkg-{name}-{version}".encode()
+            (self.root / f"{name}.{version}.nupkg").write_bytes(data)
+            payloads[name] = data
+
+        index_body = json.dumps(
+            {
+                "resources": [
+                    {
+                        "@id": "https://nuget.pkg.github.com/onenexus-team/download/",
+                        "@type": "PackageBaseAddress/3.0.0",
+                    }
+                ]
+            }
+        ).encode()
+
+        def fake_get(url, _headers):
+            if url.endswith("/index.json"):
+                return 200, index_body
+            if url.endswith("/onenexus.sdk.core/1.2.0/onenexus.sdk.core.1.2.0.nupkg"):
+                return 200, payloads["OneNexus.Sdk.Core"]
+            return 404, b""
+
+        pushed = []
+        actions = release_ops.publish_nuget(
+            version,
+            self.root,
+            token="tok",
+            http_get=fake_get,
+            publisher=lambda p, _s, _t: pushed.append(p.name),
+        )
+        self.assertEqual(actions[0], "verified_existing:OneNexus.Sdk.Core@1.2.0")
+        self.assertEqual(
+            pushed,
+            [
+                "OneNexus.Sdk.Cas.1.2.0.nupkg",
+                "OneNexus.Sdk.Cas.Support.1.2.0.nupkg",
+                "OneNexus.Sdk.MLOps.1.2.0.nupkg",
+                "OneNexus.Observability.1.2.0.nupkg",
+            ],
+        )
+
+        # Mismatched remote .nupkg bytes must fail closed.
+        def tampered_get(url, _headers):
+            if url.endswith("/onenexus.sdk.core/1.2.0/onenexus.sdk.core.1.2.0.nupkg"):
+                return 200, b"tampered-nupkg"
+            return fake_get(url, _headers)
+
+        with self.assertRaisesRegex(ValueError, "nuget_artifact_mismatch"):
+            release_ops.publish_nuget(
+                version,
+                self.root,
+                token="tok",
+                http_get=tampered_get,
+                publisher=lambda *_args: None,
+            )
+
+    def test_redirect_handler_strips_authorization_on_cross_origin_redirect(self):
+        handler = release_ops._SafeAuthRedirectHandler()
+        req = urllib.request.Request(
+            "https://nuget.pkg.github.com/onenexus-team/download/pkg.nupkg",
+            headers={"Authorization": "Bearer secret-token"},
+        )
+        cross = handler.redirect_request(
+            req,
+            None,
+            302,
+            "Found",
+            {},
+            "https://github-registry-files.githubusercontent.com/signed-blob",
+        )
+        self.assertNotIn("Authorization", cross.headers)
+        self.assertNotIn("Authorization", cross.unredirected_hdrs)
+
+        same = handler.redirect_request(
+            req,
+            None,
+            302,
+            "Found",
+            {},
+            "https://nuget.pkg.github.com/onenexus-team/download/other.nupkg",
+        )
+        self.assertEqual(same.headers.get("Authorization"), "Bearer secret-token")
+
     def test_nuget_dependencies_distinguish_core_from_external_libraries(self):
         version = "9.9.9"
         for core_range, runtime_range, error in [
@@ -176,11 +398,19 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("tags:\n      - 'v*'", release)
         self.assertIn("workflow_dispatch:", release)
         self.assertIn("needs: [prepare, build]", release)
+        self.assertIn("needs: [prepare, build, stage]", release)
+        self.assertIn(
+            "needs: [prepare, build, stage, publish-npm, publish-nuget, publish-go]",
+            release,
+        )
         self.assertIn("if: needs.prepare.outputs.should_publish == 'true'", release)
         self.assertIn("uses: ./.github/workflows/sdk-build.yml", release)
         self.assertIn("actions/attest-build-provenance@v4.2.2", release)
         self.assertIn("SHA256SUMS", release)
-        self.assertIn("refusing to overwrite it", release)
+        self.assertIn("sdk-release-ops.py preflight", release)
+        self.assertIn("sdk-release-ops.py check-release-absent", release)
+        self.assertIn("sdk-release-ops.py publish-npm", release)
+        self.assertIn("sdk-release-ops.py publish-nuget", release)
         self.assertNotIn("skip-duplicate", release)
         self.assertNotIn("log-correlation-v", release)
         self.assertNotIn("REQUIRE_PUBLISHED_LOG_CONTRACT", release)
