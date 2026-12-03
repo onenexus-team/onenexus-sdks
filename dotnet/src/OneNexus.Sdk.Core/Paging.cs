@@ -88,12 +88,9 @@ internal static class Paging
     {
         using var writer = new JsonSerializationWriter();
         writer.WriteObjectValue(null, request);
-        JsonElement json;
-        using (Stream content = writer.GetSerializedContent())
-        using (JsonDocument document = JsonDocument.Parse(content))
-        {
-            json = document.RootElement.Clone();
-        }
-        return new JsonParseNode(json).GetObjectValue(factory) ?? throw new InvalidDataException("The list request could not be copied.");
+        using Stream content = writer.GetSerializedContent();
+        using var document = JsonDocument.Parse(content);
+        return new JsonParseNode(document.RootElement).GetObjectValue(factory)
+            ?? throw new InvalidDataException("The list request could not be copied.");
     }
 }

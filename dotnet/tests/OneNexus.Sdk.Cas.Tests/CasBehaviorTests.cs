@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -56,6 +57,68 @@ public sealed class CasBehaviorTests
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
         CasClient client = sdk.CreateCasClient(WireTests.Token(Routed(issuer)), WireTests.Origin);
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => client.AssumeS3RoleAsync(new AssumeS3RoleRequest()));
+    }
+
+    [TestMethod]
+    public async Task RoutedTokenHandlesLargePayloadAndMalformedFallbacks()
+    {
+        Uri? seen = null;
+        using var http = new HttpClient(new TestHandler((req, _) =>
+        {
+            seen = req.RequestUri;
+            return Task.FromResult(TestHandler.Json("{}"));
+        }));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+
+        // Exceeds CasRouting's 1024-byte stackalloc threshold to exercise ArrayPool fallback.
+        var largePayload = JsonSerializer.SerializeToUtf8Bytes(new { pad = new string('x', 2048), iss = Region });
+        var largeToken = "header." + Base64Url.EncodeToString(largePayload) + ".sig";
+        await sdk.CreateCasClient(WireTests.Token(largeToken), WireTests.Origin).AssumeS3RoleAsync(new AssumeS3RoleRequest());
+        Assert.AreEqual(new Uri(Region + "/api/AssumeS3Role"), seen);
+
+        // A nested "iss" property must not be treated as the top-level issuer claim.
+        var nestedPayload = JsonSerializer.SerializeToUtf8Bytes(new { nested = new { iss = Region } });
+        var nestedToken = "header." + Base64Url.EncodeToString(nestedPayload) + ".sig";
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() =>
+            sdk.CreateCasClient(WireTests.Token(nestedToken), WireTests.Origin).AssumeS3RoleAsync(new AssumeS3RoleRequest()));
+
+        // Non-JWT, non-object JSON, and malformed JSON payloads fall back to the global origin.
+        var fallbacks = new[]
+        {
+            "a.b.c.d",
+            "header." + Base64Url.EncodeToString(Encoding.UTF8.GetBytes("[1,2]")) + ".sig",
+            "header." + Base64Url.EncodeToString(Encoding.UTF8.GetBytes("""{"iss":"https://auth.eu-1.example.test",bad""")) + ".sig",
+        };
+        foreach (var token in fallbacks)
+        {
+            seen = null;
+            await sdk.CreateCasClient(WireTests.Token(token), WireTests.Origin).AssumeS3RoleAsync(new AssumeS3RoleRequest());
+            Assert.AreEqual(new Uri(WireTests.Origin, "/api/AssumeS3Role"), seen);
+        }
+    }
+
+    [TestMethod]
+    public async Task RetriesReplayRequestBodyAndHeadersCleanly()
+    {
+        var bodies = new List<string>();
+        var keys = new List<string?>();
+        using var http = new HttpClient(new TestHandler(async (req, ct) =>
+        {
+            bodies.Add(await req.Content!.ReadAsStringAsync(ct));
+            keys.Add(req.Headers.TryGetValues("X-Nx1-Idempotency-Key", out IEnumerable<string>? values) ? values.Single() : null);
+            return bodies.Count == 1
+                ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                : TestHandler.Json("""{"kind":"TenantManaged","disposition":"Published"}""");
+        }));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
+        await client.PublishPolicyAsync(new PublishPolicyRequest { Name = "retry-policy" }, "idem-key-0123456789");
+
+        Assert.HasCount(2, bodies);
+        Assert.AreEqual(bodies[0], bodies[1]);
+        StringAssert.Contains(bodies[0], "retry-policy");
+        Assert.AreEqual("idem-key-0123456789", keys[0]);
+        Assert.AreEqual("idem-key-0123456789", keys[1]);
     }
 
     [TestMethod]

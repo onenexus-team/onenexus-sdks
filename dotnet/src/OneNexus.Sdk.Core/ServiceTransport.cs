@@ -1,7 +1,7 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -16,6 +16,9 @@ namespace OneNexus.Sdk.Core;
 
 internal static class ServiceTransport
 {
+    private static readonly SearchValues<char> IdempotencyKeyChars =
+        SearchValues.Create("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-.");
+
     internal static HttpClientRequestAdapter CreateAdapter(OneNexusSdk sdk, Uri baseUrl, IAccessTokenCredential? credentials)
     {
         ArgumentNullException.ThrowIfNull(sdk);
@@ -37,7 +40,7 @@ internal static class ServiceTransport
     internal static Action<RequestConfiguration<DefaultQueryParameters>> WithIdempotencyKey(string? idempotencyKey)
     {
         var key = idempotencyKey ?? Guid.NewGuid().ToString("D");
-        if (key.Length is < 16 or > 128 || !key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.'))
+        if (key.Length is < 16 or > 128 || key.AsSpan().ContainsAnyExcept(IdempotencyKeyChars))
         {
             throw new ArgumentException("Expected 16–128 ASCII letters, digits, underscores, dots or hyphens.", nameof(idempotencyKey));
         }
@@ -56,6 +59,10 @@ internal static class ServiceTransport
 
     internal sealed class RequestPolicy : IRequestOption
     {
+        internal static RequestPolicy Anonymous { get; } = new RequestPolicy { UseClientCredentials = false };
+        internal static RequestPolicy NoRetries { get; } = new RequestPolicy { AllowRetries = false };
+        internal static RequestPolicy AnonymousNoRetries { get; } = new RequestPolicy { UseClientCredentials = false, AllowRetries = false };
+
         internal bool UseClientCredentials { get; init; } = true;
         internal bool AllowRetries { get; init; } = true;
     }
@@ -74,6 +81,10 @@ internal static class ServiceTransport
             try
             {
                 HttpResponseMessage response = await base.SendAsync(request, effectiveCt).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode)
+                {
+                    return response;
+                }
                 try
                 {
                     await PlatformException.ThrowIfFailedAsync(response, effectiveCt).ConfigureAwait(false);
@@ -117,8 +128,8 @@ internal static class ServiceTransport
                 uri = new Uri(route.SelectOrigin(fixedToken.Value), uri.PathAndQuery);
             }
 
-            // Kiota serializes once. Each HTTP attempt owns a fresh message with the same body and operation headers.
-            var body = request.Content is null ? null : await request.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            // Kiota serializes once. Reuse its backing buffer without copying when exposable so retries replay cleanly.
+            ArraySegment<byte>? body = await ReadBodyAsync(request.Content, cancellationToken).ConfigureAwait(false);
             AccessToken? nextToken = fixedToken;
             for (var attempt = 0; ; attempt++)
             {
@@ -197,26 +208,54 @@ internal static class ServiceTransport
             (_credentials ?? throw new InvalidOperationException("This operation requires CAS credentials. Supply them when constructing the client."))
                 .GetTokenAsync(_sdk.Context, cancellationToken);
 
-        private static HttpRequestMessage CreateAttempt(HttpRequestMessage template, Uri uri, byte[]? body, AccessToken? token)
+        private static async Task<ArraySegment<byte>?> ReadBodyAsync(HttpContent? content, CancellationToken cancellationToken)
+        {
+            if (content is null)
+            {
+                return null;
+            }
+
+            Stream stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            if (stream is MemoryStream memory && memory.TryGetBuffer(out ArraySegment<byte> buffer) && buffer.Array is not null)
+            {
+                var position = checked((int)memory.Position);
+                var count = checked((int)(memory.Length - memory.Position));
+                return new ArraySegment<byte>(buffer.Array, buffer.Offset + position, count);
+            }
+
+            var bytes = await content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            return new ArraySegment<byte>(bytes);
+        }
+
+        private static HttpRequestMessage CreateAttempt(HttpRequestMessage template, Uri uri, ArraySegment<byte>? body, AccessToken? token)
         {
             var message = new HttpRequestMessage(template.Method, uri);
-            foreach (KeyValuePair<string, IEnumerable<string>> header in template.Headers)
-            {
-                message.Headers.TryAddWithoutValidation(header.Key, header.Value);
-            }
+            CopyHeaders(template.Headers, message.Headers);
             if (token is not null)
             {
-                message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Value);
+                message.Headers.Authorization = token.AuthorizationHeader;
             }
-            if (body is not null && template.Content is not null)
+            if (body is ArraySegment<byte> segment && segment.Array is not null && template.Content is not null)
             {
-                message.Content = new ByteArrayContent(body);
-                foreach (KeyValuePair<string, IEnumerable<string>> header in template.Content.Headers)
-                {
-                    message.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                }
+                message.Content = new ByteArrayContent(segment.Array, segment.Offset, segment.Count);
+                CopyHeaders(template.Content.Headers, message.Content.Headers);
             }
             return message;
+        }
+
+        private static void CopyHeaders(HttpHeaders source, HttpHeaders destination)
+        {
+            foreach (KeyValuePair<string, HeaderStringValues> header in source.NonValidated)
+            {
+                if (header.Value.Count == 1)
+                {
+                    destination.TryAddWithoutValidation(header.Key, header.Value.ToString());
+                }
+                else
+                {
+                    destination.TryAddWithoutValidation(header.Key, header.Value);
+                }
+            }
         }
 
         private TimeSpan Backoff(int attempt)

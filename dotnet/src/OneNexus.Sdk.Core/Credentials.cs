@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,6 +9,8 @@ namespace OneNexus.Sdk.Core;
 /// <summary>A bearer token and its absolute expiry time.</summary>
 public sealed class AccessToken
 {
+    private AuthenticationHeaderValue? _authorizationHeader;
+
     /// <summary>Creates a token obtained from CAS.</summary>
     public AccessToken(string value, DateTimeOffset expiresAt)
     {
@@ -23,6 +26,20 @@ public sealed class AccessToken
     public DateTimeOffset ExpiresAt { get; }
 
     internal TimeSpan? Lifetime { get; init; }
+
+    internal AuthenticationHeaderValue AuthorizationHeader
+    {
+        get
+        {
+            AuthenticationHeaderValue? header = Volatile.Read(ref _authorizationHeader);
+            if (header is null)
+            {
+                header = new AuthenticationHeaderValue("Bearer", Value);
+                Volatile.Write(ref _authorizationHeader, header);
+            }
+            return header;
+        }
+    }
 }
 
 /// <summary>A grant returned by CAS or an external login flow.</summary>

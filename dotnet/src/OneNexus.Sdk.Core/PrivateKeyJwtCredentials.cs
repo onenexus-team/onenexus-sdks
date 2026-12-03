@@ -9,6 +9,8 @@ namespace OneNexus.Sdk.Core;
 /// <summary>Exchanges a signed private-key client assertion for a CAS access token.</summary>
 public sealed class PrivateKeyJwtCredentials : CachedCredentials
 {
+    private static readonly JsonWebTokenHandler TokenHandler = new JsonWebTokenHandler();
+
     private readonly OidcOptions _options;
     private readonly OidcClient _oidc;
     private readonly SigningCredentials _signing;
@@ -53,7 +55,7 @@ public sealed class PrivateKeyJwtCredentials : CachedCredentials
         {
             ["grant_type"] = "client_credentials",
             ["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-            ["client_assertion"] = new JsonWebTokenHandler().CreateToken(descriptor),
+            ["client_assertion"] = TokenHandler.CreateToken(descriptor),
         }, context);
     }
 }
