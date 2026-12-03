@@ -36,5 +36,3 @@ jobs:
         run: uv sync --all-extras --frozen && uv run --frozen pytest -q
   packages:
     uses: ./.github/workflows/sdk-build.yml
-    with:
-      ref: ${{ github.sha }}
