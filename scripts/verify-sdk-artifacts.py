@@ -2,13 +2,22 @@
 """Reject mismatched SDK versions or a reintroduced contract dependency before upload."""
 
 import argparse
+import base64
+import csv
 from email.parser import BytesParser
+import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import re
 import tarfile
 import xml.etree.ElementTree as ET
 import zipfile
+
+DEFAULT_RELEASE_BASE_URL = (
+    "https://github.com/onenexus-team/onenexus-sdks/releases/download"
+)
 
 EXPECTED = {
     "python": (
@@ -16,11 +25,52 @@ EXPECTED = {
         "onenexus_cas_client",
         "onenexus_boto3",
         "onenexus_observability_python",
+        "nexusai",
     ),
     "typescript": ("sdk-core", "cas-client", "cas-support-client", "observability"),
-    "dotnet": ("OneNexus.Sdk.Core", "OneNexus.Sdk.Cas", "OneNexus.Sdk.Cas.Support", "OneNexus.Sdk.MLOps", "OneNexus.Observability"),
+    "dotnet": (
+        "OneNexus.Sdk.Core",
+        "OneNexus.Sdk.Cas",
+        "OneNexus.Sdk.Cas.Support",
+        "OneNexus.Sdk.MLOps",
+        "OneNexus.Observability",
+    ),
     "go": ("observability",),
 }
+
+NEXUSAI_PINNED_DEPS = (
+    ("onenexus-sdk-core", "onenexus_sdk_core"),
+    ("onenexus-cas-client", "onenexus_cas_client"),
+)
+
+
+def _record_digest(data: bytes) -> str:
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+    return f"sha256={digest.decode('ascii')}"
+
+
+def _verify_wheel_record(z: zipfile.ZipFile, version: str, package: str) -> None:
+    record_name = f"{package}-{version}.dist-info/RECORD"
+    if record_name not in z.namelist():
+        raise ValueError("python_wheel_record_mismatch")
+    rows = list(csv.reader(io.StringIO(z.read(record_name).decode("utf-8"))))
+    recorded: dict[str, tuple[str, str]] = {}
+    for row in rows:
+        if len(row) != 3:
+            raise ValueError("python_wheel_record_mismatch")
+        recorded[row[0]] = (row[1], row[2])
+    members = set(z.namelist())
+    if set(recorded) != members:
+        raise ValueError("python_wheel_record_mismatch")
+    for member in members:
+        digest, size = recorded[member]
+        if member == record_name:
+            if digest != "" or size != "":
+                raise ValueError("python_wheel_record_mismatch")
+            continue
+        data = z.read(member)
+        if digest != _record_digest(data) or size != str(len(data)):
+            raise ValueError("python_wheel_record_mismatch")
 
 
 def verify(language, version, directory):
@@ -37,6 +87,9 @@ def verify(language, version, directory):
     }[language]
     if {p.name for p in root.iterdir()} != expected:
         raise ValueError("unexpected_sdk_artifact_inventory")
+    release_base_url = os.environ.get(
+        "ONENEXUS_RELEASE_BASE_URL", DEFAULT_RELEASE_BASE_URL
+    ).rstrip("/")
     for name in expected:
         path = root / name
         if language == "python":
@@ -50,9 +103,10 @@ def verify(language, version, directory):
                     or m["Name"].replace("-", "_") not in EXPECTED["python"]
                 ):
                     raise ValueError("python_sdk_version_or_name_mismatch")
+                requires_dist = [x.strip() for x in m.get_all("Requires-Dist", [])]
                 if any(
                     "log-contract" in x.lower() or "log_contract" in x.lower()
-                    for x in m.get_all("Requires-Dist", [])
+                    for x in requires_dist
                 ):
                     raise ValueError("separate_contract_dependency")
                 if (
@@ -60,6 +114,22 @@ def verify(language, version, directory):
                     and "onenexus_observability/schema.json" not in z.namelist()
                 ):
                     raise ValueError("missing_embedded_rules")
+                if m["Name"] == "nexusai":
+                    names = set(z.namelist())
+                    if "nexusai/py.typed" not in names:
+                        raise ValueError("missing_nexusai_py_typed")
+                    if "nexusai/rpc_training.py" in names or "nexusai/storage.py" in names:
+                        raise ValueError("unexpected_legacy_nexusai_module")
+                    for dep_name, wheel_prefix in NEXUSAI_PINNED_DEPS:
+                        sibling = f"{wheel_prefix}-{version}-py3-none-any.whl"
+                        sibling_sha = hashlib.sha256((root / sibling).read_bytes()).hexdigest()
+                        expected_req = (
+                            f"{dep_name} @ {release_base_url}/v{version}/{sibling}"
+                            f"#sha256={sibling_sha}"
+                        )
+                        if expected_req not in requires_dist:
+                            raise ValueError("nexusai_dependency_pin_mismatch")
+                    _verify_wheel_record(z, version, "nexusai")
         elif language == "typescript":
             with tarfile.open(path) as t:
                 m = json.load(t.extractfile("package/package.json"))

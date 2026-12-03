@@ -53,7 +53,7 @@ bash scripts/build-sdk-artifacts.sh go
 ```
 
 Use fresh artifact output directories for a full build. Run language checks independently while iterating.
-SDK release `vX.Y.Z` assigns `X.Y.Z` to every logging package. Go also needs the automatically created `go/packages/observability/vX.Y.Z` module tag at the same commit. There is no separate logging-contract release.
+SDK release tag `vX.Y.Z` on `main` triggers the unified `sdk-release.yml` workflow (`workflow_dispatch` runs a dry-run build without publishing) and assigns `X.Y.Z` to every SDK package (including `nexusai` and all four logging packages). Go also needs the automatically created `go/packages/observability/vX.Y.Z` module tag at the same commit. There is no separate logging-contract or `nexusai` release workflow.
 Never delete or replace already published packages/tags. Publishing still requires explicit user authorization.
 Applications consume installed packages, never repository source overrides. Test source and installed artifacts before publication. Shared scenarios must call actual logging/context APIs; passing these checks does not prove live service adoption.
 Keep package probes under the language's test/integration directory. SDK checks run locally without service credentials or clusters; live end-to-end raw_tests belong in consuming service repositories.
