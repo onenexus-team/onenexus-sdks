@@ -90,8 +90,7 @@ public sealed class CredentialTests
     public async Task AbandonedFailedRefreshDoesNotSurfaceUnobservedTaskExceptionAndRecovers()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        // Run continuations inline so SetResult() synchronously drives the abandoned refresh through faulting before returning.
-        var releaseFailure = new TaskCompletionSource();
+        var releaseFailure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var attempts = 0;
         var unobserved = new List<Exception>();
         void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs args)
@@ -125,7 +124,7 @@ public sealed class CredentialTests
             });
             var context = new ClientContext();
 
-            // Run the abandoned refresh and recovery in a non-inlined method so no local keeps the abandoned Task rooted.
+            // Run the abandoned refresh and recovery in non-inlined helpers so no local keeps the abandoned Task rooted.
             AccessToken recovered = await RunAbandonedRefreshAndRecoverAsync(credential, context, started, releaseFailure);
             Assert.AreEqual("recovered", recovered.Value);
             Assert.AreEqual(2, attempts);
@@ -149,23 +148,25 @@ public sealed class CredentialTests
         TaskCompletionSource started,
         TaskCompletionSource releaseFailure)
     {
-        await StartAndAbandonAsync(credential, context, started);
-
-        // Drives the abandoned refresh to fault synchronously without awaiting or observing it, then starts attempt 2 to replace any slot reference.
-        releaseFailure.SetResult();
+        await AbandonFailedRefreshAsync(credential, context, started, releaseFailure);
         return await credential.GetTokenAsync(context);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        static async Task StartAndAbandonAsync(
+        static async Task AbandonFailedRefreshAsync(
             TokenGrantCredentials credential,
             ClientContext context,
-            TaskCompletionSource started)
+            TaskCompletionSource started,
+            TaskCompletionSource releaseFailure)
         {
             using var cts = new CancellationTokenSource();
             Task<AccessToken> first = credential.GetTokenAsync(context, cts.Token).AsTask();
             await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Task<AccessToken> shared = credential.GetTokenAsync(context).AsTask();
             cts.Cancel();
             await Assert.ThrowsAsync<OperationCanceledException>(() => first);
+            releaseFailure.SetResult();
+            // Wait for the shared refresh task to complete without reading its Exception, then let this frame drop the reference.
+            _ = await Task.WhenAny(shared).WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 
