@@ -8,22 +8,28 @@ using OneNexus.Sdk.Core;
 namespace OneNexus.Sdk.Cas;
 
 /// <summary>Typed operations for the CAS customer API.</summary>
-public sealed class CasClient : IDisposable
+public sealed class CasClient
 {
+    /// <summary>Service catalog key used to resolve the CAS customer API endpoint.</summary>
+    public const string ServiceName = "cas";
+
+    /// <summary>Default CAS customer API endpoint used when no override or catalog entry is configured.</summary>
+    public static Uri DefaultEndpoint { get; } = new Uri("https://auth.onenexus.cloud");
+
     // The largest limit every CAS list operation accepts.
     private const int MaxPageSize = 200;
 
-    private readonly ServiceTransport _transport;
     private readonly CasGeneratedClient _api;
     private readonly ServiceTransport.TokenRoute _s3Route;
 
-    /// <summary>Connects to a CAS service with application-provided credentials.</summary>
-    public CasClient(Uri baseUrl, IAccessTokenCredential credentials, SdkClientOptions? options = null)
+    /// <summary>Connects to a CAS service through a shared <see cref="OneNexusSdk"/> instance.</summary>
+    public CasClient(OneNexusSdk sdk, IAccessTokenCredential credentials, Uri? baseUrl = null)
     {
+        ArgumentNullException.ThrowIfNull(sdk);
         ArgumentNullException.ThrowIfNull(credentials);
-        _transport = new ServiceTransport(baseUrl, credentials, options);
-        _api = new CasGeneratedClient(_transport.Adapter);
-        _s3Route = new ServiceTransport.TokenRoute(token => CasRouting.ResolveAssumeS3RoleBaseUrl(baseUrl, token));
+        Uri endpoint = sdk.ResolveServiceEndpoint(ServiceName, baseUrl, DefaultEndpoint, paramName: nameof(baseUrl));
+        _api = new CasGeneratedClient(ServiceTransport.CreateAdapter(sdk, endpoint, credentials));
+        _s3Route = new ServiceTransport.TokenRoute(token => CasRouting.ResolveAssumeS3RoleBaseUrl(endpoint, token));
     }
 
     /// <summary>Updates selected profile fields for the current human user.</summary>
@@ -376,7 +382,4 @@ public sealed class CasClient : IDisposable
     /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
     public Task ConfirmChangeAsync(ConfirmChangeRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
         _api.Api.ConfirmChange.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken);
-
-    /// <summary>Releases the SDK transport. An injected HTTP client remains caller-owned.</summary>
-    public void Dispose() => _transport.Dispose();
 }

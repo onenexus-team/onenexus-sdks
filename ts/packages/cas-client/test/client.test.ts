@@ -8,19 +8,28 @@ import {
 } from '@onenexus-team/sdk-core';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { CasClient } from '../src/client.js';
-import type {
-    ListMyTenantsResponse,
-    ListUsersResponse,
-    SuspendUserResponse,
-    UnsuspendUserResponse,
+import {
+    UserLifecycleState,
+    UserLifecycleStateObject,
+    type CreateUserRequest,
+    type ListMyTenantsResponse,
+    type ListUsersResponse,
+    type SuspendUserResponse,
+    type UnsuspendUserResponse,
 } from '../src/index.js';
 
 const BASE_URL = 'https://cas.test.invalid';
 const GLOBAL_AUTH_URL = 'https://auth.onenexus.test';
 const REGIONAL_AUTH_URL = 'https://auth.ric1.onenexus.test';
+
+const TENANT_ID = '0193fabc-1234-7def-abcd-1234567890aa';
+const USER_ID = '0193fabc-1234-7def-abcd-1234567890ab';
+const SERVICE_CLIENT_ID = '0193fabc-1234-7def-abcd-1234567890c1';
+const ASSIGNMENT_ID = '0193fabc-1234-7def-abcd-1234567890d1';
+const ATTACHMENT_ID = '0193fabc-1234-7def-abcd-1234567890d2';
 
 function unsignedAccessToken(issuer: string): string {
     const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -39,9 +48,9 @@ function staticCreds(label = 'static'): Credentials {
 
 const userResponse = (overrides?: { tenantId?: string; email?: string; displayName?: string }) => ({
     user: {
-        userId: '0193fabc-1234-7def-abcd-1234567890ab',
-        userUri: 'onenexus:user/0193fabc-1234-7def-abcd-1234567890ab',
-        tenantId: overrides?.tenantId ?? 'tn_acme',
+        userId: USER_ID,
+        userUri: `onenexus:user/${USER_ID}`,
+        tenantId: overrides?.tenantId ?? TENANT_ID,
         email: overrides?.email ?? 'a@b.c',
         displayName: overrides?.displayName ?? 'A B',
         emailConfirmed: false,
@@ -82,6 +91,8 @@ describe('CasClient', () => {
             });
 
             expect(result.user.email).toBe('a@b.c');
+            expect(result.user.tenantId).toBe(TENANT_ID);
+            expect(result.user.createdAt).toEqual(new Date('2026-05-13T10:00:00Z'));
             expect(observedAuth).toBe('Bearer at-happy');
             expect(observedBody).toEqual({
                 email: 'a@b.c',
@@ -90,35 +101,50 @@ describe('CasClient', () => {
         });
 
         it('listUsers sends the search query and returns lifecycle status with pagination', async () => {
-            const userId = '0193fabc-1234-7def-abcd-1234567890ab';
-            const response: ListUsersResponse = {
+            const createdAtIso = '2026-05-13T10:00:00Z';
+            const wireResponse = {
                 items: [
                     {
-                        userId,
-                        userUri: `onenexus:user/${userId}`,
+                        userId: USER_ID,
+                        userUri: `onenexus:user/${USER_ID}`,
                         email: 'an.nguyen@acme.test',
                         displayName: 'Nguyễn Văn An',
                         kind: 'Member',
                         emailConfirmed: true,
                         status: 'Suspended',
-                        createdAt: '2026-05-13T10:00:00Z',
+                        createdAt: createdAtIso,
                     },
                 ],
-                before: userId,
+                before: USER_ID,
                 after: null,
+            };
+            const expected: ListUsersResponse = {
+                items: [
+                    {
+                        userId: USER_ID,
+                        userUri: `onenexus:user/${USER_ID}`,
+                        email: 'an.nguyen@acme.test',
+                        displayName: 'Nguyễn Văn An',
+                        kind: 'Member',
+                        emailConfirmed: true,
+                        status: UserLifecycleState.Suspended,
+                        createdAt: new Date(createdAtIso),
+                    },
+                ],
+                before: USER_ID,
             };
             let observedBody: unknown;
             server.use(
                 http.post(`${BASE_URL}/api/ListUsers`, async ({ request }) => {
                     observedBody = await request.json();
-                    return HttpResponse.json(response);
+                    return HttpResponse.json(wireResponse);
                 }),
             );
 
             const cas = new CasClient({ baseUrl: BASE_URL, credentials: staticCreds() });
-            const req = { query: 'nguyễn an', limit: 20, after: userId };
+            const req = { query: 'nguyễn an', limit: 20, after: USER_ID };
 
-            expect(await cas.listUsers(req)).toEqual(response);
+            expect(await cas.listUsers(req)).toEqual(expected);
             expect(observedBody).toEqual(req);
         });
 
@@ -174,7 +200,7 @@ describe('CasClient', () => {
             },
         );
 
-        it('updateProfile adds one idempotency key and reuses it across Ky retries', async () => {
+        it('updateProfile adds one idempotency key and reuses it across retries', async () => {
             const idempotencyKey = '0193fabc-1234-7def-abcd-1234567890ab';
             const randomUUID = vi
                 .spyOn(globalThis.crypto, 'randomUUID')
@@ -254,6 +280,7 @@ describe('CasClient', () => {
             const result = await cas.assumeS3Role({ roleName: 'S3ObjectFullAccess' });
 
             expect(result.accessKeyId).toBe('AKIAEXAMPLE');
+            expect(result.expiration).toEqual(new Date('2030-01-01T00:00:00Z'));
             expect(resolve).toHaveBeenCalledOnce();
             expect(observedAuthorization).toEqual([
                 `Bearer ${regionalAccessToken}`,
@@ -324,8 +351,8 @@ describe('CasClient', () => {
         it('wraps service-client key management and invitation resend operations', async () => {
             const observedBodies = new Map<string, unknown>();
             const serviceClient = {
-                id: 'client-1',
-                uri: 'onenexus:service-client/client-1',
+                id: SERVICE_CLIENT_ID,
+                uri: `onenexus:service-client/${SERVICE_CLIENT_ID}`,
                 clientId: 'client-id-1',
                 displayName: 'Automation',
                 keys: [],
@@ -351,22 +378,22 @@ describe('CasClient', () => {
 
             const cas = new CasClient({ baseUrl: BASE_URL, credentials: staticCreds() });
             await expect(
-                cas.removeServiceClientKey({ serviceClientId: 'client-1', kid: 'key-1' }),
+                cas.removeServiceClientKey({ serviceClientId: SERVICE_CLIENT_ID, kid: 'key-1' }),
             ).resolves.toMatchObject({ serviceClient });
             await expect(
-                cas.disableServiceClient({ serviceClientId: 'client-1' }),
+                cas.disableServiceClient({ serviceClientId: SERVICE_CLIENT_ID }),
             ).resolves.toMatchObject({
                 serviceClient: { lifecycleState: 'Disabled' },
             });
             await expect(
-                cas.resendUserInvitation({ userId: '0193fabc-1234-7def-abcd-1234567890ab' }),
+                cas.resendUserInvitation({ userId: USER_ID }),
             ).resolves.toBeUndefined();
 
             expect(observedBodies).toEqual(
                 new Map<string, unknown>([
-                    ['removeKey', { serviceClientId: 'client-1', kid: 'key-1' }],
-                    ['disable', { serviceClientId: 'client-1' }],
-                    ['resendInvitation', { userId: '0193fabc-1234-7def-abcd-1234567890ab' }],
+                    ['removeKey', { serviceClientId: SERVICE_CLIENT_ID, kid: 'key-1' }],
+                    ['disable', { serviceClientId: SERVICE_CLIENT_ID }],
+                    ['resendInvitation', { userId: USER_ID }],
                 ]),
             );
         });
@@ -438,10 +465,16 @@ describe('CasClient', () => {
         it('binds owner-change methods to their generated RPC operations', async () => {
             const changeId = '0193fabc-1234-7def-abcd-1234567890ae';
             const userId = '0193fabc-1234-7def-abcd-1234567890af';
-            const change = {
+            const expiresAtIso = '2026-12-02T10:10:00Z';
+            const wireChange = {
                 changeId,
                 description: 'Make Bob an owner of Acme?',
-                expiresAt: '2026-12-02T10:10:00Z',
+                expiresAt: expiresAtIso,
+            };
+            const expectedChange = {
+                changeId,
+                description: 'Make Bob an owner of Acme?',
+                expiresAt: new Date(expiresAtIso),
             };
             const observed: string[] = [];
             const handle = (operation: string, reply: () => Response) =>
@@ -450,15 +483,15 @@ describe('CasClient', () => {
                     return reply();
                 });
             server.use(
-                handle('AddTenantOwner', () => HttpResponse.json(change)),
-                handle('RemoveTenantOwner', () => HttpResponse.json(change)),
+                handle('AddTenantOwner', () => HttpResponse.json(wireChange)),
+                handle('RemoveTenantOwner', () => HttpResponse.json(wireChange)),
                 handle('SendChangeCode', () => new HttpResponse(null, { status: 204 })),
                 handle('ConfirmChange', () => new HttpResponse(null, { status: 204 })),
             );
 
             const cas = new CasClient({ baseUrl: BASE_URL, credentials: staticCreds() });
-            expect(await cas.addTenantOwner({ userId })).toEqual(change);
-            expect(await cas.removeTenantOwner({ userId })).toEqual(change);
+            expect(await cas.addTenantOwner({ userId })).toEqual(expectedChange);
+            expect(await cas.removeTenantOwner({ userId })).toEqual(expectedChange);
             await expect(cas.sendChangeCode({ changeId })).resolves.toBeUndefined();
             await expect(cas.confirmChange({ changeId, code: '035790' })).resolves.toBeUndefined();
             expect(observed).toEqual([
@@ -526,7 +559,7 @@ describe('CasClient', () => {
             const publishRequest = {
                 name: 'ReadOnly',
                 description: 'Read-only access',
-                document: { Version: '2012-10-17' },
+                document: { additionalData: { Version: '2012-10-17' } },
             };
 
             const published = await cas.publishPolicy(publishRequest);
@@ -544,17 +577,27 @@ describe('CasClient', () => {
             expect(published.contentStateToken).toBe('state-1');
             expect(listed.items).toEqual([summary]);
             expect(fetched.policy.createdByUri).toBe('onenexus:user/user-1');
+            expect(fetched.policy.document.additionalData).toEqual({ Version: '2012-10-17' });
             expect(updated.contentStateToken).toBe('state-2');
             expect(deleted.name).toBe('ReadOnly');
             expect(observedBodies).toEqual(
                 new Map<string, unknown>([
-                    ['publish', publishRequest],
+                    [
+                        'publish',
+                        {
+                            name: 'ReadOnly',
+                            description: 'Read-only access',
+                            document: { Version: '2012-10-17' },
+                        },
+                    ],
                     ['list', { limit: 25, after: 'policy-previous' }],
                     ['get', { kind: 'TenantManaged', name: 'ReadOnly' }],
                     [
                         'update',
                         {
-                            ...publishRequest,
+                            name: 'ReadOnly',
+                            description: 'Read-only access',
+                            document: { Version: '2012-10-17' },
                             expectedContentStateToken: 'state-1',
                         },
                     ],
@@ -574,21 +617,30 @@ describe('CasClient', () => {
             const assignee = { kind: 'User' as const, uri: 'onenexus:user/user-1' };
             const policy = { kind: 'TenantManaged' as const, name: 'ReadOnly' };
             const role = { roleUri, name: 'Reader' };
-            const assignment = {
-                assignmentId: 'assignment-1',
+            const timestampIso = '2026-07-18T10:00:00Z';
+            const wireAssignment = {
+                assignmentId: ASSIGNMENT_ID,
                 roleUri,
                 assignee,
                 stateToken: 'assignment-state-1',
                 assignedByUri: 'onenexus:user/admin-1',
-                assignedAtUtc: '2026-07-18T10:00:00Z',
+                assignedAtUtc: timestampIso,
             };
-            const attachment = {
-                attachmentId: 'attachment-1',
+            const expectedAssignment = {
+                ...wireAssignment,
+                assignedAtUtc: new Date(timestampIso),
+            };
+            const wireAttachment = {
+                attachmentId: ATTACHMENT_ID,
                 policy,
                 roleUri,
                 stateToken: 'attachment-state-1',
                 attachedByUri: 'onenexus:user/admin-1',
-                attachedAtUtc: '2026-07-18T10:00:00Z',
+                attachedAtUtc: timestampIso,
+            };
+            const expectedAttachment = {
+                ...wireAttachment,
+                attachedAtUtc: new Date(timestampIso),
             };
             const observedOperations: string[] = [];
             const respond = (operation: string, body: object) => {
@@ -615,37 +667,38 @@ describe('CasClient', () => {
                     respond('DeleteRole', { removed: true, roleUri }),
                 ),
                 http.post(`${BASE_URL}/api/AssignRole`, () =>
-                    respond('AssignRole', { created: true, assignment }),
+                    respond('AssignRole', { created: true, assignment: wireAssignment }),
                 ),
                 http.post(`${BASE_URL}/api/RemoveRoleAssignment`, () =>
                     respond('RemoveRoleAssignment', { removed: true }),
                 ),
                 http.post(`${BASE_URL}/api/ListRoleAssignments`, () =>
-                    respond('ListRoleAssignments', { items: [assignment] }),
+                    respond('ListRoleAssignments', { items: [wireAssignment] }),
                 ),
                 http.post(`${BASE_URL}/api/AttachPolicyToRole`, () =>
-                    respond('AttachPolicyToRole', { created: true, attachment }),
+                    respond('AttachPolicyToRole', { created: true, attachment: wireAttachment }),
                 ),
                 http.post(`${BASE_URL}/api/DetachPolicyFromRole`, () =>
                     respond('DetachPolicyFromRole', { removed: true }),
                 ),
                 http.post(`${BASE_URL}/api/ListPolicyAttachments`, () =>
-                    respond('ListPolicyAttachments', { items: [attachment] }),
+                    respond('ListPolicyAttachments', { items: [wireAttachment] }),
                 ),
                 http.post(`${BASE_URL}/api/ListRolePolicies`, () =>
-                    respond('ListRolePolicies', { items: [attachment] }),
+                    respond('ListRolePolicies', { items: [wireAttachment] }),
                 ),
                 http.post(`${BASE_URL}/api/ListUsers`, () =>
                     respond('ListUsers', {
                         items: [
                             {
-                                userId: '0193fabc-1234-7def-abcd-1234567890ab',
+                                userId: USER_ID,
                                 userUri: 'onenexus:user/user-1',
                                 email: 'a@b.c',
                                 displayName: 'A B',
                                 kind: 'Member',
                                 emailConfirmed: true,
-                                createdAt: '2026-07-18T10:00:00Z',
+                                status: 'Active',
+                                createdAt: timestampIso,
                             },
                         ],
                     }),
@@ -664,7 +717,7 @@ describe('CasClient', () => {
             expect(await cas.deleteRole({ roleUri })).toMatchObject({ removed: true, roleUri });
             expect(await cas.assignRole({ roleUri, assignee })).toMatchObject({
                 created: true,
-                assignment,
+                assignment: expectedAssignment,
             });
             expect(
                 await cas.removeRoleAssignment({
@@ -673,10 +726,12 @@ describe('CasClient', () => {
                     expectedStateToken: 'assignment-state-1',
                 }),
             ).toEqual({ removed: true });
-            expect((await cas.listRoleAssignments({ roleUri })).items).toEqual([assignment]);
+            expect((await cas.listRoleAssignments({ roleUri })).items).toEqual([
+                expectedAssignment,
+            ]);
             expect(await cas.attachPolicyToRole({ policy, roleUri })).toMatchObject({
                 created: true,
-                attachment,
+                attachment: expectedAttachment,
             });
             expect(
                 await cas.detachPolicyFromRole({
@@ -685,14 +740,16 @@ describe('CasClient', () => {
                     expectedStateToken: 'attachment-state-1',
                 }),
             ).toEqual({ removed: true });
-            expect((await cas.listPolicyAttachments({ policy })).items).toEqual([attachment]);
-            expect((await cas.listRolePolicies({ roleUri })).items).toEqual([attachment]);
+            expect((await cas.listPolicyAttachments({ policy })).items).toEqual([
+                expectedAttachment,
+            ]);
+            expect((await cas.listRolePolicies({ roleUri })).items).toEqual([expectedAttachment]);
             expect((await cas.listUsers({ limit: 10 })).items[0]?.userUri).toBe(
                 'onenexus:user/user-1',
             );
             expect(observedOperations).toEqual([
                 'CreateRole',
-                'UpdateRoleDescription:{"roleUri":"onenexus:role/Reader","description":"Read-only access"}',
+                'UpdateRoleDescription:{"description":"Read-only access","roleUri":"onenexus:role/Reader"}',
                 'ListRoles',
                 'DeleteRole',
                 'AssignRole',
@@ -785,6 +842,7 @@ describe('CasClient', () => {
 
     describe('401 retry with server-clock update', () => {
         it('end-to-end through CasClient: first 401 records server time; retry resolves fresh token and succeeds', async () => {
+            vi.spyOn(Math, 'random').mockReturnValue(0);
             const stale: AccessToken = {
                 accessToken: 'at-stale',
                 tokenType: 'Bearer',
@@ -909,6 +967,17 @@ describe('CasClient', () => {
                 displayName: 'X',
             });
             expect(result.user.email).toBe('x@x.c');
+        });
+    });
+
+    describe('strict public models and enum companions', () => {
+        it('exports strict non-nullable required fields and enum value maps', () => {
+            expect(UserLifecycleState.Active).toBe('Active');
+            expect(UserLifecycleStateObject.Suspended).toBe('Suspended');
+            const status: UserLifecycleState = UserLifecycleState.Active;
+            expect(status).toBe('Active');
+            expectTypeOf<CreateUserRequest['email']>().toEqualTypeOf<string>();
+            expectTypeOf<CreateUserRequest['displayName']>().toEqualTypeOf<string>();
         });
     });
 });

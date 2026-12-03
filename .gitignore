@@ -64,3 +64,4 @@ secrets.yaml
 
 # Kiota diagnostics are local to the generation run.
 dotnet/src/*/Generated/.kiota.log
+ts/packages/*/src/generated/.kiota.log

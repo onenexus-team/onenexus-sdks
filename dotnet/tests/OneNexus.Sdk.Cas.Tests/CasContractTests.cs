@@ -20,7 +20,7 @@ public sealed class CasContractTests
     [TestMethod]
     [DynamicData(nameof(Operations))]
     public async Task SendsContractRequest(string operation, string path, bool keyed, bool noContent) =>
-        await WireTests.ExerciseAsync(options => new CasClient(WireTests.Origin, WireTests.Token(), options), operation, path, keyed, noContent);
+        await WireTests.ExerciseAsync(sdk => sdk.CreateCasClient(WireTests.Token(), WireTests.Origin), operation, path, keyed, noContent);
 
     // Every list paged by cursor has a ListAll method that follows the cursor and stops when a page has none.
     [TestMethod]
@@ -34,7 +34,8 @@ public sealed class CasContractTests
             bodies.Add(JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!);
             return TestHandler.Json(bodies.Count == 1 ? """{"items":[{},{}],"after":"next"}""" : """{"items":[{}]}""");
         }));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(), new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
         Assert.AreEqual(3, await WireTests.CountAllAsync(client, method));
         Assert.HasCount(2, bodies);
         Assert.AreEqual(limit, (int)bodies[0]["limit"]!);

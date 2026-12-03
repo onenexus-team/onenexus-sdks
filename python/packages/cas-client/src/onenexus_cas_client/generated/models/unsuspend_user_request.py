@@ -1,17 +1,19 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 from uuid import UUID
 
-@dataclass
+@dataclass(kw_only=True)
 class UnsuspendUserRequest(Parsable):
     """
     Request body for `POST /api/UnsuspendUser`.
     """
     # Identifier of the suspended tenant member to restore.
-    user_id: Optional[UUID] = None
+    user_id: UUID
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> UnsuspendUserRequest:
@@ -22,7 +24,13 @@ class UnsuspendUserRequest(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return UnsuspendUserRequest()
+        instance = UnsuspendUserRequest.__new__(UnsuspendUserRequest)
+        for _f in fields(UnsuspendUserRequest):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

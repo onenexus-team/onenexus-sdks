@@ -183,6 +183,7 @@ export DOTNET_CLI_HOME="$_onenexus_dev_env_root/.dotnet-home"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_MULTILEVEL_LOOKUP=0
 export DOTNET_NOLOGO=1
+export DOTNET_ROLL_FORWARD="${DOTNET_ROLL_FORWARD:-Major}"
 export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 export NUGET_PACKAGES="$_onenexus_dev_env_root/.nuget/packages"
 

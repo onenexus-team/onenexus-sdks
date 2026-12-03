@@ -1,6 +1,8 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 
@@ -8,21 +10,21 @@ if TYPE_CHECKING:
     from .authorization_policy_kind import AuthorizationPolicyKind
     from .authorization_policy_publication_disposition import AuthorizationPolicyPublicationDisposition
 
-@dataclass
+@dataclass(kw_only=True)
 class PublishPolicyResponse(Parsable):
     """
     Result of policy validation and atomic publication.
     """
     # Optimistic concurrency token for subsequent policy content changes.
-    content_state_token: Optional[str] = None
+    content_state_token: Optional[str]
     # Sanitized compilation or Cedar validation findings.
-    diagnostics: Optional[list[str]] = None
+    diagnostics: list[str]
     # Publication outcome.
-    disposition: Optional[AuthorizationPolicyPublicationDisposition] = None
+    disposition: AuthorizationPolicyPublicationDisposition
     # The catalogue that owns the newly published policy.
     kind: Optional[AuthorizationPolicyKind] = None
     # Stable machine-readable result reason.
-    reason_code: Optional[str] = None
+    reason_code: str
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> PublishPolicyResponse:
@@ -33,7 +35,13 @@ class PublishPolicyResponse(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return PublishPolicyResponse()
+        instance = PublishPolicyResponse.__new__(PublishPolicyResponse)
+        for _f in fields(PublishPolicyResponse):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

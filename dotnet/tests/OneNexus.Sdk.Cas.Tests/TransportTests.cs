@@ -22,7 +22,8 @@ public sealed class TransportTests
             attempts++;
             return Task.FromResult(TestHandler.Json("""{"detail":"rejected"}""", HttpStatusCode.Unauthorized, "application/problem+json"));
         }));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(), new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
         PlatformException error = await Assert.ThrowsExactlyAsync<PlatformException>(() => client.ListUsersAsync());
         Assert.AreEqual(HttpStatusCode.Unauthorized, error.StatusCode);
         Assert.AreEqual("rejected", error.Detail);
@@ -46,7 +47,8 @@ public sealed class TransportTests
                 : new RetryConditionHeaderValue(TimeSpan.FromSeconds(60));
             return Task.FromResult(response);
         }));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(), new SdkClientOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
         PlatformException error = await Assert.ThrowsExactlyAsync<PlatformException>(() => client.ListUsersAsync());
         Assert.AreEqual(status, error.StatusCode);
         Assert.AreEqual("try later", error.Message);
@@ -64,7 +66,8 @@ public sealed class TransportTests
             response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(5));
             return Task.FromResult(response);
         }));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(), new SdkClientOptions { HttpClient = http, Timeout = TimeSpan.FromMilliseconds(250) });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, Timeout = TimeSpan.FromMilliseconds(250) });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
         await Assert.ThrowsAsync<OperationCanceledException>(() => client.ListUsersAsync());
         Assert.AreEqual(1, attempts);
     }
@@ -83,7 +86,8 @@ public sealed class TransportTests
             response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.Zero);
             return Task.FromResult(response);
         }));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(), new SdkClientOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
         HttpRequestException error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => client.ListUsersAsync());
         Assert.AreEqual(HttpStatusCode.ServiceUnavailable, error.StatusCode);
         Assert.AreEqual(3, attempts);
@@ -92,14 +96,38 @@ public sealed class TransportTests
     [TestMethod]
     public void RestrictsCleartextServiceAndIssuerUrlsToLoopback()
     {
+        using var sdk = new OneNexusSdk();
         var remote = new Uri("http://cas.example.test");
-        Assert.AreEqual("baseUrl", Assert.ThrowsExactly<ArgumentException>(() => new CasClient(remote, WireTests.Token())).ParamName);
-        Assert.AreEqual("baseUrl", Assert.ThrowsExactly<ArgumentNullException>(() => new CasClient(null!, WireTests.Token())).ParamName);
+        Assert.AreEqual("baseUrl", Assert.ThrowsExactly<ArgumentException>(() => sdk.CreateCasClient(WireTests.Token(), remote)).ParamName);
         Assert.AreEqual("issuer", Assert.ThrowsExactly<ArgumentException>(() => new OidcOptions(remote)).ParamName);
         Assert.AreEqual("issuer", Assert.ThrowsExactly<ArgumentNullException>(() => new OidcOptions(null!)).ParamName);
         var loopback = new Uri("http://127.0.0.1:8080");
-        using var local = new CasClient(loopback, WireTests.Token());
+        _ = sdk.CreateCasClient(WireTests.Token(), loopback);
         Assert.AreEqual(loopback, new OidcOptions(loopback).Issuer);
+    }
+
+    [TestMethod]
+    public async Task ResolvesDefaultAndCatalogEndpointsForCasClient()
+    {
+        Uri? seen = null;
+        using var http = new HttpClient(new TestHandler((request, _) =>
+        {
+            seen = request.RequestUri;
+            return Task.FromResult(TestHandler.Json("{}"));
+        }));
+
+        using var defaultSdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        await defaultSdk.CreateCasClient(WireTests.Token()).ListUsersAsync();
+        Assert.AreEqual(new Uri(CasClient.DefaultEndpoint, "/api/ListUsers"), seen);
+
+        var staging = new Uri("https://auth.staging.example.test");
+        using var catalogSdk = new OneNexusSdk(new OneNexusSdkOptions
+        {
+            HttpClient = http,
+            Endpoints = ServiceCatalog.Create().With(CasClient.ServiceName, staging),
+        });
+        await catalogSdk.CreateCasClient(WireTests.Token()).ListUsersAsync();
+        Assert.AreEqual(new Uri(staging, "/api/ListUsers"), seen);
     }
 
     [TestMethod]
@@ -108,7 +136,8 @@ public sealed class TransportTests
     public async Task RejectsInvalidIdempotencyKeyBeforeSending(string key)
     {
         using var http = new HttpClient(new TestHandler((_, _) => throw new AssertFailedException("Unexpected HTTP request.")));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(), new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => client.PublishPolicyAsync(new PublishPolicyRequest(), key));
     }
 }

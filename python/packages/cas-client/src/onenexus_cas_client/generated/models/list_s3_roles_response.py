@@ -1,19 +1,21 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 
 if TYPE_CHECKING:
     from .s3_role import S3Role
 
-@dataclass
+@dataclass(kw_only=True)
 class ListS3RolesResponse(Parsable):
     """
     Response for `ListS3Roles` (the calling tenant's roles).
     """
     # The IAM roles in the calling tenant's S3 account.
-    items: Optional[list[S3Role]] = None
+    items: list[S3Role]
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> ListS3RolesResponse:
@@ -24,7 +26,13 @@ class ListS3RolesResponse(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return ListS3RolesResponse()
+        instance = ListS3RolesResponse.__new__(ListS3RolesResponse)
+        for _f in fields(ListS3RolesResponse):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

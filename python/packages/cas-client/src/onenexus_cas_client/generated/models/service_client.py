@@ -1,6 +1,8 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 from uuid import UUID
@@ -9,23 +11,23 @@ if TYPE_CHECKING:
     from .oidc_application_lifecycle_state import OidcApplicationLifecycleState
     from .service_client_key import ServiceClientKey
 
-@dataclass
+@dataclass(kw_only=True)
 class ServiceClient(Parsable):
     """
     A tenant-owned OAuth service client.
     """
     # OAuth `client_id` used at `/connect/token`.
-    client_id: Optional[str] = None
+    client_id: str
     # Human-readable client name.
-    display_name: Optional[str] = None
+    display_name: str
     # OpenIddict application id.
-    id: Optional[UUID] = None
+    id: UUID
     # Registered public assertion keys.
-    keys: Optional[list[ServiceClientKey]] = None
+    keys: list[ServiceClientKey]
     # Whether the client can obtain new access tokens.
-    lifecycle_state: Optional[OidcApplicationLifecycleState] = None
+    lifecycle_state: OidcApplicationLifecycleState
     # Canonical `ServiceClient` principal URI used for role assignments.
-    uri: Optional[str] = None
+    uri: str
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> ServiceClient:
@@ -36,7 +38,13 @@ class ServiceClient(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return ServiceClient()
+        instance = ServiceClient.__new__(ServiceClient)
+        for _f in fields(ServiceClient):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

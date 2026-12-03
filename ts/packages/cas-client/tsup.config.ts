@@ -10,8 +10,7 @@ export default defineConfig({
     sourcemap: true,
     treeshake: true,
     splitting: false,
-    // Workspace peer. Don't bundle it into cas-client's dist — consumers
-    // install `@onenexus-team/sdk-core` separately so credential primitives and
-    // the mutator code live in exactly one place at runtime.
-    external: ['@onenexus-team/sdk-core'],
+    // Keep shared runtime packages external so credentials, transport, and
+    // Kiota abstractions live in one place at runtime.
+    external: ['@onenexus-team/sdk-core', '@microsoft/kiota-abstractions'],
 });

@@ -61,8 +61,9 @@ public sealed class CredentialTests
             await complete.Task.WaitAsync(ct);
             return TestHandler.Json("""{"access_token":"refreshed","refresh_token":"rotated","id_token":"identity","scope":"read write","expires_in":3600}""");
         }));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
         var grant = new TokenGrant(new AccessToken("expired", DateTimeOffset.UnixEpoch)) { RefreshToken = "initial" };
-        var credential = new TokenGrantCredentials(grant, new OidcOptions(Issuer) { ClientId = "application", HttpClient = http });
+        TokenGrantCredentials credential = sdk.CreateTokenGrantCredentials(grant, new OidcOptions(Issuer) { ClientId = "application" });
         var context = new ClientContext();
         Task<AccessToken> first = credential.GetTokenAsync(context).AsTask();
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -89,8 +90,9 @@ public sealed class CredentialTests
             Assert.AreEqual(HttpMethod.Get, request.Method);
             return Task.FromResult(TestHandler.Json("""{"issuer":"https://other.example.test","token_endpoint":"https://other.example.test/token"}"""));
         }));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
         var grant = new TokenGrant(new AccessToken("expired", DateTimeOffset.UnixEpoch)) { RefreshToken = "old" };
-        var credential = new TokenGrantCredentials(grant, new OidcOptions(Issuer) { ClientId = "application", HttpClient = http });
+        TokenGrantCredentials credential = sdk.CreateTokenGrantCredentials(grant, new OidcOptions(Issuer) { ClientId = "application" });
         await Assert.ThrowsExactlyAsync<AuthenticationException>(() => credential.GetTokenAsync(new ClientContext()).AsTask());
     }
 
@@ -112,12 +114,47 @@ public sealed class CredentialTests
                     ? TestHandler.Json("""{"error":"invalid_grant"}""", HttpStatusCode.BadRequest)
                     : TestHandler.Json("""{"access_token":"service-token","token_type":"Bearer","expires_in":3600}""");
             }));
-            var credential = new WorkloadIdentityFileCredentials(new OidcOptions(Issuer) { TokenEndpoint = Endpoint, Audience = "service", HttpClient = http }, path);
+            using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+            WorkloadIdentityFileCredentials credential = sdk.CreateWorkloadIdentityCredentials(
+                new OidcOptions(Issuer) { TokenEndpoint = Endpoint, Audience = "service" }, path);
             await File.WriteAllTextAsync(path, " first\n");
             await Assert.ThrowsExactlyAsync<AuthenticationException>(() => credential.GetTokenAsync(new ClientContext()).AsTask());
             await File.WriteAllTextAsync(path, "second\n");
             Assert.AreEqual("service-token", (await credential.GetTokenAsync(new ClientContext())).Value);
             CollectionAssert.AreEqual(ExpectedSubjects, subjects);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [TestMethod]
+    public async Task OidcOptionsResolvesIssuerFromSdkCatalogWhenOmitted()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(path, "projected-jwt\n");
+            var discoveryUri = (Uri?)null;
+            using var http = new HttpClient(new TestHandler((request, _) =>
+            {
+                if (request.Method == HttpMethod.Get)
+                {
+                    discoveryUri = request.RequestUri;
+                    return Task.FromResult(TestHandler.Json("""{"issuer":"https://auth.staging.example.test","token_endpoint":"https://auth.staging.example.test/connect/token"}"""));
+                }
+                return Task.FromResult(TestHandler.Json("""{"access_token":"catalog-token","expires_in":3600}"""));
+            }));
+            using var sdk = new OneNexusSdk(new OneNexusSdkOptions
+            {
+                HttpClient = http,
+                Endpoints = ServiceCatalog.Create().With("cas", new Uri("https://auth.staging.example.test")),
+            });
+            WorkloadIdentityFileCredentials credential = sdk.CreateWorkloadIdentityCredentials(tokenPath: path);
+            AccessToken token = await credential.GetTokenAsync(sdk.Context);
+            Assert.AreEqual("catalog-token", token.Value);
+            Assert.AreEqual(new Uri("https://auth.staging.example.test/.well-known/openid-configuration"), discoveryUri);
         }
         finally
         {
@@ -143,8 +180,9 @@ public sealed class CredentialTests
             exchanges++;
             return Task.FromResult(TestHandler.Json("""{"access_token":"short","expires_in":20}"""));
         }));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, Context = context });
         var grant = new TokenGrant(new AccessToken("expired", clock.Now)) { RefreshToken = "initial" };
-        var credential = new TokenGrantCredentials(grant, new OidcOptions(Issuer) { ClientId = "application", TokenEndpoint = Endpoint, HttpClient = http });
+        TokenGrantCredentials credential = sdk.CreateTokenGrantCredentials(grant, new OidcOptions(Issuer) { ClientId = "application", TokenEndpoint = Endpoint });
         AccessToken first = await credential.GetTokenAsync(context);
         clock.Now = clock.Now.AddSeconds(9);
         Assert.AreSame(first, await credential.GetTokenAsync(context));
@@ -178,7 +216,9 @@ public sealed class CredentialTests
             success.Headers.Date = serverTime.AddSeconds(2);
             return success;
         }));
-        var credential = new PrivateKeyJwtCredentials(new OidcOptions(Issuer) { ClientId = "app", TokenEndpoint = Endpoint, HttpClient = http },
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, Context = context });
+        PrivateKeyJwtCredentials credential = sdk.CreatePrivateKeyJwtCredentials(
+            new OidcOptions(Issuer) { ClientId = "app", TokenEndpoint = Endpoint },
             new SigningCredentials(key, SecurityAlgorithms.RsaSha256));
         await Assert.ThrowsExactlyAsync<AuthenticationException>(() => credential.GetTokenAsync(context).AsTask());
         Assert.AreEqual(serverTime.AddSeconds(62), (await credential.GetTokenAsync(context)).ExpiresAt);
@@ -187,9 +227,10 @@ public sealed class CredentialTests
     [TestMethod]
     public void RejectsUnsupportedSigningAlgorithm()
     {
+        using var sdk = new OneNexusSdk();
         using var rsa = RSA.Create(2048);
         var key = new RsaSecurityKey(rsa) { KeyId = "test-key" };
-        Assert.ThrowsExactly<ArgumentException>(() => new PrivateKeyJwtCredentials(new OidcOptions(Issuer) { ClientId = "app" },
+        Assert.ThrowsExactly<ArgumentException>(() => sdk.CreatePrivateKeyJwtCredentials(new OidcOptions(Issuer) { ClientId = "app" },
             new SigningCredentials(key, SecurityAlgorithms.RsaSha512)));
     }
 
@@ -220,9 +261,10 @@ public sealed class CredentialTests
             Assert.IsFalse(string.IsNullOrWhiteSpace(assertion.Id));
             return TestHandler.Json("""{"access_token":"minted","expires_in":3600}""");
         }));
-        var credential = new PrivateKeyJwtCredentials(new OidcOptions(Issuer)
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        PrivateKeyJwtCredentials credential = sdk.CreatePrivateKeyJwtCredentials(new OidcOptions(Issuer)
         {
-            ClientId = "application", Scope = "api", TokenEndpoint = Endpoint, HttpClient = http,
+            ClientId = "application", Scope = "api", TokenEndpoint = Endpoint,
         }, new SigningCredentials(key, SecurityAlgorithms.RsaSha256));
         Assert.AreEqual("minted", (await credential.GetTokenAsync(new ClientContext())).Value);
     }

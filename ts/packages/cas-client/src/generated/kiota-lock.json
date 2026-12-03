@@ -1,0 +1,27 @@
+{
+  "descriptionHash": "A654F28D923DF9B48460541B37206DEE6542CD335FFB01CF574122660651144E31EF96A2899227ED2C0DF6D6BD242D04ECBAD613A278E12CADF218278E7489A0",
+  "descriptionLocation": "../../../../../specs/cas/openapi.json",
+  "lockFileVersion": "1.0.0",
+  "kiotaVersion": "1.39.0",
+  "clientClassName": "CasGeneratedClient",
+  "typeAccessModifier": "Public",
+  "clientNamespaceName": "ApiSdk",
+  "language": "TypeScript",
+  "usesBackingStore": false,
+  "excludeBackwardCompatible": true,
+  "includeAdditionalData": true,
+  "disableSSLValidation": false,
+  "serializers": [
+    "none"
+  ],
+  "deserializers": [
+    "none"
+  ],
+  "structuredMimeTypes": [
+    "application/json"
+  ],
+  "includePatterns": [],
+  "excludePatterns": [],
+  "disabledValidationRules": [],
+  "allowedExternalOrigins": []
+}

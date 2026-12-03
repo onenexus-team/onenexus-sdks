@@ -1,50 +1,40 @@
-import { HTTPError } from 'ky';
 import { describe, expect, it } from 'vitest';
 
 import {
     AlreadyExistsError,
     FailedPreconditionError,
     ForbiddenError,
+    HttpResponseError,
     InternalError,
     InvalidArgumentError,
     NotFoundError,
     parseHttpError,
+    parseResponseError,
     PlatformError,
     ResourceExhaustedError,
     UnauthenticatedError,
     UnavailableError,
 } from '../../src/http/errors.js';
 
-/**
- * Synthesise an HTTPError without making a real network call. Ky's HTTPError
- * constructor takes (response, request, options); we only care about response
- * for the error-parsing path.
- */
-function makeHttpError(body: unknown, init: { status: number; contentType?: string }): HTTPError {
+function makeResponse(body: unknown, init: { status: number; contentType?: string }): Response {
     const headers = new Headers({
         'content-type': init.contentType ?? 'application/problem+json',
     });
-    const response = new Response(typeof body === 'string' ? body : JSON.stringify(body), {
+    return new Response(typeof body === 'string' ? body : JSON.stringify(body), {
         status: init.status,
         headers,
     });
-    const request = new Request('https://example.invalid/api/Op');
-    const kyOptions = {
-        method: 'POST',
-        prefixUrl: '',
-        retry: 0,
-        timeout: 0,
-        hooks: {},
-    };
-    return new HTTPError(
-        response,
-        request,
-        kyOptions as unknown as ConstructorParameters<typeof HTTPError>[2],
-    );
+}
+
+function makeHttpError(
+    body: unknown,
+    init: { status: number; contentType?: string },
+): HttpResponseError {
+    return new HttpResponseError(makeResponse(body, init));
 }
 
 describe('parseHttpError', () => {
-    it('passes non-HTTPError values through unchanged', async () => {
+    it('passes non-HttpResponseError values through unchanged', async () => {
         const network = new TypeError('fetch failed');
         await expect(parseHttpError(network)).resolves.toBe(network);
     });
@@ -124,7 +114,7 @@ describe('parseHttpError', () => {
         expect((parsed as NotFoundError).code).toBe('not_found');
     });
 
-    it('returns the original HTTPError when the response is not JSON', async () => {
+    it('returns the original HttpResponseError when the response is not JSON', async () => {
         const error = makeHttpError('<html>not json</html>', {
             status: 502,
             contentType: 'text/html',
@@ -133,7 +123,7 @@ describe('parseHttpError', () => {
         expect(parsed).toBe(error);
     });
 
-    it('returns the original HTTPError when the JSON body is not Problem-Details-shaped', async () => {
+    it('returns the original HttpResponseError when the JSON body is not Problem-Details-shaped', async () => {
         const error = makeHttpError(
             { random: 'object' },
             {
@@ -152,5 +142,14 @@ describe('parseHttpError', () => {
         );
         const parsed = await parseHttpError(error);
         expect(parsed).toBeInstanceOf(NotFoundError);
+    });
+
+    it('parseResponseError leaves the original response body readable on non-problem responses', async () => {
+        const response = makeResponse('<html>bad gateway</html>', {
+            status: 502,
+            contentType: 'text/html',
+        });
+        await expect(parseResponseError(response)).resolves.toBeUndefined();
+        await expect(response.text()).resolves.toBe('<html>bad gateway</html>');
     });
 });

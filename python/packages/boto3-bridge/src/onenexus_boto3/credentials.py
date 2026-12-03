@@ -38,9 +38,9 @@ def _to_botocore_metadata(response: AssumeS3RoleResponse) -> dict[str, str]:
         RuntimeError: if CAS returned an incomplete credential set.
     """
     if (
-        response.access_key_id is None
-        or response.secret_access_key is None
-        or response.session_token is None
+        not response.access_key_id
+        or not response.secret_access_key
+        or not response.session_token
         or response.expiration is None
     ):
         raise RuntimeError("CAS AssumeS3Role returned an incomplete credential set.")
@@ -158,11 +158,24 @@ class WorkloadIdentityS3Credentials:
         body = response.json()
         if not isinstance(body, dict):
             raise RuntimeError("CAS AssumeS3Role returned a non-object response.")
+
+        access_key_id = _optional_str(body.get("accessKeyId"))
+        secret_access_key = _optional_str(body.get("secretAccessKey"))
+        session_token = _optional_str(body.get("sessionToken"))
+        expiration = _optional_datetime(body.get("expiration"))
+        if (
+            access_key_id is None
+            or secret_access_key is None
+            or session_token is None
+            or expiration is None
+        ):
+            raise RuntimeError("CAS AssumeS3Role returned an incomplete credential set.")
+
         return AssumeS3RoleResponse(
-            access_key_id=_optional_str(body.get("accessKeyId")),
-            secret_access_key=_optional_str(body.get("secretAccessKey")),
-            session_token=_optional_str(body.get("sessionToken")),
-            expiration=_optional_datetime(body.get("expiration")),
+            access_key_id=access_key_id,
+            secret_access_key=secret_access_key,
+            session_token=session_token,
+            expiration=expiration,
         )
 
     def close(self) -> None:

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Threading.Tasks;
@@ -19,8 +20,40 @@ public sealed class CasSupportContractTests
             Assert.AreEqual("{}", await request.Content!.ReadAsStringAsync(ct));
             return TestHandler.Json("{}");
         }));
-        using var client = new CasSupportClient(WireTests.Origin, WireTests.Token(), new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasSupportClient client = sdk.CreateCasSupportClient(WireTests.Token(), WireTests.Origin);
         await client.ListTenantsAsync();
+    }
+
+    [TestMethod]
+    public async Task ResolvesCatalogCasFallbackAndExplicitSupportOverride()
+    {
+        Uri? seen = null;
+        using var http = new HttpClient(new TestHandler((request, _) =>
+        {
+            seen = request.RequestUri;
+            return Task.FromResult(TestHandler.Json("{}"));
+        }));
+
+        var casStaging = new Uri("https://auth.staging.example.test");
+        using var fallbackSdk = new OneNexusSdk(new OneNexusSdkOptions
+        {
+            HttpClient = http,
+            Endpoints = ServiceCatalog.Create().With("cas", casStaging),
+        });
+        await fallbackSdk.CreateCasSupportClient(WireTests.Token()).ListTenantsAsync();
+        Assert.AreEqual(new Uri(casStaging, "/support-api/ListTenants"), seen);
+
+        var supportStaging = new Uri("https://support.staging.example.test");
+        using var overrideSdk = new OneNexusSdk(new OneNexusSdkOptions
+        {
+            HttpClient = http,
+            Endpoints = ServiceCatalog.Create()
+                .With("cas", casStaging)
+                .With(CasSupportClient.ServiceName, supportStaging),
+        });
+        await overrideSdk.CreateCasSupportClient(WireTests.Token()).ListTenantsAsync();
+        Assert.AreEqual(new Uri(supportStaging, "/support-api/ListTenants"), seen);
     }
 
     public static IEnumerable<object[]> Operations => WireTests.Operations("cas-support");
@@ -28,5 +61,5 @@ public sealed class CasSupportContractTests
     [TestMethod]
     [DynamicData(nameof(Operations))]
     public async Task SendsContractRequest(string operation, string path, bool keyed, bool noContent) =>
-        await WireTests.ExerciseAsync(options => new CasSupportClient(WireTests.Origin, WireTests.Token(), options), operation, path, keyed, noContent);
+        await WireTests.ExerciseAsync(sdk => sdk.CreateCasSupportClient(WireTests.Token(), WireTests.Origin), operation, path, keyed, noContent);
 }

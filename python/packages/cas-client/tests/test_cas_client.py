@@ -49,10 +49,19 @@ from onenexus_cas_client import (
     resolve_assume_s3_role_base_url,
 )
 from onenexus_cas_client.generated.models.assume_s3_role_request import AssumeS3RoleRequest
+from onenexus_cas_client.generated.models.authorization_assignee import AuthorizationAssignee
+from onenexus_cas_client.generated.models.authorization_assignee_kind import (
+    AuthorizationAssigneeKind,
+)
+from onenexus_cas_client.generated.models.authorization_policy_kind import AuthorizationPolicyKind
+from onenexus_cas_client.generated.models.authorization_policy_reference import (
+    AuthorizationPolicyReference,
+)
 from onenexus_cas_client.generated.models.create_user_request import CreateUserRequest
 from onenexus_cas_client.generated.models.disable_service_client_request import (
     DisableServiceClientRequest,
 )
+from onenexus_cas_client.generated.models.json_element import JsonElement
 
 IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[a-zA-Z0-9_.-]{16,128}$")
 
@@ -142,9 +151,17 @@ async def test_create_user_routes_through_kiota_adapter() -> None:
         "email": "a@b.c",
         "displayName": "A B",
     }
-    assert result.user is not None
     assert result.user.email == "a@b.c"
     assert str(result.user.user_id) == "0193fabc-1234-7def-abcd-1234567890ab"
+
+
+def test_strict_models_require_openapi_required_fields() -> None:
+    with pytest.raises(TypeError, match="missing 2 required keyword-only arguments"):
+        CreateUserRequest()  # type: ignore[call-arg]
+
+    request = CreateUserRequest(email="a@b.c", display_name="A B")
+    assert request.email == "a@b.c"
+    assert request.display_name == "A B"
 
 
 async def test_list_users_serializes_query_and_parses_lifecycle_status() -> None:
@@ -476,26 +493,50 @@ async def test_authorization_and_user_list_methods_route_through_kiota() -> None
             headers={"content-type": "application/json"},
         )
 
+    role_uri = "onenexus:role/Reader"
+    assignee = AuthorizationAssignee(
+        kind=AuthorizationAssigneeKind.User,
+        uri="onenexus:user/0193fabc-1234-7def-abcd-1234567890ab",
+    )
+    policy_ref = AuthorizationPolicyReference(
+        kind=AuthorizationPolicyKind.TenantManaged,
+        name="object-reader",
+    )
+
     async with _client(httpx.MockTransport(handler)) as cas:
         await cas.list_users()
-        await cas.create_role(CreateAuthorizationRoleRequest())
+        await cas.create_role(CreateAuthorizationRoleRequest(name="Reader"))
         await cas.update_role_description(
             UpdateAuthorizationRoleDescriptionRequest(
-                role_uri="onenexus:role/Reader",
+                role_uri=role_uri,
                 description="Read-only access",
             )
         )
         await cas.list_roles()
-        await cas.delete_role(DeleteAuthorizationRoleRequest())
-        await cas.assign_role(AssignRoleRequest())
-        await cas.remove_role_assignment(RemoveRoleAssignmentRequest())
-        await cas.list_role_assignments(
-            ListRoleAssignmentsRequest(role_uri="onenexus:role/Reader", limit=25)
+        await cas.delete_role(DeleteAuthorizationRoleRequest(role_uri=role_uri))
+        await cas.assign_role(AssignRoleRequest(role_uri=role_uri, assignee=assignee))
+        await cas.remove_role_assignment(
+            RemoveRoleAssignmentRequest(
+                role_uri=role_uri,
+                assignee=assignee,
+                expected_state_token="state-1",
+            )
         )
-        await cas.attach_policy_to_role(AttachPolicyToRoleRequest())
-        await cas.detach_policy_from_role(DetachPolicyFromRoleRequest())
-        await cas.list_policy_attachments(ListPolicyAttachmentsRequest())
-        await cas.list_role_policies(ListRolePoliciesRequest())
+        await cas.list_role_assignments(
+            ListRoleAssignmentsRequest(role_uri=role_uri, limit=25)
+        )
+        await cas.attach_policy_to_role(
+            AttachPolicyToRoleRequest(policy=policy_ref, role_uri=role_uri)
+        )
+        await cas.detach_policy_from_role(
+            DetachPolicyFromRoleRequest(
+                policy=policy_ref,
+                role_uri=role_uri,
+                expected_state_token="state-2",
+            )
+        )
+        await cas.list_policy_attachments(ListPolicyAttachmentsRequest(policy=policy_ref))
+        await cas.list_role_policies(ListRolePoliciesRequest(role_uri=role_uri))
 
     assert captured_paths == [
         "/api/ListUsers",
@@ -522,7 +563,7 @@ async def test_authorization_and_user_list_methods_route_through_kiota() -> None
     ]
     assert captured_bodies["/api/ListRoleAssignments"] == {
         "limit": 25,
-        "roleUri": "onenexus:role/Reader",
+        "roleUri": role_uri,
     }
     assert all(
         IDEMPOTENCY_KEY_PATTERN.fullmatch(key) for _, key in captured_idempotency_keys
@@ -550,11 +591,13 @@ async def test_policy_read_methods_route_through_kiota() -> None:
 
     async with _client(httpx.MockTransport(handler)) as cas:
         policies = await cas.list_policies(ListPoliciesRequest(limit=25))
-        policy = await cas.get_policy(GetPolicyRequest(name="reader"))
+        policy = await cas.get_policy(
+            GetPolicyRequest(kind=AuthorizationPolicyKind.TenantManaged, name="reader")
+        )
 
     assert captured == {
         "/api/ListPolicies": {"limit": 25},
-        "/api/GetPolicy": {"name": "reader"},
+        "/api/GetPolicy": {"kind": "TenantManaged", "name": "reader"},
     }
     assert policies.items is not None
     assert policies.items[0].name == "reader"
@@ -642,10 +685,13 @@ async def test_policy_and_profile_methods_route_through_kiota() -> None:
         )
 
     async with _client(httpx.MockTransport(handler)) as cas:
-        await cas.publish_policy(PublishPolicyRequest(name="object-reader"))
+        await cas.publish_policy(
+            PublishPolicyRequest(name="object-reader", document=JsonElement())
+        )
         await cas.update_policy(
             UpdatePolicyRequest(
                 name="object-reader",
+                document=JsonElement(),
                 expected_content_state_token="state-1",
             )
         )

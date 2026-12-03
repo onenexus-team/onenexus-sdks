@@ -1,19 +1,21 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 
 if TYPE_CHECKING:
     from .service_client import ServiceClient
 
-@dataclass
+@dataclass(kw_only=True)
 class CreateServiceClientResponse(Parsable):
     """
     Response for `CreateServiceClient`.
     """
     # The created service client.
-    service_client: Optional[ServiceClient] = None
+    service_client: ServiceClient
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> CreateServiceClientResponse:
@@ -24,7 +26,13 @@ class CreateServiceClientResponse(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return CreateServiceClientResponse()
+        instance = CreateServiceClientResponse.__new__(CreateServiceClientResponse)
+        for _f in fields(CreateServiceClientResponse):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

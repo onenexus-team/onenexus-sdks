@@ -7,17 +7,23 @@ using OneNexus.Sdk.Core;
 namespace OneNexus.Sdk.Cas.Support;
 
 /// <summary>Typed operations for the CAS support API.</summary>
-public sealed class CasSupportClient : IDisposable
+public sealed class CasSupportClient
 {
-    private readonly ServiceTransport _transport;
+    /// <summary>Service catalog key used to resolve the CAS support API endpoint.</summary>
+    public const string ServiceName = "cas-support";
+
+    /// <summary>Default CAS support API endpoint used when no override or catalog entry is configured.</summary>
+    public static Uri DefaultEndpoint { get; } = new Uri("https://auth.onenexus.cloud");
+
     private readonly CasSupportGeneratedClient _api;
 
-    /// <summary>Connects to a CAS service with application-provided credentials.</summary>
-    public CasSupportClient(Uri baseUrl, IAccessTokenCredential credentials, SdkClientOptions? options = null)
+    /// <summary>Connects to a CAS service through a shared <see cref="OneNexusSdk"/> instance.</summary>
+    public CasSupportClient(OneNexusSdk sdk, IAccessTokenCredential credentials, Uri? baseUrl = null)
     {
+        ArgumentNullException.ThrowIfNull(sdk);
         ArgumentNullException.ThrowIfNull(credentials);
-        _transport = new ServiceTransport(baseUrl, credentials, options);
-        _api = new CasSupportGeneratedClient(_transport.Adapter);
+        Uri endpoint = sdk.ResolveServiceEndpoint(ServiceName, baseUrl, DefaultEndpoint, fallbackServiceName: OneNexusSdk.CasServiceName, paramName: nameof(baseUrl));
+        _api = new CasSupportGeneratedClient(ServiceTransport.CreateAdapter(sdk, endpoint, credentials));
     }
 
     /// <summary>Describe the first-party default S3 account and whether it has been provisioned yet.</summary>
@@ -157,7 +163,4 @@ public sealed class CasSupportClient : IDisposable
     /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
     public Task RemoveTenantUserAsync(RemoveTenantUserRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
         _api.SupportApi.RemoveTenantUser.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken);
-
-    /// <summary>Releases the SDK transport. An injected HTTP client remains caller-owned.</summary>
-    public void Dispose() => _transport.Dispose();
 }

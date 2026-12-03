@@ -14,33 +14,25 @@ using Microsoft.Kiota.Http.HttpClientLibrary.Extensions;
 
 namespace OneNexus.Sdk.Core;
 
-internal sealed class ServiceTransport : IDisposable
+internal static class ServiceTransport
 {
-    internal static readonly HttpClient SharedHttp = new HttpClient(SdkClientOptions.CreateDefaultHttpHandler());
-
-    private readonly HttpClient _pipeline;
-
-    internal ServiceTransport(Uri baseUrl, IAccessTokenCredential? credentials, SdkClientOptions? options)
+    internal static HttpClientRequestAdapter CreateAdapter(OneNexusSdk sdk, Uri baseUrl, IAccessTokenCredential? credentials)
     {
-        OidcClient.ValidateEndpoint(baseUrl);
-        if (baseUrl.Query.Length != 0)
-        {
-            throw new ArgumentException("The service URL must not include a query.", nameof(baseUrl));
-        }
+        ArgumentNullException.ThrowIfNull(sdk);
+        sdk.ThrowIfDisposed();
+        OidcClient.ValidateServiceEndpoint(baseUrl);
 
-        options ??= new SdkClientOptions();
-        ArgumentNullException.ThrowIfNull(options.Context);
-        ArgumentOutOfRangeException.ThrowIfNegative(options.MaxRetries);
-        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxRetryDelay, TimeSpan.Zero);
-        var handler = new Handler(credentials, options);
-        _pipeline = new HttpClient(new ProblemHandler { InnerHandler = handler }) { Timeout = options.Timeout };
-        Adapter = new HttpClientRequestAdapter(new AnonymousAuthenticationProvider(), httpClient: _pipeline)
+        // Pure managed pipeline delegating all network I/O to sdk's shared HttpClient; holds no sockets or unmanaged handles.
+        var handler = new Handler(sdk, credentials);
+        var pipeline = new HttpClient(new ProblemHandler(sdk) { InnerHandler = handler })
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
+        return new HttpClientRequestAdapter(new AnonymousAuthenticationProvider(), httpClient: pipeline)
         {
             BaseUrl = baseUrl.AbsoluteUri.TrimEnd('/'),
         };
     }
-
-    internal HttpClientRequestAdapter Adapter { get; }
 
     internal static Action<RequestConfiguration<DefaultQueryParameters>> WithIdempotencyKey(string? idempotencyKey)
     {
@@ -54,12 +46,6 @@ internal sealed class ServiceTransport : IDisposable
 
     internal static async Task<T> RequiredAsync<T>(Task<T?> operation) where T : class =>
         await operation.ConfigureAwait(false) ?? throw new InvalidDataException("The service returned an empty response for a typed operation.");
-
-    public void Dispose()
-    {
-        Adapter.Dispose();
-        _pipeline.Dispose();
-    }
 
     internal sealed class TokenRoute : IRequestOption
     {
@@ -76,12 +62,19 @@ internal sealed class ServiceTransport : IDisposable
 
     private sealed class ProblemHandler : DelegatingHandler
     {
+        private readonly OneNexusSdk _sdk;
+
+        internal ProblemHandler(OneNexusSdk sdk) => _sdk = sdk;
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            HttpResponseMessage response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            _sdk.ThrowIfDisposed();
+            using CancellationTokenSource? timeoutCts = _sdk.CreateTimeoutTokenSource(cancellationToken);
+            CancellationToken effectiveCt = timeoutCts?.Token ?? cancellationToken;
+            HttpResponseMessage response = await base.SendAsync(request, effectiveCt).ConfigureAwait(false);
             try
             {
-                await PlatformException.ThrowIfFailedAsync(response, cancellationToken).ConfigureAwait(false);
+                await PlatformException.ThrowIfFailedAsync(response, effectiveCt).ConfigureAwait(false);
                 return response;
             }
             catch
@@ -94,13 +87,13 @@ internal sealed class ServiceTransport : IDisposable
 
     private sealed class Handler : HttpMessageHandler
     {
+        private readonly OneNexusSdk _sdk;
         private readonly IAccessTokenCredential? _credentials;
-        private readonly SdkClientOptions _options;
 
-        internal Handler(IAccessTokenCredential? credentials, SdkClientOptions options)
+        internal Handler(OneNexusSdk sdk, IAccessTokenCredential? credentials)
         {
+            _sdk = sdk;
             _credentials = credentials;
-            _options = options;
         }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -109,7 +102,7 @@ internal sealed class ServiceTransport : IDisposable
             TokenRoute? route = request.GetRequestOption<TokenRoute>();
             RequestPolicy? policy = request.GetRequestOption<RequestPolicy>();
             var useClientCredentials = policy?.UseClientCredentials ?? true;
-            var maxRetries = policy?.AllowRetries == false ? 0 : _options.MaxRetries;
+            var maxRetries = policy?.AllowRetries == false ? 0 : _sdk.MaxRetries;
             AccessToken? fixedToken = null;
             if (route is not null)
             {
@@ -132,7 +125,7 @@ internal sealed class ServiceTransport : IDisposable
                 HttpResponseMessage response;
                 try
                 {
-                    response = await (_options.HttpClient ?? SharedHttp).SendAsync(outgoing, cancellationToken).ConfigureAwait(false);
+                    response = await _sdk.SendAsync(outgoing, cancellationToken).ConfigureAwait(false);
                 }
                 catch (HttpRequestException ex) when (attempt < maxRetries && ex.StatusCode is null)
                 {
@@ -142,7 +135,7 @@ internal sealed class ServiceTransport : IDisposable
 
                 if (response.Headers.Date is DateTimeOffset serverTime)
                 {
-                    _options.Context.Observe(serverTime);
+                    _sdk.Context.Observe(serverTime);
                 }
                 if (response.IsSuccessStatusCode || attempt >= maxRetries)
                 {
@@ -175,8 +168,8 @@ internal sealed class ServiceTransport : IDisposable
                 }
 
                 RetryConditionHeaderValue? after = response.Headers.RetryAfter;
-                TimeSpan delay = after?.Delta ?? (after?.Date - _options.Context.UtcNow) ?? Backoff(attempt);
-                if (delay > _options.MaxRetryDelay)
+                TimeSpan delay = after?.Delta ?? (after?.Date - _sdk.Context.UtcNow) ?? Backoff(attempt);
+                if (delay > _sdk.MaxRetryDelay)
                 {
                     return response;
                 }
@@ -190,7 +183,7 @@ internal sealed class ServiceTransport : IDisposable
 
         private ValueTask<AccessToken> GetTokenAsync(CancellationToken cancellationToken) =>
             (_credentials ?? throw new InvalidOperationException("This operation requires CAS credentials. Supply them when constructing the client."))
-                .GetTokenAsync(_options.Context, cancellationToken);
+                .GetTokenAsync(_sdk.Context, cancellationToken);
 
         private static HttpRequestMessage CreateAttempt(HttpRequestMessage template, Uri uri, byte[]? body, AccessToken? token)
         {
@@ -217,7 +210,7 @@ internal sealed class ServiceTransport : IDisposable
         private TimeSpan Backoff(int attempt)
         {
             var milliseconds = Random.Shared.NextDouble() * 300 * Math.Pow(2, Math.Min(attempt, 30));
-            return TimeSpan.FromMilliseconds(Math.Min(milliseconds, _options.MaxRetryDelay.TotalMilliseconds));
+            return TimeSpan.FromMilliseconds(Math.Min(milliseconds, _sdk.MaxRetryDelay.TotalMilliseconds));
         }
     }
 }

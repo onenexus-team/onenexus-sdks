@@ -1,3 +1,4 @@
+import { createUntypedObject, createUntypedString } from '@microsoft/kiota-abstractions';
 import {
     AlreadyExistsError,
     InvalidArgumentError,
@@ -9,16 +10,21 @@ import {
 } from '@onenexus-team/sdk-core';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { CasSupportClient } from '../src/client.js';
-import type {
-    ListTenantUsersResponse,
-    SearchUsersRequest,
-    SearchUsersResponse,
+import {
+    TenantStatus,
+    TenantStatusObject,
+    type CreateTenantRequest,
+    type ListTenantUsersResponse,
+    type SearchUsersRequest,
+    type SearchUsersResponse,
 } from '../src/index.js';
 
 const BASE_URL = 'https://cas.test.invalid';
+const TENANT_ID = '0193fabc-1234-7def-abcd-1234567890aa';
+const USER_ID = '0193fabc-1234-7def-abcd-1234567890ab';
 
 function staticCreds(label = 'static'): Credentials {
     return new TokenGrantCredentials({
@@ -55,7 +61,7 @@ describe('CasSupportClient', () => {
                     observedIdempotencyKey = request.headers.get('x-nx1-idempotency-key');
                     observedBody = await request.json();
                     return HttpResponse.json({
-                        tenantId: 'tn_acme',
+                        tenantId: TENANT_ID,
                     });
                 }),
             );
@@ -70,7 +76,7 @@ describe('CasSupportClient', () => {
                 rootDisplayName: 'Acme Admin',
             });
 
-            expect(result.tenantId).toBe('tn_acme');
+            expect(result.tenantId).toBe(TENANT_ID);
             expect(observedAuth).toBe('Bearer at-happy');
             expect(observedIdempotencyKey).toMatch(/^[a-zA-Z0-9_.-]{16,128}$/);
             expect(observedBody).toEqual({
@@ -87,7 +93,7 @@ describe('CasSupportClient', () => {
                         data: {
                             tenantId: '0193fabc-1234-7def-abcd-1234567890ab',
                             displayName: 'Acme Inc',
-                            status: 1,
+                            status: 'Active',
                             createdAt: '2026-05-13T10:00:00Z',
                         },
                     }),
@@ -113,6 +119,8 @@ describe('CasSupportClient', () => {
                 tenantId: '0193fabc-1234-7def-abcd-1234567890ab',
             });
             expect(tenant.data.displayName).toBe('Acme Inc');
+            expect(tenant.data.status).toBe(TenantStatus.Active);
+            expect(tenant.data.createdAt).toEqual(new Date('2026-05-13T10:00:00Z'));
 
             const created = await support.addTenantUser({
                 tenantId: '0193fabc-1234-7def-abcd-1234567890ac',
@@ -125,28 +133,43 @@ describe('CasSupportClient', () => {
         it.each([undefined, null, 'nguyễn an'])(
             'listTenantUsers accepts query %s and returns lifecycle status',
             async (query) => {
-                const userId = '0193fabc-1234-7def-abcd-1234567890ab';
-                const response: ListTenantUsersResponse = {
+                const createdAtIso = '2026-05-13T10:00:00Z';
+                const wireResponse = {
                     items: [
                         {
-                            userId,
-                            userUri: `onenexus:user/${userId}`,
+                            userId: USER_ID,
+                            userUri: `onenexus:user/${USER_ID}`,
                             email: 'an.nguyen@acme.test',
                             displayName: 'Nguyễn Văn An',
                             kind: 'Member',
                             emailConfirmed: true,
                             status: 'Suspended',
-                            createdAt: '2026-05-13T10:00:00Z',
+                            createdAt: createdAtIso,
                         },
                     ],
-                    before: userId,
+                    before: USER_ID,
                     after: null,
+                };
+                const expected: ListTenantUsersResponse = {
+                    items: [
+                        {
+                            userId: USER_ID,
+                            userUri: `onenexus:user/${USER_ID}`,
+                            email: 'an.nguyen@acme.test',
+                            displayName: 'Nguyễn Văn An',
+                            kind: 'Member',
+                            emailConfirmed: true,
+                            status: 'Suspended',
+                            createdAt: new Date(createdAtIso),
+                        },
+                    ],
+                    before: USER_ID,
                 };
                 let observedBody: unknown;
                 server.use(
                     http.post(`${BASE_URL}/support-api/ListTenantUsers`, async ({ request }) => {
                         observedBody = await request.json();
-                        return HttpResponse.json(response);
+                        return HttpResponse.json(wireResponse);
                     }),
                 );
 
@@ -157,22 +180,21 @@ describe('CasSupportClient', () => {
                 const req = {
                     tenantId: '0193fabc-1234-7def-abcd-1234567890ac',
                     limit: 20,
-                    after: userId,
+                    after: USER_ID,
                     ...(query !== undefined && { query }),
                 };
 
-                expect(await support.listTenantUsers(req)).toEqual(response);
+                expect(await support.listTenantUsers(req)).toEqual(expected);
                 expect(observedBody).toEqual(req);
             },
         );
 
         it('searchUsers sends the query and cursor and returns users with tenant details', async () => {
-            const userId = '0193fabc-1234-7def-abcd-1234567890ab';
-            const response: SearchUsersResponse = {
+            const wireResponse = {
                 items: [
                     {
-                        userId,
-                        userUri: `onenexus:user/${userId}`,
+                        userId: USER_ID,
+                        userUri: `onenexus:user/${USER_ID}`,
                         email: 'an.nguyen@acme.test',
                         displayName: 'Nguyễn Văn An',
                         status: 'Deleted',
@@ -180,8 +202,22 @@ describe('CasSupportClient', () => {
                         tenantName: 'Acme',
                     },
                 ],
-                before: userId,
+                before: USER_ID,
                 after: null,
+            };
+            const expected: SearchUsersResponse = {
+                items: [
+                    {
+                        userId: USER_ID,
+                        userUri: `onenexus:user/${USER_ID}`,
+                        email: 'an.nguyen@acme.test',
+                        displayName: 'Nguyễn Văn An',
+                        status: 'Deleted',
+                        tenantId: '0193fabc-1234-7def-abcd-1234567890ac',
+                        tenantName: 'Acme',
+                    },
+                ],
+                before: USER_ID,
             };
             let observedBody: unknown;
             let observedAuth: string | null = null;
@@ -189,15 +225,15 @@ describe('CasSupportClient', () => {
                 http.post(`${BASE_URL}/support-api/SearchUsers`, async ({ request }) => {
                     observedBody = await request.json();
                     observedAuth = request.headers.get('authorization');
-                    return HttpResponse.json(response);
+                    return HttpResponse.json(wireResponse);
                 }),
             );
 
             const support = new CasSupportClient({ baseUrl: BASE_URL, credentials: staticCreds() });
             const { searchUsers } = support;
-            const req: SearchUsersRequest = { query: 'nguyễn an', limit: 20, after: userId };
+            const req: SearchUsersRequest = { query: 'nguyễn an', limit: 20, after: USER_ID };
 
-            expect(await searchUsers(req)).toEqual(response);
+            expect(await searchUsers(req)).toEqual(expected);
             expect(observedBody).toEqual(req);
             expect(observedAuth).toBe('Bearer at-static');
         });
@@ -332,7 +368,7 @@ describe('CasSupportClient', () => {
                 http.post(`${BASE_URL}/support-api/ResendInvitation`, async ({ request }) => {
                     observedBody = await request.json();
                     return HttpResponse.json({
-                        userId: 'user-1',
+                        userId: USER_ID,
                         acceptInvitationExpiresAt: '2026-07-31T00:00:00Z',
                         invitationSendCount: 2,
                     });
@@ -340,9 +376,11 @@ describe('CasSupportClient', () => {
             );
 
             const support = new CasSupportClient({ baseUrl: BASE_URL, credentials: staticCreds() });
-            const result = await support.resendInvitation({ userId: 'user-1' });
+            const result = await support.resendInvitation({ userId: USER_ID });
 
-            expect(observedBody).toEqual({ userId: 'user-1' });
+            expect(observedBody).toEqual({ userId: USER_ID });
+            expect(result.userId).toBe(USER_ID);
+            expect(result.acceptInvitationExpiresAt).toEqual(new Date('2026-07-31T00:00:00Z'));
             expect(result.invitationSendCount).toBe(2);
         });
 
@@ -351,14 +389,15 @@ describe('CasSupportClient', () => {
             server.use(
                 http.post(`${BASE_URL}/support-api/SuspendTenant`, async ({ request }) => {
                     observedBody = await request.json();
-                    return HttpResponse.json({ tenantId: 'tenant-1', status: 'Suspended' });
+                    return HttpResponse.json({ tenantId: TENANT_ID, status: 'Suspended' });
                 }),
             );
 
             const support = new CasSupportClient({ baseUrl: BASE_URL, credentials: staticCreds() });
-            const result = await support.suspendTenant({ tenantId: 'tenant-1' });
+            const result = await support.suspendTenant({ tenantId: TENANT_ID });
 
-            expect(observedBody).toEqual({ tenantId: 'tenant-1' });
+            expect(observedBody).toEqual({ tenantId: TENANT_ID });
+            expect(result.tenantId).toBe(TENANT_ID);
             expect(result.status).toBe('Suspended');
         });
 
@@ -367,14 +406,15 @@ describe('CasSupportClient', () => {
             server.use(
                 http.post(`${BASE_URL}/support-api/UnsuspendTenant`, async ({ request }) => {
                     observedBody = await request.json();
-                    return HttpResponse.json({ tenantId: 'tenant-1', status: 'Active' });
+                    return HttpResponse.json({ tenantId: TENANT_ID, status: 'Active' });
                 }),
             );
 
             const support = new CasSupportClient({ baseUrl: BASE_URL, credentials: staticCreds() });
-            const result = await support.unsuspendTenant({ tenantId: 'tenant-1' });
+            const result = await support.unsuspendTenant({ tenantId: TENANT_ID });
 
-            expect(observedBody).toEqual({ tenantId: 'tenant-1' });
+            expect(observedBody).toEqual({ tenantId: TENANT_ID });
+            expect(result.tenantId).toBe(TENANT_ID);
             expect(result.status).toBe('Active');
         });
 
@@ -397,7 +437,9 @@ describe('CasSupportClient', () => {
                 principal: 'onenexus:user/user-1',
                 action: 'onenexus:action/Read',
                 resource: 'onenexus:resource/document-1',
-                context: { source: 'sdk-test' },
+                context: createUntypedObject({
+                    source: createUntypedString('sdk-test'),
+                }),
             });
 
             expect(result.allowed).toBe(true);
@@ -537,6 +579,7 @@ describe('CasSupportClient', () => {
 
     describe('401 retry with server-clock update', () => {
         it('end-to-end through CasSupportClient: first 401 records server time; retry resolves fresh token and succeeds', async () => {
+            vi.spyOn(Math, 'random').mockReturnValue(0);
             const stale: AccessToken = {
                 accessToken: 'at-stale',
                 tokenType: 'Bearer',
@@ -578,7 +621,7 @@ describe('CasSupportClient', () => {
                         );
                     }
                     return HttpResponse.json({
-                        tenantId: 'tn_acme',
+                        tenantId: TENANT_ID,
                     });
                 }),
             );
@@ -590,7 +633,7 @@ describe('CasSupportClient', () => {
                 rootDisplayName: 'Acme Admin',
             });
 
-            expect(result.tenantId).toBe('tn_acme');
+            expect(result.tenantId).toBe(TENANT_ID);
             expect(observedAuth).toEqual(['Bearer at-stale', 'Bearer at-fresh']);
             expect(observedIdempotencyKeys).toEqual([idempotencyKey, idempotencyKey]);
             expect(randomUUID).toHaveBeenCalledTimes(1);
@@ -606,7 +649,7 @@ describe('CasSupportClient', () => {
                     await new Promise((r) => setTimeout(r, 250));
                     serverResolved = true;
                     return HttpResponse.json({
-                        tenantId: 'tn_acme',
+                        tenantId: TENANT_ID,
                     });
                 }),
             );
@@ -637,7 +680,7 @@ describe('CasSupportClient', () => {
                 http.post(`${BASE_URL}/support-api/CreateTenant`, ({ request }) => {
                     observed.push(request.headers.get('authorization') ?? '');
                     return HttpResponse.json({
-                        tenantId: 'tn_acme',
+                        tenantId: TENANT_ID,
                     });
                 }),
             );
@@ -676,7 +719,7 @@ describe('CasSupportClient', () => {
             server.use(
                 http.post(`${BASE_URL}/support-api/CreateTenant`, () =>
                     HttpResponse.json({
-                        tenantId: 'tn_x',
+                        tenantId: TENANT_ID,
                     }),
                 ),
             );
@@ -689,7 +732,18 @@ describe('CasSupportClient', () => {
                 rootEmail: 'admin@x.test',
                 rootDisplayName: 'Admin X',
             });
-            expect(result.tenantId).toBe('tn_x');
+            expect(result.tenantId).toBe(TENANT_ID);
+        });
+    });
+
+    describe('strict public models and enum companions', () => {
+        it('exports strict non-nullable required fields and enum value maps', () => {
+            expect(TenantStatus.Active).toBe('Active');
+            expect(TenantStatusObject.Suspended).toBe('Suspended');
+            const status: TenantStatus = TenantStatus.Suspended;
+            expect(status).toBe('Suspended');
+            expectTypeOf<CreateTenantRequest['displayName']>().toEqualTypeOf<string>();
+            expectTypeOf<CreateTenantRequest['rootEmail']>().toEqualTypeOf<string>();
         });
     });
 });

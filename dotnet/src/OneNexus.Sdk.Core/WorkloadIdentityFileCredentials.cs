@@ -15,10 +15,11 @@ public sealed class WorkloadIdentityFileCredentials : CachedCredentials
     private readonly string _tokenPath;
 
     /// <summary>Uses CAS discovery or the configured token endpoint to acquire workload credentials.</summary>
-    public WorkloadIdentityFileCredentials(OidcOptions options, string tokenPath = DefaultTokenPath)
+    public WorkloadIdentityFileCredentials(OneNexusSdk sdk, OidcOptions? options = null, string tokenPath = DefaultTokenPath)
     {
+        ArgumentNullException.ThrowIfNull(sdk);
         ArgumentException.ThrowIfNullOrWhiteSpace(tokenPath);
-        _oidc = new OidcClient(options);
+        _oidc = new OidcClient(sdk, options ?? new OidcOptions());
         _tokenPath = tokenPath;
     }
 

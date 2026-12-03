@@ -1,7 +1,9 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 import datetime
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 from uuid import UUID
@@ -9,23 +11,23 @@ from uuid import UUID
 if TYPE_CHECKING:
     from .authorization_assignee import AuthorizationAssignee
 
-@dataclass
+@dataclass(kw_only=True)
 class AuthorizationRoleAssignment(Parsable):
     """
     One direct role assignment returned by CAS.
     """
     # When the assignment was created, in UTC.
-    assigned_at_utc: Optional[datetime.datetime] = None
+    assigned_at_utc: datetime.datetime
     # URI of the principal that made the assignment.
-    assigned_by_uri: Optional[str] = None
+    assigned_by_uri: str
     # User or service client that receives the role.
-    assignee: Optional[AuthorizationAssignee] = None
+    assignee: AuthorizationAssignee
     # Stable identifier of this direct role assignment.
-    assignment_id: Optional[UUID] = None
+    assignment_id: UUID
     # URI of the assigned role.
-    role_uri: Optional[str] = None
+    role_uri: str
     # Concurrency token required to remove this assignment.
-    state_token: Optional[str] = None
+    state_token: str
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> AuthorizationRoleAssignment:
@@ -36,7 +38,13 @@ class AuthorizationRoleAssignment(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return AuthorizationRoleAssignment()
+        instance = AuthorizationRoleAssignment.__new__(AuthorizationRoleAssignment)
+        for _f in fields(AuthorizationRoleAssignment):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

@@ -1,10 +1,12 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 
-@dataclass
+@dataclass(kw_only=True)
 class UpdateProfileRequest(Parsable):
     """
     Request body for `POST /account/profile`.
@@ -12,7 +14,7 @@ class UpdateProfileRequest(Parsable):
     # New display name when `updateMask` contains `displayName`.
     display_name: Optional[str] = None
     # Unique lower-camel JSON field names to update. Currently only`displayName` is supported.
-    update_mask: Optional[list[str]] = None
+    update_mask: list[str]
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> UpdateProfileRequest:
@@ -23,7 +25,13 @@ class UpdateProfileRequest(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return UpdateProfileRequest()
+        instance = UpdateProfileRequest.__new__(UpdateProfileRequest)
+        for _f in fields(UpdateProfileRequest):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

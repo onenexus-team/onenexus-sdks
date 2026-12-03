@@ -1,21 +1,23 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 from uuid import UUID
 
-@dataclass
+@dataclass(kw_only=True)
 class MyTenant(Parsable):
     """
     One tenant the signed-in person can use.
     """
     # The displayName property
-    display_name: Optional[str] = None
+    display_name: str
     # Whether the person is an owner there, and so can open the tenant's owner page.
-    is_owner: Optional[bool] = None
+    is_owner: bool
     # The tenantId property
-    tenant_id: Optional[UUID] = None
+    tenant_id: UUID
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> MyTenant:
@@ -26,7 +28,13 @@ class MyTenant(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return MyTenant()
+        instance = MyTenant.__new__(MyTenant)
+        for _f in fields(MyTenant):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

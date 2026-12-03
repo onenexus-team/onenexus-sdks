@@ -31,9 +31,10 @@
         "typecheck": "tsc --noEmit",
         "lint": "eslint .",
         "test": "vitest run --passWithNoTests",
-        "generate": "orval --config ./orval.config.ts"
+        "generate": "bash ../../../scripts/generate-ts-clients.sh cas"
     },
     "dependencies": {
+        "@microsoft/kiota-abstractions": "1.0.0-preview.115",
         "@onenexus-team/sdk-core": "workspace:^"
     }
 }

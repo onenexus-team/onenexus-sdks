@@ -1,27 +1,29 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 
 if TYPE_CHECKING:
     from .s3_role_policy import S3RolePolicy
 
-@dataclass
+@dataclass(kw_only=True)
 class S3Role(Parsable):
     """
     An RGW IAM role in a tenant's account.
     """
     # Role ARN (`arn:aws:iam::RGW&lt;acct&gt;:role/&lt;name&gt;`).
-    arn: Optional[str] = None
+    arn: str
     # RGW role id, if available.
     id: Optional[str] = None
     # Role name (bare, without the tenant namespace prefix).
-    name: Optional[str] = None
+    name: str
     # Role path, if available.
     path: Optional[str] = None
     # The role's inline permission policies.
-    permission_policies: Optional[list[S3RolePolicy]] = None
+    permission_policies: list[S3RolePolicy]
     # The role's trust policy (assume-role policy) JSON.
     trust_policy: Optional[str] = None
     
@@ -34,7 +36,13 @@ class S3Role(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return S3Role()
+        instance = S3Role.__new__(S3Role)
+        for _f in fields(S3Role):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

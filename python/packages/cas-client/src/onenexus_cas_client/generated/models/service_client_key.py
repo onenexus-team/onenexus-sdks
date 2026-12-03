@@ -1,10 +1,12 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 
-@dataclass
+@dataclass(kw_only=True)
 class ServiceClientKey(Parsable):
     """
     A public key registered on a service client.
@@ -14,11 +16,11 @@ class ServiceClientKey(Parsable):
     # Curve name for EC keys.
     crv: Optional[str] = None
     # JWK key id used by `private_key_jwt` assertions.
-    kid: Optional[str] = None
+    kid: str
     # JWK key type (`EC` or `RSA`).
-    kty: Optional[str] = None
+    kty: str
     # The public JWK JSON persisted on the OpenIddict application.
-    public_jwk: Optional[str] = None
+    public_jwk: str
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> ServiceClientKey:
@@ -29,7 +31,13 @@ class ServiceClientKey(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return ServiceClientKey()
+        instance = ServiceClientKey.__new__(ServiceClientKey)
+        for _f in fields(ServiceClientKey):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

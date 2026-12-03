@@ -35,7 +35,8 @@ public sealed class CasBehaviorTests
             Assert.AreEqual(token, req.Headers.Authorization?.Parameter);
             return Task.FromResult(hosts.Count == 1 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : TestHandler.Json("{}"));
         }));
-        using var client = new CasClient(WireTests.Origin, credentials, new SdkClientOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        CasClient client = sdk.CreateCasClient(credentials, WireTests.Origin);
         await client.AssumeS3RoleAsync(new AssumeS3RoleRequest());
         Assert.HasCount(2, hosts);
         Assert.IsTrue(hosts.All(x => x == new Uri(Region + "/api/AssumeS3Role")));
@@ -52,7 +53,8 @@ public sealed class CasBehaviorTests
     public async Task RejectsUntrustedIssuer(string issuer)
     {
         using var http = new HttpClient(new TestHandler((_, _) => throw new AssertFailedException("Unexpected HTTP request.")));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(Routed(issuer)), new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(Routed(issuer)), WireTests.Origin);
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => client.AssumeS3RoleAsync(new AssumeS3RoleRequest()));
     }
 
@@ -65,7 +67,8 @@ public sealed class CasBehaviorTests
             attempts++;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
         }));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(Routed(Region)), new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(Routed(Region)), WireTests.Origin);
         await Assert.ThrowsExactlyAsync<HttpRequestException>(() => client.AssumeS3RoleAsync(new AssumeS3RoleRequest()));
         Assert.AreEqual(1, attempts);
     }
@@ -84,10 +87,38 @@ public sealed class CasBehaviorTests
             response.Headers.Date = serverTime;
             return Task.FromResult(response);
         }));
-        using var client = new CasClient(WireTests.Origin, credentials, new SdkClientOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        CasClient client = sdk.CreateCasClient(credentials, WireTests.Origin);
         await client.ListUsersAsync();
         Assert.AreEqual(2, credentials.Calls);
         Assert.IsTrue((credentials.ObservedTime - serverTime).Duration() < TimeSpan.FromSeconds(2));
+    }
+
+    [TestMethod]
+    public async Task MultipleClientsCreatedFromOneSdkShareClockSkewAndHttpTransport()
+    {
+        DateTimeOffset serverTime = DateTimeOffset.UtcNow.AddMinutes(10);
+        var requests = 0;
+        using var http = new HttpClient(new TestHandler((_, _) =>
+        {
+            requests++;
+            HttpResponseMessage response = TestHandler.Json("{}");
+            if (requests == 1)
+            {
+                response.Headers.Date = serverTime;
+            }
+            return Task.FromResult(response);
+        }));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient first = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
+        var secondCredentials = new CountingCredentials("second");
+        CasClient second = sdk.CreateCasClient(secondCredentials, WireTests.Origin);
+
+        await first.ListUsersAsync();
+        await second.ListRolesAsync();
+
+        Assert.AreEqual(2, requests);
+        Assert.IsTrue((secondCredentials.ObservedTime - serverTime).Duration() < TimeSpan.FromSeconds(2));
     }
 
     [TestMethod]
@@ -96,7 +127,8 @@ public sealed class CasBehaviorTests
         const string problem = """{"type":"https://onenexus.cloud/errors/failed-precondition","detail":"stale","errors":{"name":["required"]}}""";
         using var http = new HttpClient(new TestHandler((_, _) =>
             Task.FromResult(TestHandler.Json(problem, HttpStatusCode.Conflict, "application/problem+json"))));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(), new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
         PlatformException error = await Assert.ThrowsExactlyAsync<PlatformException>(() => client.ListUsersAsync());
         Assert.AreEqual("failed_precondition", error.Code);
         Assert.AreEqual(HttpStatusCode.Conflict, error.StatusCode);
@@ -117,7 +149,8 @@ public sealed class CasBehaviorTests
             response.Headers.Add("X-Trace-Id", "header-trace");
             return Task.FromResult(response);
         }));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(), new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
         PlatformException error = await Assert.ThrowsExactlyAsync<PlatformException>(() => client.ListUsersAsync());
         Assert.AreEqual("Conflict", error.Title);
         Assert.AreEqual(requestId, error.RequestId);
@@ -135,7 +168,8 @@ public sealed class CasBehaviorTests
             // An empty page can still carry a cursor to the next one.
             return TestHandler.Json(bodies.Count % 2 == 1 ? """{"items":[],"after":"next"}""" : """{"items":[{"displayName":"An"}]}""");
         }));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(), new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
         var request = new ListUsersRequest { Query = "an", Limit = 5, After = "stale", Before = "earlier" };
         IAsyncEnumerable<TenantUserSummary> users = client.ListAllUsersAsync(request);
         for (var run = 0; run < 2; run++)
@@ -170,7 +204,8 @@ public sealed class CasBehaviorTests
             calls++;
             return Task.FromResult(TestHandler.Json("""{"items":[{}],"after":"same"}"""));
         }));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(), new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
         await Assert.ThrowsExactlyAsync<InvalidDataException>(async () =>
         {
             await foreach (TenantUserSummary _ in client.ListAllUsersAsync())
@@ -194,16 +229,57 @@ public sealed class CasBehaviorTests
             Assert.IsTrue(JsonNode.DeepEquals(JsonNode.Parse(document), JsonNode.Parse(body)?["document"]));
             return TestHandler.Json("{}");
         }));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(), new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
         GetPolicyResponse read = await client.GetPolicyAsync(new GetPolicyRequest { Name = "example" });
-        await client.PublishPolicyAsync(new PublishPolicyRequest { Name = "example", Document = read.Policy?.Document });
+        await client.PublishPolicyAsync(new PublishPolicyRequest { Name = "example", Document = read.Policy.Document });
+    }
+
+    [TestMethod]
+    public async Task RequiredModelPropertiesDeserializeAsNonNullable()
+    {
+        Guid userId = Guid.Parse("0193fabc-1234-7def-abcd-1234567890ab");
+        Guid tenantId = Guid.Parse("0193fabc-1234-7def-abcd-1234567890ac");
+        string payload = $$"""
+            {
+              "user": {
+                "userId": "{{userId}}",
+                "userUri": "onenexus:user/{{userId}}",
+                "tenantId": "{{tenantId}}",
+                "email": "a@b.c",
+                "displayName": "A B",
+                "emailConfirmed": true,
+                "createdAt": "2026-05-13T10:00:00Z"
+              }
+            }
+            """;
+        using var http = new HttpClient(new TestHandler((_, _) => Task.FromResult(TestHandler.Json(payload))));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
+
+        CreateUserResponse response = await client.CreateUserAsync(new CreateUserRequest { Email = "a@b.c", DisplayName = "A B" });
+
+        // Compile-time check: required properties are non-nullable (no .Value or null-forgiving operator).
+        User user = response.User;
+        Guid parsedUserId = user.UserId;
+        Guid parsedTenantId = user.TenantId;
+        string email = user.Email;
+        bool confirmed = user.EmailConfirmed;
+        DateTimeOffset createdAt = user.CreatedAt;
+
+        Assert.AreEqual(userId, parsedUserId);
+        Assert.AreEqual(tenantId, parsedTenantId);
+        Assert.AreEqual("a@b.c", email);
+        Assert.IsTrue(confirmed);
+        Assert.AreEqual(new DateTimeOffset(2026, 5, 13, 10, 0, 0, TimeSpan.Zero), createdAt);
     }
 
     [TestMethod]
     public async Task RejectsMissingRequiredResponseAndHonorsCancellation()
     {
         using var http = new HttpClient(new TestHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent))));
-        using var client = new CasClient(WireTests.Origin, WireTests.Token(), new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() => client.ListUsersAsync());
         await Assert.ThrowsAsync<OperationCanceledException>(() => client.ListUsersAsync(cancellationToken: new CancellationToken(true)));
     }

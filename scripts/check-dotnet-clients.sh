@@ -4,6 +4,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 if [[ -x "$root/.dotnet/dotnet" ]]; then export PATH="$root/.dotnet:$PATH"; fi
 export DOTNET_CLI_HOME="${DOTNET_CLI_HOME:-$root/.dotnet-home}"
+export DOTNET_ROLL_FORWARD="${DOTNET_ROLL_FORWARD:-Major}"
 export NUGET_PACKAGES="${NUGET_PACKAGES:-$root/.nuget/packages}"
 version="${PACKAGE_VERSION:-$(cat VERSION)}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid package version' >&2; exit 1; }

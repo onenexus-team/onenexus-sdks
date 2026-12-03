@@ -1,17 +1,54 @@
 # OneNexus.Sdk.Core
 
-Shared authentication and HTTP behavior for OneNexus .NET 10 clients. Pass an `IAccessTokenCredential` to either service client.
+Shared SDK root, credentials, endpoint catalog and HTTP behavior for OneNexus .NET 10 clients.
 
-| Credential | Use |
-|---|---|
-| `TokenGrantCredentials` | Wrap a CAS bearer token from your application's login flow. Supply a `TokenGrant` containing a refresh token and `OidcOptions` with a client ID to enable refresh. Read `Snapshot` to persist the latest grant after rotation. |
-| `PrivateKeyJwtCredentials` | Pass `OidcOptions` with a client ID and Microsoft IdentityModel `SigningCredentials` for the registered key. Set the key's ID and use RS256, PS256 or ES256. |
-| `WorkloadIdentityFileCredentials` | Exchange a runtime-projected JWT. The default file is `/var/run/secrets/onenexus/token`. The credential reads it again for each refresh. |
+## Entry point and lifecycle
 
-The OAuth issuer belongs on the credential. The service URL belongs on the client. Credentials discover the token endpoint or accept a trusted explicit endpoint. Await `GetTokenAsync` once per call. A fresh cached token completes its `ValueTask<AccessToken>` synchronously. All three credentials share refresh work across callers. Cancellation of one caller stops its wait. An expired token without a refresh grant raises `StaleCredentialsException`.
+Create one `OneNexusSdk` instance per application or configuration, share it across all service clients (`CasClient`, `CasSupportClient`, `MLOpsClient`) and OIDC credentials, and dispose it on shutdown. Each `OneNexusSdk` owns its HTTP connection pool (or wraps a caller-owned `HttpClient`) and a shared `ClientContext` clock—there is no process-wide static `HttpClient`.
 
-`SdkClientOptions` accepts a caller-owned HTTP client, a shared `ClientContext`, a timeout and retry limits. Defaults allow two retries, cap retry delays at five seconds, and time out a logical service call after 30 seconds. The credential clock uses Date headers from the service and token endpoint, including rejected responses. Credentials refresh 30 seconds before expiry by default. For tokens obtained from CAS, the refresh window is capped at half the issued lifetime. A 401 can trigger an immediate retry if the credential returns a different bearer token. A server-requested Retry-After longer than the configured maximum returns the original HTTP error immediately. The service URL and token endpoint require HTTPS except for loopback HTTP. The default HTTP transport disables redirects and cookies and supports compressed responses. For a custom `OidcOptions.HttpClient`, use `SdkClientOptions.CreateDefaultHttpHandler()` and keep automatic redirects disabled so token grant bodies stay at the intended endpoint.
+```csharp
+using OneNexus.Sdk.Core;
 
-To add HTTP middleware, set the innermost `DelegatingHandler.InnerHandler` to `SdkClientOptions.CreateDefaultHttpHandler()`. Construct an `HttpClient` from the outer handler and pass it in `SdkClientOptions.HttpClient`. Each handler manages its own connections with a five-minute pooled connection lifetime. Reuse the client across requests and dispose it when you are finished. The SDK sends each retry through this client. Middleware sees the bearer credential in the `Authorization` header on each authenticated service attempt. Middleware on `OidcOptions.HttpClient` can also read token request bodies containing refresh tokens, signed client assertions, or workload identity tokens. Keep authorization headers and request and response bodies out of logs and traces.
+using var sdk = new OneNexusSdk(new OneNexusSdkOptions
+{
+    Endpoints = ServiceCatalog.Create()
+        .With("cas", new Uri("https://auth.staging.onenexus.cloud"))
+        .With("mlops", new Uri("https://ai-api-v3.ric1.staging.onenexus.cloud")),
+});
+
+var credentials = sdk.CreateWorkloadIdentityCredentials();
+```
+
+Service clients created from `sdk` (such as `sdk.CreateCasClient(credentials)` and `sdk.CreateMLOpsClient(credentials)`) are lightweight, non-disposable facades that share `sdk`'s HTTP transport, server clock-skew state and endpoint catalog.
+
+## Credentials
+
+| Credential | Factory on `OneNexusSdk` | Use |
+|---|---|---|
+| `TokenGrantCredentials` | `CreateTokenGrantCredentials` | Wrap a CAS bearer token from your application's login flow. Supply a `TokenGrant` containing a refresh token and `OidcOptions` with a client ID to enable refresh. Read `Snapshot` to persist the latest grant after rotation. Static tokens can also be constructed directly with `new TokenGrantCredentials(accessToken)`. |
+| `PrivateKeyJwtCredentials` | `CreatePrivateKeyJwtCredentials` | Pass `OidcOptions` with a client ID and Microsoft IdentityModel `SigningCredentials` for the registered key. Set the key's ID and use RS256, PS256 or ES256. |
+| `WorkloadIdentityFileCredentials` | `CreateWorkloadIdentityCredentials` | Exchange a runtime-projected JWT. The default file is `/var/run/secrets/onenexus/token`. The credential reads it again for each refresh. |
+
+When `OidcOptions.Issuer` is omitted, credentials resolve the `"cas"` endpoint from `OneNexusSdk.Endpoints` (falling back to `https://auth.onenexus.cloud`). Credentials discover the token endpoint or accept a trusted explicit endpoint. Await `GetTokenAsync` once per call. A fresh cached token completes its `ValueTask<AccessToken>` synchronously. All three credentials share refresh work across callers. Cancellation of one caller stops its wait. An expired token without a refresh grant raises `StaleCredentialsException`.
+
+## Transport, retries and `IHttpClientFactory`
+
+`OneNexusSdkOptions` accepts a caller-owned `HttpClient`, a `ServiceCatalog`, a `ClientContext`, a timeout and retry limits. Defaults allow two retries, cap retry delays at five seconds, and time out a logical service or OIDC call after 30 seconds. The credential clock uses `Date` headers from service and token responses, including rejected responses. Credentials refresh 30 seconds before expiry by default (capped at half the issued lifetime for CAS tokens). A 401 can trigger an immediate retry if the credential returns a different bearer token. A server-requested `Retry-After` longer than the configured maximum returns the original HTTP error immediately. Service URLs and token endpoints require HTTPS except for loopback HTTP.
+
+To integrate with `IHttpClientFactory` in ASP.NET Core or Generic Host applications, register a Keyed Singleton `HttpClient` configured with `OneNexusSdkOptions.ConfigureHttpHandler` and infinite handler lifetime (so `SocketsHttpHandler.PooledConnectionLifetime` handles DNS rotation without captive-dependency issues):
+
+```csharp
+services.AddHttpClient("OneNexus")
+    .AddAsKeyed(ServiceLifetime.Singleton)
+    .UseSocketsHttpHandler((handler, _) => OneNexusSdkOptions.ConfigureHttpHandler(handler))
+    .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
+
+services.AddSingleton(sp => new OneNexusSdk(new OneNexusSdkOptions
+{
+    HttpClient = sp.GetRequiredKeyedService<HttpClient>("OneNexus"),
+}));
+```
+
+When using custom `DelegatingHandler` middleware outside DI, set the innermost handler to `OneNexusSdkOptions.CreateDefaultHttpHandler()`, pass the resulting `HttpClient` in `OneNexusSdkOptions.HttpClient`, reuse it across requests, and dispose it when finished (`OneNexusSdk.Dispose()` does not dispose an injected `HttpClient`). Keep redirects disabled so token grant bodies stay at the intended endpoint, configure no second retry policy on the injected `HttpClient`, and keep authorization headers and request/response bodies out of logs and traces.
 
 Problem Details responses from every service client raise `PlatformException`, which is an `HttpRequestException`. Use `ProblemType` or `Code` to distinguish conflicts such as `failed_precondition` and `already_exists`. HTTP status, detail, and validation messages grouped by field are available when supplied. `RequestId` and `TraceId` come from the problem body, or else from the `X-Request-ID` and `X-Trace-Id` response headers. An error response without a problem body raises a plain `HttpRequestException` with its status.

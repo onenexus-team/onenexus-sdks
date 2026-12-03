@@ -6,16 +6,22 @@ using OneNexus.Sdk.Core;
 namespace OneNexus.Sdk.MLOps;
 
 /// <summary>Typed client for the OneNexus MLOps service's public HTTP API.</summary>
-public sealed partial class MLOpsClient : IDisposable
+public sealed partial class MLOpsClient
 {
-    private readonly ServiceTransport _transport;
+    /// <summary>Service catalog key used to resolve the MLOps API endpoint.</summary>
+    public const string ServiceName = "mlops";
+
+    /// <summary>Default MLOps API endpoint used when no override or catalog entry is configured.</summary>
+    public static Uri DefaultEndpoint { get; } = new Uri("https://api-mlops.onenexus.cloud");
+
     private readonly MLOpsGeneratedClient _api;
 
-    /// <summary>Connects to the MLOps service root. Supply CAS credentials for control-plane operations.</summary>
-    public MLOpsClient(Uri baseUrl, IAccessTokenCredential? credentials = null, SdkClientOptions? options = null)
+    /// <summary>Connects to the MLOps service root through a shared <see cref="OneNexusSdk"/> instance. Supply CAS credentials for control-plane operations.</summary>
+    public MLOpsClient(OneNexusSdk sdk, IAccessTokenCredential? credentials = null, Uri? baseUrl = null)
     {
-        _transport = new ServiceTransport(baseUrl, credentials, options);
-        _api = new MLOpsGeneratedClient(_transport.Adapter);
+        ArgumentNullException.ThrowIfNull(sdk);
+        Uri endpoint = sdk.ResolveServiceEndpoint(ServiceName, baseUrl, DefaultEndpoint, paramName: nameof(baseUrl));
+        _api = new MLOpsGeneratedClient(ServiceTransport.CreateAdapter(sdk, endpoint, credentials));
     }
 
     private static void AddIdempotencyKey(RequestConfiguration<DefaultQueryParameters> config, string? idempotencyKey)
@@ -44,7 +50,4 @@ public sealed partial class MLOpsClient : IDisposable
         config.Headers.Add("Authorization", "Bearer " + platformApiKey);
         config.Options.Add(new ServiceTransport.RequestPolicy { UseClientCredentials = false, AllowRetries = retry });
     }
-
-    /// <summary>Releases this client's transport. The caller owns an injected HTTP client.</summary>
-    public void Dispose() => _transport.Dispose();
 }

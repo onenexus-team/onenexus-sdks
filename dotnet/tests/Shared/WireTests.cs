@@ -79,8 +79,8 @@ internal static class WireTests
             : null;
 
     // Drive the public method for every operation declared in the independent, committed contract.
-    internal static async Task ExerciseAsync<T>(Func<SdkClientOptions, T> create, string operation, string path, bool keyed, bool noContent)
-        where T : IDisposable
+    internal static async Task ExerciseAsync<T>(Func<OneNexusSdk, T> create, string operation, string path, bool keyed, bool noContent)
+        where T : class
     {
         var keys = new List<string?>();
         var bodies = new List<string>();
@@ -98,7 +98,8 @@ internal static class WireTests
             }
             return noContent ? new HttpResponseMessage(HttpStatusCode.NoContent) : TestHandler.Json("{}");
         }));
-        using T client = create(new SdkClientOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        T client = create(sdk);
         MethodInfo[] methods = [.. typeof(T).GetMethods().Where(m => m.Name == operation + "Async")];
         MethodInfo method = methods.Single(m => m.GetParameters().All(p => p.Name != "idempotencyKey"));
         ParameterInfo[] parameters = method.GetParameters();

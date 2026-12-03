@@ -1,7 +1,9 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 import datetime
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 from uuid import UUID
@@ -9,23 +11,23 @@ from uuid import UUID
 if TYPE_CHECKING:
     from .authorization_policy_reference import AuthorizationPolicyReference
 
-@dataclass
+@dataclass(kw_only=True)
 class AuthorizationPolicyAttachment(Parsable):
     """
     One policy-to-role attachment returned by CAS.
     """
     # When the attachment was created, in UTC.
-    attached_at_utc: Optional[datetime.datetime] = None
+    attached_at_utc: datetime.datetime
     # URI of the principal that made the attachment.
-    attached_by_uri: Optional[str] = None
+    attached_by_uri: str
     # Stable identifier of this direct policy-to-role attachment.
-    attachment_id: Optional[UUID] = None
+    attachment_id: UUID
     # Policy attached to the role.
-    policy: Optional[AuthorizationPolicyReference] = None
+    policy: AuthorizationPolicyReference
     # URI of the role that receives the policy.
-    role_uri: Optional[str] = None
+    role_uri: str
     # Concurrency token required to remove this attachment.
-    state_token: Optional[str] = None
+    state_token: str
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> AuthorizationPolicyAttachment:
@@ -36,7 +38,13 @@ class AuthorizationPolicyAttachment(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return AuthorizationPolicyAttachment()
+        instance = AuthorizationPolicyAttachment.__new__(AuthorizationPolicyAttachment)
+        for _f in fields(AuthorizationPolicyAttachment):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

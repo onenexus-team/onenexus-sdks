@@ -279,11 +279,13 @@ There is no credential cache-invalidation hook. Resolving again can refresh a
 token that has become stale, but does not force replacement of a still-live token
 that the server has revoked.
 
-TypeScript clients use the shared Ky transport. Its default policy retries twice
-for statuses `401`, `408`, `429`, `500`, `502`, `503`, and `504`, with exponential
-backoff and full jitter capped at 5 seconds. Constructors expose `retry.limit`
-and `retry.backoffLimitMs`. `AssumeS3Role` resolves one token for both routing and
-authorization and does not retry `401` responses.
+TypeScript clients use the shared Kiota `FetchRequestAdapter` with custom
+platform middleware (`ProblemDetailsMiddleware` and `PlatformTransportMiddleware`).
+Its default policy retries twice for statuses `401`, `408`, `429`, `500`, `502`,
+`503`, and `504` (plus transient network errors), with exponential backoff and
+full jitter capped at 5 seconds. Constructors expose `retry.limit`,
+`retry.backoffLimitMs`, `fetch`, and `middlewares`. `AssumeS3Role` resolves one
+token for both routing and authorization and does not retry `401` responses.
 
 Python `CasClient` uses Kiota's request adapter with HTTPX and generated error
 models. It does not use Python `ClientBase` or expose the TypeScript retry
@@ -305,10 +307,11 @@ Each service client owns a `ClientContext` containing a clock corrected by
 observed server time and a preemptive refresh window, defaulting to 30 seconds.
 TypeScript uses `clock.serverNow()` and `refreshLeewayMs`; Python uses
 `clock.server_now()` and a `timedelta` named `refresh_leeway`. The TypeScript
-transport and Python Kiota adapter record response `Date` headers in this clock.
+Kiota middleware and Python Kiota adapter record response `Date` headers in this clock.
 
-TypeScript `ClientBase` creates the context and Ky transport. Its constructors
-accept `context` and a `refreshLeewayMs` override. Python `CasClient` accepts
+TypeScript `ClientBase` creates the context and Kiota `FetchRequestAdapter`. Its
+constructors accept `context`, a `refreshLeewayMs` override, and optional custom
+`fetch` or extra Kiota `middlewares`. Python `CasClient` accepts
 `context=ClientContext(refresh_leeway=timedelta(...))` and creates its Kiota
 adapter separately. Both languages' `TokenGrantCredentials` also accept a
 credential-specific refresh-window override. Clients can share a context to
