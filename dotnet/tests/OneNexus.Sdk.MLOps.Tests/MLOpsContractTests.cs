@@ -77,7 +77,8 @@ public sealed class MLOpsContractTests
             return status == 204 ? new HttpResponseMessage(HttpStatusCode.NoContent) : TestHandler.Json("{}", (HttpStatusCode)status);
         }));
         TokenGrantCredentials? credentials = anonymous || platformKey ? null : new TokenGrantCredentials(new AccessToken("cas-token", DateTimeOffset.UtcNow.AddHours(1)));
-        using var client = new MLOpsClient(Origin, credentials, new SdkClientOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        MLOpsClient client = sdk.CreateMLOpsClient(credentials, Origin);
         object?[] args = [.. method.GetParameters().Select(p => p.Name switch
         {
             "platformApiKey" => "platform-key",
@@ -121,6 +122,30 @@ public sealed class MLOpsContractTests
     }
 
     [TestMethod]
+    public async Task ResolvesDefaultAndCatalogEndpointsForMLOpsClient()
+    {
+        Uri? seen = null;
+        using var http = new HttpClient(new TestHandler((request, _) =>
+        {
+            seen = request.RequestUri;
+            return Task.FromResult(TestHandler.Json("{}"));
+        }));
+
+        using var defaultSdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        await defaultSdk.CreateMLOpsClient().GetHealthAsync();
+        Assert.AreEqual(new Uri(MLOpsClient.DefaultEndpoint, "/api/v1/health"), seen);
+
+        var regional = new Uri("https://ai-api-v3.ric1.example.test");
+        using var catalogSdk = new OneNexusSdk(new OneNexusSdkOptions
+        {
+            HttpClient = http,
+            Endpoints = ServiceCatalog.Create().With(MLOpsClient.ServiceName, regional),
+        });
+        await catalogSdk.CreateMLOpsClient().GetHealthAsync();
+        Assert.AreEqual(new Uri(regional, "/api/v1/health"), seen);
+    }
+
+    [TestMethod]
     public async Task RoundTripsRunOutputUnionAndDatasetPage()
     {
         using var http = new HttpClient(new TestHandler(async (request, ct) =>
@@ -136,10 +161,11 @@ public sealed class MLOpsContractTests
             }
             Assert.AreEqual("training", body.RootElement.GetProperty("name").GetString());
             Assert.AreEqual(2, body.RootElement.GetProperty("page").GetInt32());
-            return TestHandler.Json("""{"items":[{"name":"training"}],"total_pages":3}""");
+            return TestHandler.Json("""{"items":[{"name":"training","status":"READY"}],"total_pages":3}""");
         }));
         var credentials = new TokenGrantCredentials(new AccessToken("cas", DateTimeOffset.UtcNow.AddHours(1)));
-        using var client = new MLOpsClient(Origin, credentials, new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        MLOpsClient client = sdk.CreateMLOpsClient(credentials, Origin);
         var request = new RpcCreateRunRequest
         {
             OutputModel = new RpcCreateRunRequest.RpcCreateRunRequest_output_model
@@ -159,7 +185,8 @@ public sealed class MLOpsContractTests
     public async Task RejectsMissingControlPlaneCredentialsAndInvalidReplayKey()
     {
         using var http = new HttpClient(new TestHandler((_, _) => throw new AssertFailedException("Unexpected network request.")));
-        using var client = new MLOpsClient(Origin, options: new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        MLOpsClient client = sdk.CreateMLOpsClient(baseUrl: Origin);
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => client.ListDatasetsAsync());
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => client.CreateDatasetAsync(new RpcCreateDatasetRequest(), "invalid key"));
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => client.ListOpenAIModelsAsync("invalid key"));
@@ -177,8 +204,8 @@ public sealed class MLOpsContractTests
             response.Headers.Add("X-Request-ID", "example");
             return Task.FromResult(response);
         }));
-        using var client = new MLOpsClient(Origin, new TokenGrantCredentials(new AccessToken("cas", DateTimeOffset.UtcNow.AddHours(1))),
-            new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        MLOpsClient client = sdk.CreateMLOpsClient(new TokenGrantCredentials(new AccessToken("cas", DateTimeOffset.UtcNow.AddHours(1))), Origin);
         PlatformException error = await Assert.ThrowsExactlyAsync<PlatformException>(() => client.CreateDatasetAsync(new RpcCreateDatasetRequest()));
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, error.StatusCode);
         Assert.AreEqual("https://api-mlops.onenexus.cloud/problems/validation-failed", error.ProblemType);
@@ -196,6 +223,7 @@ public sealed class MLOpsContractTests
     [DynamicData(nameof(PagedOperations))]
     public async Task ListAllReadsEveryPage(string path, string method, int limit)
     {
+        var item = WireTests.MinimalPagedItemJson("mlops", path);
         var pages = new List<int>();
         using var http = new HttpClient(new TestHandler(async (request, ct) =>
         {
@@ -203,10 +231,10 @@ public sealed class MLOpsContractTests
             JsonNode body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
             Assert.AreEqual(limit, (int?)body["limit"] ?? 0);
             pages.Add((int)body["page"]!);
-            return TestHandler.Json("""{"items":[{}],"total_pages":2}""");
+            return TestHandler.Json($$"""{"items":[{{item}}],"total_pages":2}""");
         }));
-        using var client = new MLOpsClient(Origin, new TokenGrantCredentials(new AccessToken("cas", DateTimeOffset.UtcNow.AddHours(1))),
-            new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        MLOpsClient client = sdk.CreateMLOpsClient(new TokenGrantCredentials(new AccessToken("cas", DateTimeOffset.UtcNow.AddHours(1))), Origin);
         Assert.AreEqual(2, await WireTests.CountAllAsync(client, method));
         Assert.AreEqual("1,2", string.Join(',', pages));
     }
@@ -223,11 +251,11 @@ public sealed class MLOpsContractTests
         {
             JsonNode body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
             bodies.Add(body);
-            var items = (int)body["page"]! < firstEmptyPage ? """[{"name":"training"}]""" : "[]";
+            var items = (int)body["page"]! < firstEmptyPage ? """[{"name":"training","status":"READY"}]""" : "[]";
             return TestHandler.Json($$"""{"items":{{items}},"total_pages":{{totalPages}}}""");
         }));
-        using var client = new MLOpsClient(Origin, new TokenGrantCredentials(new AccessToken("cas", DateTimeOffset.UtcNow.AddHours(1))),
-            new SdkClientOptions { HttpClient = http });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        MLOpsClient client = sdk.CreateMLOpsClient(new TokenGrantCredentials(new AccessToken("cas", DateTimeOffset.UtcNow.AddHours(1))), Origin);
         var request = new RpcListDatasetsRequest { Name = "training", Page = 7, Limit = 5 };
         var names = new List<string?>();
         await foreach (DatasetSummaryResponse dataset in client.ListAllDatasetsAsync(request))
@@ -259,7 +287,8 @@ public sealed class MLOpsContractTests
             throw new HttpRequestException("Connection lost.");
         }));
         var credentials = new TokenGrantCredentials(new AccessToken("cas", DateTimeOffset.UtcNow.AddHours(1)));
-        using var client = new MLOpsClient(Origin, credentials, new SdkClientOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        MLOpsClient client = sdk.CreateMLOpsClient(credentials, Origin);
         await Assert.ThrowsExactlyAsync<HttpRequestException>(() => operation switch
         {
             "search" => client.SearchAsync(new SearchRequest { Query = "example" }, "platform"),

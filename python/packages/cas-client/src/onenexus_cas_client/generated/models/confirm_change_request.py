@@ -1,6 +1,8 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 from uuid import UUID
@@ -8,13 +10,13 @@ from uuid import UUID
 if TYPE_CHECKING:
     from .json_element import JsonElement
 
-@dataclass
+@dataclass(kw_only=True)
 class ConfirmChangeRequest(Parsable):
     """
     Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code.
     """
     # The changeId property
-    change_id: Optional[UUID] = None
+    change_id: UUID
     # The six-digit code `POST /api/SendChangeCode` emailed.
     code: Optional[str] = None
     # The passkeyAnswer property
@@ -29,7 +31,13 @@ class ConfirmChangeRequest(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return ConfirmChangeRequest()
+        instance = ConfirmChangeRequest.__new__(ConfirmChangeRequest)
+        for _f in fields(ConfirmChangeRequest):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

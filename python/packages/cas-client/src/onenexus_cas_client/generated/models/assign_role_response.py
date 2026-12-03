@@ -1,21 +1,23 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 
 if TYPE_CHECKING:
     from .authorization_role_assignment import AuthorizationRoleAssignment
 
-@dataclass
+@dataclass(kw_only=True)
 class AssignRoleResponse(Parsable):
     """
     Response body for `POST /api/AssignRole`.
     """
     # The created or existing direct assignment.
-    assignment: Optional[AuthorizationRoleAssignment] = None
+    assignment: AuthorizationRoleAssignment
     # `true` when this call created the assignment; otherwise it already existed.
-    created: Optional[bool] = None
+    created: bool
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> AssignRoleResponse:
@@ -26,7 +28,13 @@ class AssignRoleResponse(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return AssignRoleResponse()
+        instance = AssignRoleResponse.__new__(AssignRoleResponse)
+        for _f in fields(AssignRoleResponse):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

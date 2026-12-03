@@ -22,6 +22,7 @@ namespace OneNexus.Sdk.NativeAotProbe;
 internal static class Program
 {
     private static readonly Uri Issuer = new Uri("https://auth.example.test");
+    private static readonly Uri MLOpsOrigin = new Uri("https://mlops.example.test");
 
     private static async Task Main()
     {
@@ -31,11 +32,18 @@ internal static class Program
         }
 
         using var http = new HttpClient(new TestHandler(RespondAsync));
-        var oidc = new OidcOptions(Issuer) { ClientId = "native-cli", HttpClient = http };
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions
+        {
+            HttpClient = http,
+            MaxRetries = 0,
+            Endpoints = ServiceCatalog.Create()
+                .With(CasClient.ServiceName, Issuer)
+                .With(MLOpsClient.ServiceName, MLOpsOrigin),
+        });
+        var oidc = new OidcOptions { ClientId = "native-cli" };
         var expired = new TokenGrant(new AccessToken("expired", DateTimeOffset.UnixEpoch)) { RefreshToken = "before" };
-        var credentials = new TokenGrantCredentials(expired, oidc);
-        var options = new SdkClientOptions { HttpClient = http, MaxRetries = 0 };
-        using var cas = new CasClient(Issuer, credentials, options);
+        TokenGrantCredentials credentials = sdk.CreateTokenGrantCredentials(expired, oidc);
+        CasClient cas = sdk.CreateCasClient(credentials);
 
         GetPolicyResponse result = await cas.GetPolicyAsync(new GetPolicyRequest { Name = "example", Kind = AuthorizationPolicyKind.TenantManaged });
         if (result.Policy?.Kind != AuthorizationPolicyKind.TenantManaged || result.Policy.Document is null || credentials.Snapshot.RefreshToken != "after")
@@ -46,14 +54,14 @@ internal static class Program
 
         using var rsa = RSA.Create(2048);
         var signingKey = new RsaSecurityKey(rsa) { KeyId = "probe" };
-        var service = new PrivateKeyJwtCredentials(oidc, new SigningCredentials(signingKey, SecurityAlgorithms.RsaSha256));
-        using var support = new CasSupportClient(Issuer, service, options);
+        PrivateKeyJwtCredentials service = sdk.CreatePrivateKeyJwtCredentials(oidc, new SigningCredentials(signingKey, SecurityAlgorithms.RsaSha256));
+        CasSupportClient support = sdk.CreateCasSupportClient(service);
         if ((await support.ListTenantsAsync()).Items?.Single().DisplayName != "Example")
         {
             throw new InvalidOperationException("Failed to read the support response.");
         }
 
-        using var mlops = new MLOpsClient(new Uri("https://mlops.example.test"), credentials, options);
+        MLOpsClient mlops = sdk.CreateMLOpsClient(credentials);
         // ListAll pages a copy of the request, so the name filter must survive Kiota's native round trip.
         var datasets = new List<string?>();
         await foreach (DatasetSummaryResponse dataset in mlops.ListAllDatasetsAsync(new RpcListDatasetsRequest { Name = "training" }))
@@ -99,7 +107,7 @@ internal static class Program
                 {
                     if (body.RootElement.GetProperty("kind").GetString() == "TenantManaged")
                     {
-                        return TestHandler.Json("""{"policy":{"kind":"TenantManaged","document":{"rules":[{"enabled":true}]}}}""");
+                        return TestHandler.Json("""{"policy":{"kind":"TenantManaged","status":"Published","document":{"rules":[{"enabled":true}]}}}""");
                     }
                 }
                 break;
@@ -108,18 +116,18 @@ internal static class Program
                 {
                     if (body.RootElement.GetProperty("document").GetProperty("rules")[0].GetProperty("enabled").GetBoolean())
                     {
-                        return TestHandler.Json("{}");
+                        return TestHandler.Json("""{"kind":"TenantManaged","disposition":"Published"}""");
                     }
                 }
                 break;
             case "/support-api/ListTenants" when request.Headers.Authorization?.Parameter == "service":
-                return TestHandler.Json("""{"items":[{"displayName":"Example"}]}""");
+                return TestHandler.Json("""{"items":[{"displayName":"Example","status":"Active"}]}""");
             case "/api/v1/DataHub/ListDatasets" when request.Headers.Authorization?.Parameter == "user":
                 using (var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken)))
                 {
                     if (body.RootElement.GetProperty("name").GetString() == "training")
                     {
-                        return TestHandler.Json("""{"items":[{"name":"training"}],"total_pages":1}""");
+                        return TestHandler.Json("""{"items":[{"name":"training","status":"READY"}],"total_pages":1}""");
                     }
                 }
                 break;

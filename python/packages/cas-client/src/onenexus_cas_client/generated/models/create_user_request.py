@@ -1,18 +1,20 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 
-@dataclass
+@dataclass(kw_only=True)
 class CreateUserRequest(Parsable):
     """
     Request body for `POST /api/CreateUser`.
     """
     # Display name shown in UIs. 1–200 chars.
-    display_name: Optional[str] = None
+    display_name: str
     # Email address. Must be a syntactically valid RFC 5322-ish address.Uniqueness is enforced per-tenant via the`(TenantId, NormalizedEmail)` composite index, not globally.
-    email: Optional[str] = None
+    email: str
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> CreateUserRequest:
@@ -23,7 +25,13 @@ class CreateUserRequest(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return CreateUserRequest()
+        instance = CreateUserRequest.__new__(CreateUserRequest)
+        for _f in fields(CreateUserRequest):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

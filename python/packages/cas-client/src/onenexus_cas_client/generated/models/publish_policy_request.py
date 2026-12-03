@@ -1,13 +1,15 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 
 if TYPE_CHECKING:
     from .json_element import JsonElement
 
-@dataclass
+@dataclass(kw_only=True)
 class PublishPolicyRequest(Parsable):
     """
     Request body for `POST /api/PublishPolicy`.
@@ -15,9 +17,9 @@ class PublishPolicyRequest(Parsable):
     # Optional human-readable explanation of the policy. CAS stores anomitted description as an empty string so policy read responses remainstructurally stable.
     description: Optional[str] = None
     # AWS-inspired policy object containing exactly the required,case-sensitive `Effect` (`Allow` or `Deny`),`Action`, and `ResourceScope` fields plus optional`Condition`. `Action` and `ResourceScope` accept anon-empty string or an array of at most 64 non-empty strings;`Condition` groups condition keys by operator.
-    document: Optional[JsonElement] = None
+    document: JsonElement
     # Immutable machine-readable policy name, unique inside the caller's tenant.
-    name: Optional[str] = None
+    name: str
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> PublishPolicyRequest:
@@ -28,7 +30,13 @@ class PublishPolicyRequest(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return PublishPolicyRequest()
+        instance = PublishPolicyRequest.__new__(PublishPolicyRequest)
+        for _f in fields(PublishPolicyRequest):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

@@ -58,3 +58,9 @@ Dockerfile  text eol=lf
 # Windows-native scripts: keep CRLF so they run as-expected on Windows
 # hosts (PowerShell tolerates either, but the convention is CRLF).
 *.ps1       text eol=crlf
+
+# Kiota-generated SDK clients — collapse in GitHub PR diffs and exclude from
+# Linguist language statistics while keeping hand-written facades expanded.
+dotnet/src/*/Generated/** linguist-generated=true
+python/packages/*/src/*/generated/** linguist-generated=true
+ts/packages/*/src/generated/** linguist-generated=true

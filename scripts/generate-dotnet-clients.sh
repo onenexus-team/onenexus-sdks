@@ -8,6 +8,7 @@ services=(cas cas-support mlops)
 if (( $# )); then services=("$@"); fi
 for service in "${services[@]}"; do
   spec="../specs/$service/openapi.json"
+  abs_spec="$root/specs/$service/openapi.json"
   namespace=OneNexus.Sdk.Cas
   client=CasGeneratedClient
   if [[ "$service" == cas-support ]]; then
@@ -18,6 +19,7 @@ for service in "${services[@]}"; do
     client=MLOpsGeneratedClient
     python3 "$root/scripts/generate-dotnet-mlops.py"
     spec="../dotnet/src/$namespace/obj/kiota/openapi.json"
+    abs_spec="$root/dotnet/src/$namespace/obj/kiota/openapi.json"
   elif [[ "$service" != cas ]]; then
     echo "Unknown service: $service" >&2
     exit 1
@@ -28,4 +30,8 @@ for service in "${services[@]}"; do
     --serializer Microsoft.Kiota.Serialization.Json.JsonSerializationWriterFactory \
     --deserializer Microsoft.Kiota.Serialization.Json.JsonParseNodeFactory \
     --exclude-backward-compatible --structured-mime-types application/json
+  dotnet run "$root/scripts/strict-kiota-models.cs" -- \
+    --language csharp \
+    --spec "$abs_spec" \
+    --output "$root/dotnet/src/$namespace/Generated"
 done

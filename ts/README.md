@@ -16,17 +16,18 @@ Node.js services use one self-contained logging package:
 
 Validate both source and installed logging packages with `bash scripts/check-typescript-observability.sh` from the repository root.
 
-| Package                   | Description                                                                                                               |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `@onenexus-team/sdk-core`      | Credential primitives (`AccessToken`, `Credentials`, `ClientContext`), `ClientBase`, Ky-based HTTP transport, custom mutator factory, RFC 9457 error mapping. |
-| `@onenexus-team/sdk-core/node` | Node-only subpath. Exports `WorkloadIdentityFileCredentials` (reads a runtime-mounted token file off disk).         |
-| `@onenexus-team/cas-client`    | Generated client for the Central Auth Service, built from `specs/cas/openapi.json` via `orval@8.43.0`.            |
-| `@onenexus-team/cas-support-client` | Generated client for the Central Auth Service support API, built from `specs/cas-support/openapi.json` via `orval@8.43.0`. |
+| Package | Description |
+| --- | --- |
+| `@onenexus-team/sdk-core` | Credential primitives (`AccessToken`, `Credentials`, `ClientContext`), `ClientBase`, Kiota `FetchRequestAdapter` factory + platform middleware pipeline (`ProblemDetailsMiddleware`, `PlatformTransportMiddleware`), RFC 9457 error mapping. |
+| `@onenexus-team/sdk-core/node` | Node-only subpath. Exports `WorkloadIdentityFileCredentials` (reads a runtime-mounted token file off disk). |
+| `@onenexus-team/cas-client` | Generated client for the Central Auth Service, built from `specs/cas/openapi.json` via Kiota (`1.39.0`) + strict public model post-generation. |
+| `@onenexus-team/cas-support-client` | Generated client for the Central Auth Service support API, built from `specs/cas-support/openapi.json` via Kiota (`1.39.0`) + strict public model post-generation. |
 
 ## Prerequisites
 
 - Node.js > 24.17
 - pnpm ≥ 11.7 (pinned via `packageManager` in `package.json`)
+- .NET 11 SDK (pinned in `global.json`; only needed for regenerating clients via the shared Kiota tool manifest in `python/dotnet-tools.json` and `scripts/strict-kiota-models.cs`; activated automatically by `source scripts/dev-env.sh`)
 
 ## Commands
 
@@ -71,48 +72,67 @@ the GitHub release assets when registry consumption is not desired.
 
 ## Architecture
 
-The client wrapper and generated operations live in each service package; shared
-credentials and HTTP behavior live in `sdk-core`:
+The hand-written facade and Kiota-generated request builders/models live in each
+service package; shared credentials and the Kiota HTTP middleware pipeline live
+in `sdk-core`:
 
 ```mermaid
 flowchart LR
     subgraph cas["@onenexus-team/cas-client"]
         direction LR
-        client["CasClient<br/>(hand-written wrapper)"]
-        gen["src/generated/<br/>(orval — schemas + operations)"]
+        client["CasClient<br/>(hand-written facade)"]
+        gen["src/generated/<br/>(Kiota request builders +<br/>strict public-models.ts)"]
         client -- wraps --> gen
     end
 
     subgraph core["@onenexus-team/sdk-core"]
-        coreNode["Credentials interface + concrete types<br/>(TokenGrantCredentials, PrivateKeyJwtCredentials,<br/>WorkloadIdentityFileCredentials via /node)<br/><br/>ClientBase(config)<br/>— owns ClientContext + Ky transport<br/><br/>createKy(config)<br/>— pre-wires beforeRequest auth +<br/>afterResponse server clock observation<br/><br/>platformMutator(config, options)<br/>— orval-facing entry point; dispatches via<br/>options.http, parses Problem Details<br/><br/>PlatformError + 9 subclasses<br/>(keyed by RFC 9457 'code')"]
+        coreNode["Credentials interface + concrete types<br/>(TokenGrantCredentials, PrivateKeyJwtCredentials,<br/>WorkloadIdentityFileCredentials via /node)<br/><br/>ClientBase(config)<br/>— owns ClientContext + Kiota FetchRequestAdapter<br/><br/>createKiotaAdapter(config)<br/>— isolated JSON registries + middleware pipeline:<br/>  1. ProblemDetailsMiddleware (outer)<br/>  2. PlatformTransportMiddleware (auth, clock skew,<br/>     retries with full jitter, timeout, AbortSignal,<br/>     TokenRouteOption)<br/>  3. Custom middlewares (optional)<br/><br/>PlatformError + 9 subclasses + HttpResponseError<br/>(keyed by RFC 9457 'code')"]
     end
 
-    client -- "passes mutator options per call" --> gen
-    gen -- "calls platformMutator" --> coreNode
+    client -- "passes RequestConfiguration<br/>(headers + RequestSignalOption / TokenRouteOption)" --> gen
+    gen -- "executes via FetchRequestAdapter" --> coreNode
 ```
 
 **Call flow for a single CAS RPC** (e.g. `cas.createUser(req)`):
 
-1. `CasClient.createUser` creates an idempotency header and calls the generated
-   `createUser(req, headers, options)` function. `ClientBase` supplies the
-   transport through `options`. The header value is reused across retries.
-2. The generated function constructs the `{ url, method, headers, data }`
-   config and calls `platformMutator`.
-3. `platformMutator` dispatches the request through the supplied Ky instance.
-4. Ky's `beforeRequest` hook resolves the credential with the client's
-    `ClientContext` and stamps `Authorization: Bearer <token>` onto the request.
-5. On success, `platformMutator` parses JSON and returns it. On 4xx/5xx with a
-   Problem Details body, it throws the matching `PlatformError` subclass.
-6. Ky's `afterResponse` hook records the server `Date` header in the client's
-    clock, so subsequent credential expiry checks use server time. Credential
-    auth failures (`StaleCredentialsError`, `AuthenticationError`) fail fast.
-7. Retryable responses use the SDK retry policy: default limit 2, retryable RPC
-    methods including POST, exponential backoff with full jitter, and a default
-    per-retry delay cap of 5 seconds. Client constructors expose `retry.limit`,
-    `retry.backoffLimitMs`, and `refreshLeewayMs`.
+1. `CasClient.createUser` generates one `X-Nx1-Idempotency-Key` UUID per logical
+   call and invokes the Kiota-generated request builder
+   (`this.api.api.createUser.post(req, this.requestConfig(options, { headers }))`).
+   `ClientBase.requestConfig` translates caller `{ signal }` into a Kiota
+   `RequestSignalOption` so the middleware pipeline can enforce cancellation.
+2. Kiota's `FetchRequestAdapter` serializes the request body with its isolated
+   `PlatformJsonSerializationWriterFactory` and sends the request through the
+   middleware chain created by `createKiotaAdapter`.
+3. `ProblemDetailsMiddleware` (outermost) delegates to the rest of the chain and
+   inspects the final `Response`. For non-2xx responses with a Problem Details
+   body it throws the matching `PlatformError` subclass (otherwise
+   `HttpResponseError`).
+4. `PlatformTransportMiddleware` manages the retry loop for each logical call:
+   - resolves credentials with the client's `ClientContext` inside the retry
+     loop and injects `Authorization: Bearer <token>` on every attempt (reusing
+     any single-call `TokenRouteOption` origin rewrite when present);
+   - composes the caller `AbortSignal` with a per-attempt timeout (`timeout`,
+     default `10_000` ms) and forwards the request to the configured `fetch`;
+   - records the server `Date` header in `context.clock` on every response
+     (including `401` and errors), so subsequent credential expiry checks use
+     observed server time;
+   - retries retryable statuses (`401`, `408`, `429`, `500`, `502`, `503`, `504`)
+     and transient non-abort network errors (including transient credential
+     resolution errors) across all HTTP methods (including `POST`), honoring
+     `Retry-After` headers when within `retry.backoffLimitMs` (otherwise
+     surfacing the response without retrying) and falling back to exponential
+     backoff with full jitter (`baseDelay = 300 ms`, capped at
+     `retry.backoffLimitMs`, default `5_000 ms`, default `retry.limit` = `2`),
+     reusing the exact same idempotency header across retries;
+   - fails fast on `StaleCredentialsError`, `AuthenticationError`, caller aborts,
+     and attempt timeouts.
+5. On a 2xx response, Kiota's `FetchRequestAdapter` deserializes the JSON body
+   into the typed response object (`Date` instances for OpenAPI `date-time`,
+   explicit JSON `null` preserved, `undefined` for `204 No Content`).
 
-`AssumeS3Role` resolves one token for both endpoint selection and authorization,
-routes regional tokens to their trusted CAS issuer, and does not retry `401`.
+`AssumeS3Role` attaches a `TokenRouteOption` so `PlatformTransportMiddleware`
+resolves one token for both endpoint selection and authorization, routes
+regional tokens to their trusted CAS issuer, and excludes `401` from retries.
 The configured `baseUrl` for that operation must be the global `auth.<domain>`
 endpoint. Service calls accept an `AbortSignal`, but built-in credentials
 currently ignore it during token discovery and refresh.
@@ -126,7 +146,18 @@ Follow this recipe for a new service (using `mlops-client` as the example).
 The OpenAPI spec must already exist at `specs/<service>/openapi.json`.
 It is not generated here.
 
-### 2. Create the package directory
+### 2. Register the service in `scripts/generate-ts-clients.sh`
+
+Add a `case` entry for `<service>` in
+[`scripts/generate-ts-clients.sh`](../scripts/generate-ts-clients.sh) mapping
+it to its package directory (`<service>-client`) and generated client class name
+(`<Service>GeneratedClient`). The script runs the pinned Kiota CLI from
+`python/dotnet-tools.json` and then executes
+[`scripts/strict-kiota-models.cs`](../scripts/strict-kiota-models.cs)
+(`--language typescript`) to tighten `src/generated/models/index.ts` in place
+and emit the thin `src/generated/public-models.ts` re-export barrel.
+
+### 3. Create the package directory
 
 Copy `packages/cas-client/` to `packages/<service>-client/` (or scaffold from
 scratch). Each service-client package contains:
@@ -134,19 +165,17 @@ scratch). Each service-client package contains:
 ```
 packages/<service>-client/
 ├── package.json
-├── orval.config.ts
 ├── tsconfig.json
 ├── tsup.config.ts
 ├── vitest.config.ts
 ├── src/
-│   ├── index.ts       # exports the client class + schema types
-│   ├── client.ts      # hand-written wrapper class
-│   ├── mutator.ts     # local re-export of platformMutator (see step 4)
-│   └── generated/     # orval output — committed
+│   ├── index.ts       # exports the client class + strict public models
+│   ├── client.ts      # hand-written facade class extending ClientBase
+│   └── generated/     # Kiota output + public-models.ts — committed
 └── test/
 ```
 
-### 3. Update `package.json`
+### 4. Update `package.json`
 
 ```jsonc
 {
@@ -174,81 +203,26 @@ packages/<service>-client/
         "build": "tsup",
         "typecheck": "tsc --noEmit",
         "lint": "eslint .",
-        "test": "vitest run",
-        "generate": "orval --config ./orval.config.ts",
+        "test": "vitest run --passWithNoTests",
+        "generate": "bash ../../../scripts/generate-ts-clients.sh <service>",
     },
     "dependencies": {
+        "@microsoft/kiota-abstractions": "1.0.0-preview.115",
         "@onenexus-team/sdk-core": "workspace:^",
     },
 }
 ```
 
 The `development` condition is what lets sibling workspace packages and
-tsc/vitest read sources without a build step — paired with
+`tsc`/`vitest` read sources without a build step — paired with
 `customConditions: ["development"]` in `tsconfig.base.json` and an explicit
-`resolve.conditions` in `vitest.config.ts` (step 6 below).
+`resolve.conditions` in `vitest.config.ts` (step 5 below).
 
-### 4. Write `src/mutator.ts` as a wrapper _function_
+### 5. Configure tsup, tsconfig, vitest
 
-Orval's `mutator.path` parser only recognises locally-declared `function` exports.
-A bare `export { x } from '@onenexus-team/sdk-core'` or a `const` alias is silently
-dropped, producing the misleading error
-`Your mutator file doesn't have the platformMutator exported function`.
-
-The minimum working wrapper:
-
-```ts
-import {
-    platformMutator as _platformMutator,
-    type PlatformMutatorOptions,
-    type PlatformMutatorRequestConfig,
-} from '@onenexus-team/sdk-core';
-
-export async function platformMutator<T>(
-    config: PlatformMutatorRequestConfig,
-    options?: PlatformMutatorOptions,
-): Promise<T> {
-    return _platformMutator<T>(config, options);
-}
-```
-
-Pure pass-through; the real implementation stays in `@onenexus-team/sdk-core`.
-
-### 5. Configure orval
-
-```ts
-// orval.config.ts
-import { defineConfig } from 'orval';
-
-export default defineConfig({
-    <service>: {
-        input: { target: '../../../specs/<service>/openapi.json' },
-        output: {
-            mode: 'tags-split',                              // one file per OpenAPI tag
-            target: './src/generated/<service>.ts',
-            schemas: './src/generated/schemas',
-            clean: true,
-            client: 'axios',                                 // ← see note below
-            headers: true,                                   // generate spec-defined header arguments
-            baseUrl: '',                                     // runtime baseUrl via Ky's prefixUrl
-            override: {
-                mutator: { path: './src/mutator.ts', name: 'platformMutator' },
-            },
-        },
-    },
-});
-```
-
-**`client: 'axios'` is correct** — this is _not_ an axios runtime dependency.
-The "axios" name only describes the shape of the config object orval passes to
-our mutator (`{ url, method, headers, params, data, signal }`). `client: 'fetch'`
-was tried first; its generator passes `(url: string, init: RequestInit)` with no
-slot for the per-call `{ http }` mutator options we need to thread through.
-
-### 6. Configure tsup, tsconfig, vitest
-
-**`tsup.config.ts`** — externalize `@onenexus-team/sdk-core` so it isn't bundled
-into the service-client's dist:
+**`tsup.config.ts`** — externalize `@onenexus-team/sdk-core` and
+`@microsoft/kiota-abstractions` so neither is bundled into the service-client's
+`dist`:
 
 ```ts
 import { defineConfig } from 'tsup';
@@ -263,7 +237,7 @@ export default defineConfig({
     sourcemap: true,
     treeshake: true,
     splitting: false,
-    external: ['@onenexus-team/sdk-core'],
+    external: ['@onenexus-team/sdk-core', '@microsoft/kiota-abstractions'],
 });
 ```
 
@@ -272,12 +246,12 @@ export default defineConfig({
 ```jsonc
 {
     "extends": "../../tsconfig.base.json",
-    "include": ["src/**/*", "test/**/*", "tsup.config.ts", "vitest.config.ts", "orval.config.ts"],
+    "include": ["src/**/*", "test/**/*", "tsup.config.ts", "vitest.config.ts"],
 }
 ```
 
 **`vitest.config.ts`** — explicit `resolve.conditions` so vitest (Vite under
-the hood) honours the `development` export condition the same way tsc does:
+the hood) honours the `development` export condition the same way `tsc` does:
 
 ```ts
 import { defineConfig } from 'vitest/config';
@@ -292,7 +266,7 @@ export default defineConfig({
         coverage: {
             provider: 'v8',
             include: ['src/**/*.ts'],
-            exclude: ['src/generated/**', 'src/**/index.ts', 'src/mutator.ts'],
+            exclude: ['src/generated/**', 'src/**/index.ts'],
             reporter: ['text', 'html'],
         },
     },
@@ -302,7 +276,7 @@ export default defineConfig({
 Without this, vitest tries to resolve `@onenexus-team/sdk-core` to `dist/index.js`,
 which may not exist or be stale. With it, vitest reads from source.
 
-### 7. Run codegen
+### 6. Run codegen
 
 ```sh
 pnpm install                                   # picks up the new package
@@ -313,32 +287,36 @@ The generated files land under `src/generated/`. **Commit them.** The root-level
 `pnpm package` command regenerates every service client before build/test/package,
 so spec drift shows up as a generated-code diff.
 
-### 8. Write `src/client.ts` and `src/index.ts`
+### 7. Write `src/client.ts` and `src/index.ts`
 
-Hand-written client class binding the generated operations. See
+Hand-written facade class binding the generated Kiota request builders. See
 `packages/cas-client/src/client.ts` for the template. The shape:
 
 ```ts
-import { ClientBase, type ClientBaseConfig, type PlatformMutatorOptions } from '@onenexus-team/sdk-core';
-import { getXxx } from './generated/xxx/xxx.js';
-import type { /* schema types */ } from './generated/schemas/index.js';
+import { ClientBase, type ClientBaseConfig, type PlatformRequestOptions } from '@onenexus-team/sdk-core';
+import { create<Service>GeneratedClient, type <Service>GeneratedClient } from './generated/<service>GeneratedClient.js';
+import type { SomethingRequest, SomethingResponse } from './generated/public-models.js';
 
-export interface <Service>ClientConfig extends ClientBaseConfig {}
+export type <Service>ClientConfig = ClientBaseConfig;
 
-export type <Service>RequestOptions = Omit<PlatformMutatorOptions, 'http'>;
+export type <Service>RequestOptions = PlatformRequestOptions;
 
 export class <Service>Client extends ClientBase {
-    private readonly xxx: ReturnType<typeof getXxx>;
+    private readonly api: <Service>GeneratedClient;
 
     constructor(config: <Service>ClientConfig) {
         super(config);
-        this.xxx = getXxx();
+        this.api = create<Service>GeneratedClient(this.adapter);
     }
 
-    // One line per operation. The generated function name comes from the
-    // operationId emitted by the service OpenAPI spec.
-    createSomething = (req: SomethingRequest, options?: <Service>RequestOptions) =>
-        this.xxx.createSomething(req, this.mutatorOptions(options));
+    // One wrapper per operation. Method names follow the OpenAPI operationId.
+    createSomething = (
+        req: SomethingRequest,
+        options?: <Service>RequestOptions,
+    ): Promise<SomethingResponse> =>
+        this.required<SomethingResponse>(
+            this.api.api.createSomething.post(req, this.requestConfig(options)),
+        );
 }
 ```
 
@@ -348,33 +326,37 @@ export class <Service>Client extends ClientBase {
 - `credentials`
 - `context?` for sharing a `ClientContext`
 - `refreshLeewayMs?` for client-level preemptive credential refresh
-- `timeout?`
-- `retry.limit?`
-- `retry.backoffLimitMs?`
-- `extraOptions?` for advanced Ky options
+- `timeout?` (per-attempt timeout in milliseconds, default `10_000`)
+- `retry.limit?` (default `2`)
+- `retry.backoffLimitMs?` (default `5_000`)
+- `fetch?` (custom Fetch-compatible function, useful for tests or custom agents)
+- `middlewares?` (array of `PlatformMiddlewareFactory` factories (`() => Middleware`) instantiated once per client and appended after the platform middleware pipeline so shared configs keep client pipelines isolated)
 
-`src/index.ts` re-exports the class and schema types:
+`src/index.ts` re-exports the client class and strict public models (including
+companion enum runtime values and types):
 
 ```ts
 export { <Service>Client, type <Service>ClientConfig, type <Service>RequestOptions } from './client.js';
-export type * from './generated/schemas/index.js';
+export * from './generated/public-models.js';
 ```
 
 For operations with a required `X-Nx1-Idempotency-Key` header, create one key per
-wrapper invocation and pass it in the generated function's headers argument,
-before the mutator options. For example, the CAS mutation binding is:
+wrapper invocation and pass it through `this.requestConfig(...)`:
 
 ```ts
-this.tenantUser.createUser(
-    req,
-    { 'X-Nx1-Idempotency-Key': globalThis.crypto.randomUUID() },
-    this.mutatorOptions(options),
+this.required<CreateUserResponse>(
+    this.api.api.createUser.post(
+        req,
+        this.requestConfig(options, {
+            headers: { 'X-Nx1-Idempotency-Key': globalThis.crypto.randomUUID() },
+        }),
+    ),
 );
 ```
 
-The key must be created outside transport retry hooks so retries reuse it.
+The key must be created outside transport retry middleware so retries reuse it.
 
-### 9. Register the package for releases
+### 8. Register the package for releases
 
 Add the new package's `package.json` path to `packagePaths` in
 [`scripts/sync-ts-package-versions.mjs`](../scripts/sync-ts-package-versions.mjs).
@@ -384,7 +366,7 @@ any packages it depends on. These lists are explicit; creating a workspace
 directory does not update them. Keep release packages publishable by omitting
 `"private": true` and retaining the `publishConfig` shown above.
 
-### 10. Verify and package
+### 9. Verify and package
 
 ```sh
 pnpm install
@@ -399,33 +381,72 @@ packs all SDK packages.
 
 Captured here so the next service client doesn't rediscover them.
 
-**Why a wrapper class around the generated functions?** Orval generates
-factory-closure-scoped functions with no per-instance state. `ClientBase`
-holds _this consumer's_ credentials, baseUrl, retry policy, and `ClientContext`,
-then threads the transport as the second argument to every generated call.
-Without the wrapper class, every consumer call site repeats the setup.
+**Tracking note — shared strict-models post-processor (`scripts/strict-kiota-models.cs`):**
+Kiota currently emits every model property as optional/nullable across
+TypeScript, C#, and Python, even when OpenAPI marks a property `required` and
+non-nullable. Its generated TypeScript `models/index.ts` and
+`*GeneratedClient.ts` also do not yet compile cleanly under
+`exactOptionalPropertyTypes: true` (`TS2412`) and `TS2774`. To preserve
+ergonomic, strict public types across languages without hand-editing generated
+code, [`scripts/generate-ts-clients.sh`](../scripts/generate-ts-clients.sh)
+runs the shared .NET 11 single-file post-processor
+[`scripts/strict-kiota-models.cs`](../scripts/strict-kiota-models.cs)
+(`--language typescript`) immediately after Kiota to:
 
-**What retry policy do clients use?** The SDK uses Ky retries with RPC-friendly
-methods (including POST), retryable statuses `401`, `408`, `429`, `500`, `502`,
-`503`, and `504`, default limit `2`, and exponential backoff with full jitter.
-The default base delay is 300 ms and the per-retry delay is capped at 5 seconds. Set
-`retry.limit` and `retry.backoffLimitMs` on the service-client constructor to
-tune this. `AssumeS3Role` excludes `401` from retries and reuses the token chosen
+1. tighten `required` / non-nullable interface properties **in place** inside
+   `src/generated/models/index.ts` and emit a thin `src/generated/public-models.ts`
+   re-export barrel (exposing only public model types and companion enum `const`
+   + `type` exports while keeping internal Kiota serializers/deserializers
+   private); and
+2. prepend `// @ts-nocheck` to Kiota's internal `models/index.ts` and
+   `*GeneratedClient.ts` while keeping `public-models.ts` and all hand-written
+   code strictly typechecked.
+
+**When to eliminate this tool:** Track the upstream Microsoft Kiota feature
+requests below. Once Kiota ships native strict required/non-nullable model
+generation across TypeScript, C#, and Python (and
+`exactOptionalPropertyTypes`-clean TypeScript output), delete
+`scripts/strict-kiota-models.cs`, remove its invocations from
+`scripts/generate-ts-clients.sh`, `scripts/generate-dotnet-clients.sh`, and
+`scripts/generate-python-clients.sh`, and re-export TypeScript models directly
+from `./generated/models/index.js`:
+
+- <https://github.com/microsoft/kiota/issues/3911> (Kiota v2.0 — non-nullable / required properties)
+- <https://github.com/microsoft/kiota/issues/3492> (Kiota v3.0 — schema nullability / stricter model generation)
+
+**Why a wrapper class around the Kiota generated client?** Kiota generates fluent
+URL-shaped request builders (`api.api.createUser.post(...)`) that return
+`Promise<T | undefined>` and expose Kiota `RequestConfiguration` internals.
+`ClientBase` owns _this consumer's_ credentials, `baseUrl`, retry policy, and
+`ClientContext`, while `CasClient` / `CasSupportClient` expose a flat,
+auto-bound RPC surface, generate per-call `X-Nx1-Idempotency-Key` headers, and
+unwrap required responses via `this.required(...)`.
+
+**Why `--serializer none --deserializer none` during Kiota generation?** Passing
+TypeScript package names to Kiota's `--serializer` CLI flag does not emit valid
+imports, and relying on Kiota's global default registries leaks state across
+clients. Instead, `createKiotaAdapter` registers `PlatformJsonParseNodeFactory`
+and `PlatformJsonSerializationWriterFactory` into fresh, per-client
+`ParseNodeFactoryRegistry` and `SerializationWriterFactoryRegistry` instances so
+every client is completely isolated while preserving explicit JSON `null`,
+quoted decimal integer values, and plain-object untyped payloads.
+
+**Why keep Kiota's default `--additional-data true`?** OpenAPI free-form object
+schemas (such as `JsonElement` in CAS policies) rely on Kiota's
+`AdditionalDataHolder` (`additionalData`) internally to round-trip arbitrary
+JSON keys; the public facades expose plain `Record<string, unknown>` payloads
+and translate at the client boundary.
+
+**What retry policy do clients use?** `PlatformTransportMiddleware` retries
+statuses `401`, `408`, `429`, `500`, `502`, `503`, and `504` (plus transient
+non-abort network errors) across all HTTP methods (including `POST`), with
+default limit `2`, honoring `Retry-After` headers when within
+`retry.backoffLimitMs` (default `5_000 ms`) and otherwise using exponential
+backoff (`300 ms * 2^(attempt - 1)`) with full jitter capped at
+`retry.backoffLimitMs`. Set `retry.limit` and `retry.backoffLimitMs` on the
+service-client constructor to tune this. `AssumeS3Role` attaches a
+`TokenRouteOption` that excludes `401` from retries and reuses the token chosen
 for routing throughout the call.
-
-**Why `client: 'axios'` even though we don't use axios?** The label describes
-the shape of the config object orval passes to the mutator (`{ url, method,
-headers, params, data, signal }`), which gives us the second-argument slot we
-need for `{ http }`. `client: 'fetch'` passes
-`(url: string, init: RequestInit)` directly — no slot for per-call instance
-state. Verified by the generated `import` in
-`packages/cas-client/src/generated/tenant-user/tenant-user.ts`: nothing imports from
-`'axios'`.
-
-**Why a `function` wrapper for the mutator, not a re-export?** Orval's
-`mutator.path` parser only recognises locally-declared `function` exports. A
-bare `export { x } from 'pkg'` or `const` alias produces a misleading
-"doesn't have the … exported function" error.
 
 **Why the `"development"` export condition?** Lets `tsc`, `tsup`, and `vitest`
 read `@onenexus-team/sdk-core` (and future workspace packages) directly from source
@@ -440,9 +461,10 @@ External consumers (after `pnpm pack` / publish) don't have `customConditions`
 set, so they fall through to `types` + `import` and get the built `dist/` —
 correct behaviour.
 
-**Why `external: ['@onenexus-team/sdk-core']` in tsup?** Don't bundle the workspace
-peer into the service-client's `dist`. Consumers install both packages
-separately; auth and HTTP code lives in exactly one place at runtime.
+**Why `external: ['@onenexus-team/sdk-core', '@microsoft/kiota-abstractions']` in tsup?**
+Don't bundle shared runtime peers into the service-client's `dist`. Consumers
+install them via dependencies so auth, HTTP middleware, and Kiota abstractions
+live in one place at runtime.
 
 **Why is `WorkloadIdentityFileCredentials` on a `/node` subpath?** It's the
 only credential that reads from `node:fs/promises` (the runtime-mounted identity
@@ -452,8 +474,9 @@ via Web Crypto.
 
 ## Status
 
-- `@onenexus-team/sdk-core` owns the credential primitives, `ClientBase`, Ky
-    transport, mutator, and Problem Details error mapping.
-- `@onenexus-team/cas-client` and `@onenexus-team/cas-support-client` extend `ClientBase`
-    and bind generated operations to the shared mutator.
+- `@onenexus-team/sdk-core` owns the credential primitives, `ClientBase`, Kiota
+  `FetchRequestAdapter` + middleware pipeline (`ProblemDetailsMiddleware`,
+  `PlatformTransportMiddleware`), and Problem Details error mapping.
+- `@onenexus-team/cas-client` and `@onenexus-team/cas-support-client` extend
+  `ClientBase` and bind Kiota-generated request builders to the shared adapter.
 - Token exchange is not currently exported as an SDK credential type.

@@ -1,0 +1,46 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
+
+namespace OneNexus.Sdk.Core;
+
+/// <summary>An immutable map of OneNexus service names to base endpoint URIs.</summary>
+public sealed class ServiceCatalog
+{
+    private readonly Dictionary<string, Uri> _endpoints;
+
+    private ServiceCatalog(Dictionary<string, Uri> endpoints)
+    {
+        _endpoints = endpoints;
+        Endpoints = new ReadOnlyDictionary<string, Uri>(_endpoints);
+    }
+
+    /// <summary>An empty catalog with no configured service overrides.</summary>
+    public static ServiceCatalog Empty { get; } = new ServiceCatalog(new Dictionary<string, Uri>(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>The configured service endpoints indexed by case-insensitive service name.</summary>
+    public IReadOnlyDictionary<string, Uri> Endpoints { get; }
+
+    /// <summary>Starts building a custom service endpoint catalog.</summary>
+    public static ServiceCatalog Create() => Empty;
+
+    /// <summary>Returns a new catalog with the given service mapped to <paramref name="endpoint"/>.</summary>
+    public ServiceCatalog With(string serviceName, Uri endpoint)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
+        Uri validated = OidcClient.ValidateServiceEndpoint(endpoint, nameof(endpoint));
+        var copy = new Dictionary<string, Uri>(_endpoints, StringComparer.OrdinalIgnoreCase)
+        {
+            [serviceName] = validated,
+        };
+        return new ServiceCatalog(copy);
+    }
+
+    /// <summary>Looks up a configured endpoint for <paramref name="serviceName"/>.</summary>
+    public bool TryGetEndpoint(string serviceName, [NotNullWhen(true)] out Uri? endpoint)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
+        return _endpoints.TryGetValue(serviceName, out endpoint);
+    }
+}

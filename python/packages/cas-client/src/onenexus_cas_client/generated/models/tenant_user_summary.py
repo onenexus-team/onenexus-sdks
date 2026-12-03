@@ -1,7 +1,9 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 import datetime
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 from uuid import UUID
@@ -10,27 +12,27 @@ if TYPE_CHECKING:
     from .user_kind import UserKind
     from .user_lifecycle_state import UserLifecycleState
 
-@dataclass
+@dataclass(kw_only=True)
 class TenantUserSummary(Parsable):
     """
     User snapshot returned as a list item by `ListTenantUsers`.
     """
     # UTC instant when the user row was created.
-    created_at: Optional[datetime.datetime] = None
+    created_at: datetime.datetime
     # Display name shown in UIs.
-    display_name: Optional[str] = None
+    display_name: str
     # The user's email (verbatim, not normalised).
-    email: Optional[str] = None
+    email: str
     # Whether the user has accepted the invitation and verified theirinbox. `false` for users still in the pending-invite state.
-    email_confirmed: Optional[bool] = None
+    email_confirmed: bool
     # Whether this is the tenant root user or an ordinary member.
-    kind: Optional[UserKind] = None
+    kind: UserKind
     # The user's lifecycle state. Only `Active` users can sign in orbe authorized.
-    status: Optional[UserLifecycleState] = None
+    status: UserLifecycleState
     # The user's UUID v7 primary key.
-    user_id: Optional[UUID] = None
+    user_id: UUID
     # Canonical principal URI used by role-assignment APIs.
-    user_uri: Optional[str] = None
+    user_uri: str
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> TenantUserSummary:
@@ -41,7 +43,13 @@ class TenantUserSummary(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return TenantUserSummary()
+        instance = TenantUserSummary.__new__(TenantUserSummary)
+        for _f in fields(TenantUserSummary):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

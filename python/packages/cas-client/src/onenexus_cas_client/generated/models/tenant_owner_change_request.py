@@ -1,17 +1,19 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 from uuid import UUID
 
-@dataclass
+@dataclass(kw_only=True)
 class TenantOwnerChangeRequest(Parsable):
     """
     Request body for `POST /api/AddTenantOwner` and `POST /api/RemoveTenantOwner`.
     """
     # The active member to make an owner, or the owner to make a member.
-    user_id: Optional[UUID] = None
+    user_id: UUID
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> TenantOwnerChangeRequest:
@@ -22,7 +24,13 @@ class TenantOwnerChangeRequest(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return TenantOwnerChangeRequest()
+        instance = TenantOwnerChangeRequest.__new__(TenantOwnerChangeRequest)
+        for _f in fields(TenantOwnerChangeRequest):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

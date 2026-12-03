@@ -14,8 +14,9 @@ public sealed class PrivateKeyJwtCredentials : CachedCredentials
     private readonly SigningCredentials _signing;
 
     /// <summary>Uses a registered key with a key ID and the RS256, PS256, or ES256 algorithm.</summary>
-    public PrivateKeyJwtCredentials(OidcOptions options, SigningCredentials signing)
+    public PrivateKeyJwtCredentials(OneNexusSdk sdk, OidcOptions options, SigningCredentials signing)
     {
+        ArgumentNullException.ThrowIfNull(sdk);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrWhiteSpace(options.ClientId);
         ArgumentNullException.ThrowIfNull(signing);
@@ -26,7 +27,7 @@ public sealed class PrivateKeyJwtCredentials : CachedCredentials
         }
 
         _options = options;
-        _oidc = new OidcClient(options);
+        _oidc = new OidcClient(sdk, options);
         _signing = signing;
     }
 
@@ -36,7 +37,7 @@ public sealed class PrivateKeyJwtCredentials : CachedCredentials
         var descriptor = new SecurityTokenDescriptor
         {
             Issuer = _options.ClientId,
-            Audience = _options.Issuer.OriginalString,
+            Audience = _oidc.Issuer.OriginalString,
             IssuedAt = now,
             NotBefore = now,
             Expires = now.AddMinutes(1),

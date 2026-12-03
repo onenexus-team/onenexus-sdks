@@ -22,7 +22,7 @@ def test_nexusai_release_pipeline_is_fail_closed() -> None:
     assert "sha256sum" in workflow
     assert 'pip" check' in workflow
     assert "nexusai-wheel-smoke" in workflow
-    assert "actions/attest-build-provenance@v2" in workflow
+    assert "actions/attest-build-provenance@v4.2.2" in workflow
     assert "refusing to overwrite it" in workflow
 
 

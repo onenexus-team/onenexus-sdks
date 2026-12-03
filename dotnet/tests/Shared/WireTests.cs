@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -29,6 +30,110 @@ internal static class WireTests
                 p.GetProperty("name").GetString() == "X-Nx1-Idempotency-Key" && p.GetProperty("required").GetBoolean());
             yield return [operation.GetProperty("operationId").GetString()!, path.Name, keyed, operation.GetProperty("responses").TryGetProperty("204", out _)];
         }
+    }
+
+    // Builds a minimal JSON object for an operation's 200 response containing valid values for any required enum fields.
+    internal static string MinimalResponseJson(string service, string path)
+    {
+        using var spec = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "contracts", service + ".json")));
+        JsonElement schemas = spec.RootElement.GetProperty("components").GetProperty("schemas");
+        JsonElement operation = spec.RootElement.GetProperty("paths").GetProperty(path).EnumerateObject().Single().Value;
+        if (!operation.GetProperty("responses").TryGetProperty("200", out JsonElement ok)
+            || !ok.TryGetProperty("content", out JsonElement content)
+            || !content.TryGetProperty("application/json", out JsonElement json)
+            || !json.TryGetProperty("schema", out JsonElement schema))
+        {
+            return "{}";
+        }
+        return BuildMinimalObject(schemas, schema).ToJsonString();
+    }
+
+    // Builds a minimal JSON object for one item in a paged operation's `items` array with valid required enum fields.
+    internal static string MinimalPagedItemJson(string service, string path)
+    {
+        using var spec = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "contracts", service + ".json")));
+        JsonElement schemas = spec.RootElement.GetProperty("components").GetProperty("schemas");
+        JsonElement operation = spec.RootElement.GetProperty("paths").GetProperty(path).EnumerateObject().Single().Value;
+        if (!operation.GetProperty("responses").TryGetProperty("200", out JsonElement ok)
+            || Properties(schemas, ok) is not JsonElement props
+            || !props.TryGetProperty("items", out JsonElement itemsProp)
+            || !itemsProp.TryGetProperty("items", out JsonElement itemSchema))
+        {
+            return "{}";
+        }
+        return BuildMinimalObject(schemas, itemSchema).ToJsonString();
+    }
+
+    private static JsonObject BuildMinimalObject(JsonElement schemas, JsonElement schema)
+    {
+        var obj = new JsonObject();
+        JsonElement? resolved = ResolveSchema(schemas, schema);
+        if (resolved is not JsonElement target
+            || !target.TryGetProperty("properties", out JsonElement props)
+            || props.ValueKind != JsonValueKind.Object)
+        {
+            return obj;
+        }
+        var required = new HashSet<string>(StringComparer.Ordinal);
+        if (target.TryGetProperty("required", out JsonElement reqArr) && reqArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in reqArr.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && item.GetString() is { } name)
+                {
+                    required.Add(name);
+                }
+            }
+        }
+        foreach (JsonProperty prop in props.EnumerateObject())
+        {
+            if (!required.Contains(prop.Name))
+            {
+                continue;
+            }
+            if (TryFirstEnumString(schemas, prop.Value) is { } enumValue)
+            {
+                obj[prop.Name] = enumValue;
+            }
+        }
+        return obj;
+    }
+
+    private static JsonElement? ResolveSchema(JsonElement schemas, JsonElement schema)
+    {
+        if (schema.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+        if (schema.TryGetProperty("$ref", out JsonElement reference)
+            && reference.ValueKind == JsonValueKind.String
+            && reference.GetString() is { } refStr
+            && refStr.StartsWith("#/components/schemas/", StringComparison.Ordinal))
+        {
+            var name = refStr["#/components/schemas/".Length..];
+            return schemas.TryGetProperty(name, out JsonElement target) ? ResolveSchema(schemas, target) : null;
+        }
+        return schema;
+    }
+
+    private static string? TryFirstEnumString(JsonElement schemas, JsonElement schema)
+    {
+        JsonElement? resolved = ResolveSchema(schemas, schema);
+        if (resolved is not JsonElement target)
+        {
+            return null;
+        }
+        if (target.TryGetProperty("enum", out JsonElement enumArr) && enumArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in enumArr.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String)
+                {
+                    return item.GetString();
+                }
+            }
+        }
+        return null;
     }
 
     // List operations whose request and 200 response declare the given paging fields, with the ListAll method expected
@@ -79,8 +184,8 @@ internal static class WireTests
             : null;
 
     // Drive the public method for every operation declared in the independent, committed contract.
-    internal static async Task ExerciseAsync<T>(Func<SdkClientOptions, T> create, string operation, string path, bool keyed, bool noContent)
-        where T : IDisposable
+    internal static async Task ExerciseAsync<T>(Func<OneNexusSdk, T> create, string operation, string path, bool keyed, bool noContent, string responseJson = "{}")
+        where T : class
     {
         var keys = new List<string?>();
         var bodies = new List<string>();
@@ -96,9 +201,10 @@ internal static class WireTests
             {
                 return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
             }
-            return noContent ? new HttpResponseMessage(HttpStatusCode.NoContent) : TestHandler.Json("{}");
+            return noContent ? new HttpResponseMessage(HttpStatusCode.NoContent) : TestHandler.Json(responseJson);
         }));
-        using T client = create(new SdkClientOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+        T client = create(sdk);
         MethodInfo[] methods = [.. typeof(T).GetMethods().Where(m => m.Name == operation + "Async")];
         MethodInfo method = methods.Single(m => m.GetParameters().All(p => p.Name != "idempotencyKey"));
         ParameterInfo[] parameters = method.GetParameters();

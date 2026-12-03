@@ -6,8 +6,6 @@
  * from it. Both are always present and consistent.
  */
 
-import { HTTPError } from 'ky';
-
 /**
  * Initialiser for {@link PlatformError}. Mirrors the RFC 9457 member names
  * plus the platform-specific `code`, `requestId`, and `fieldErrors`
@@ -53,6 +51,24 @@ export class PlatformError extends Error {
         this.instance = init.instance;
         this.requestId = init.requestId;
         this.fieldErrors = init.fieldErrors;
+    }
+}
+
+/**
+ * Error thrown for non-2xx HTTP responses whose body is not an RFC 9457
+ * Problem Details payload (for example an HTML 502 page from an upstream
+ * proxy).
+ */
+export class HttpResponseError extends Error {
+    readonly response: Response;
+    readonly status: number;
+
+    constructor(response: Response) {
+        const suffix = response.statusText ? ` ${response.statusText}` : '';
+        super(`HTTP ${response.status.toString()}${suffix}`);
+        this.name = new.target.name;
+        this.response = response;
+        this.status = response.status;
     }
 }
 
@@ -118,45 +134,37 @@ function isObject(value: unknown): value is Record<string, unknown> {
 function isProblemDetails(value: unknown): value is ProblemDetailsBody {
     // Per RFC 9457, the minimum we need to recognise a Problem Details body is
     // an object. All members are optional in the spec. We additionally require
-    // at least one of `code`, `title`, or `detail` to avoid mis-identifying
-    // empty `{}` bodies as Problem Details.
+    // at least one of `code`, `title`, `detail`, or `type` to avoid
+    // mis-identifying empty `{}` bodies as Problem Details.
     if (!isObject(value)) return false;
     return 'code' in value || 'title' in value || 'detail' in value || 'type' in value;
 }
 
 /**
- * Convert an unknown thrown value into a typed {@link PlatformError} where
- * possible.
+ * Parse a non-2xx Fetch {@link Response} into a typed {@link PlatformError}
+ * when its body is RFC 9457 Problem Details (`application/problem+json` or
+ * Problem-Details-shaped `application/json`).
  *
- * - Ky's `HTTPError` whose response body is `application/problem+json` (or
- *   plain `application/json` with a Problem-Details-shaped body) is parsed
- *   and rethrown as the matching subclass.
- * - Anything else (network errors, abort errors, non-JSON 5xx bodies) is
- *   returned unchanged so the caller can handle it directly.
- *
- * Returns the error rather than throwing so the caller controls the throw
- * site — typically a single `throw await parseHttpError(error)` line inside
- * a mutator's `catch`.
+ * Returns `undefined` when the response is not JSON or does not resemble a
+ * Problem Details object; the original response remains unread because parsing
+ * reads from `response.clone()`.
  */
-export async function parseHttpError(error: unknown): Promise<unknown> {
-    if (!(error instanceof HTTPError)) return error;
-
-    const response = error.response;
+export async function parseResponseError(response: Response): Promise<PlatformError | undefined> {
     const contentType = response.headers.get('content-type') ?? '';
     const isProblemJson =
         contentType.includes('application/problem+json') ||
         contentType.includes('application/json');
 
-    if (!isProblemJson) return error;
+    if (!isProblemJson) return undefined;
 
     let body: unknown;
     try {
         body = await response.clone().json();
     } catch {
-        return error;
+        return undefined;
     }
 
-    if (!isProblemDetails(body)) return error;
+    if (!isProblemDetails(body)) return undefined;
 
     const code = body.code ?? statusToCode(response.status);
     const Ctor = CODE_TO_CLASS[code] ?? PlatformError;
@@ -172,4 +180,18 @@ export async function parseHttpError(error: unknown): Promise<unknown> {
         fieldErrors: body.errors,
     };
     return new Ctor(init);
+}
+
+/**
+ * Convert an unknown thrown value into a typed {@link PlatformError} where
+ * possible.
+ *
+ * - An {@link HttpResponseError} whose response body is RFC 9457 Problem
+ *   Details is converted to the matching {@link PlatformError} subclass.
+ * - Anything else (network errors, abort errors, non-JSON 5xx bodies) is
+ *   returned unchanged so the caller can handle it directly.
+ */
+export async function parseHttpError(error: unknown): Promise<unknown> {
+    if (!(error instanceof HttpResponseError)) return error;
+    return (await parseResponseError(error.response)) ?? error;
 }

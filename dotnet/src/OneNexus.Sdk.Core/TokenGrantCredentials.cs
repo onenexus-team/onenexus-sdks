@@ -12,14 +12,20 @@ public sealed class TokenGrantCredentials : CachedCredentials
     /// <summary>Uses a bearer token obtained by the application.</summary>
     public TokenGrantCredentials(AccessToken accessToken) : this(new TokenGrant(accessToken)) { }
 
-    /// <summary>Enables refresh when the grant has a refresh token and options identify an OAuth client.</summary>
-    public TokenGrantCredentials(TokenGrant grant, OidcOptions? options = null)
+    /// <summary>Uses a static token grant obtained by the application without refresh support.</summary>
+    public TokenGrantCredentials(TokenGrant grant)
+        : base(grant ?? throw new ArgumentNullException(nameof(grant))) { }
+
+    /// <summary>Enables refresh through <paramref name="sdk"/> when the grant has a refresh token and options identify an OAuth client.</summary>
+    public TokenGrantCredentials(OneNexusSdk sdk, TokenGrant grant, OidcOptions? options = null)
         : base(grant ?? throw new ArgumentNullException(nameof(grant)))
     {
+        ArgumentNullException.ThrowIfNull(sdk);
+        sdk.ThrowIfDisposed();
         if (options is not null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(options.ClientId);
-            _oidc = new OidcClient(options);
+            _oidc = new OidcClient(sdk, options);
         }
     }
 

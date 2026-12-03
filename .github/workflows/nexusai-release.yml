@@ -27,10 +27,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.11"
 
@@ -121,7 +121,7 @@ jobs:
           "$RUNNER_TEMP/nexusai-wheel-smoke/bin/nexusai" --help >/dev/null
 
       - name: Upload reviewed workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: nexusai-${{ steps.version.outputs.version }}
           path: |
@@ -130,7 +130,7 @@ jobs:
           if-no-files-found: error
 
       - name: Attest wheel provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4.2.2
         with:
           subject-path: .artifacts/nexusai/*.whl
 

@@ -1,23 +1,25 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 import datetime
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 
-@dataclass
+@dataclass(kw_only=True)
 class AssumeS3RoleResponse(Parsable):
     """
     Temporary S3 credentials returned by `AssumeS3Role`. CAS assumed therole on the caller's behalf; the caller uses these directly against S3.
     """
     # Temporary access key id.
-    access_key_id: Optional[str] = None
+    access_key_id: str
     # UTC expiry of the temporary credentials.
-    expiration: Optional[datetime.datetime] = None
+    expiration: datetime.datetime
     # Temporary secret access key.
-    secret_access_key: Optional[str] = None
+    secret_access_key: str
     # Session token to send with every signed S3 request.
-    session_token: Optional[str] = None
+    session_token: str
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> AssumeS3RoleResponse:
@@ -28,7 +30,13 @@ class AssumeS3RoleResponse(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return AssumeS3RoleResponse()
+        instance = AssumeS3RoleResponse.__new__(AssumeS3RoleResponse)
+        for _f in fields(AssumeS3RoleResponse):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

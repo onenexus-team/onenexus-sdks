@@ -1,0 +1,166 @@
+using System;
+using System.Net.Http;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.IdentityModel.Tokens;
+
+namespace OneNexus.Sdk.Core;
+
+/// <summary>
+/// Owns shared HTTP transport resources, server clock-skew state and service endpoint resolution for OneNexus service clients.
+/// </summary>
+/// <remarks>
+/// Create one <see cref="OneNexusSdk"/> instance per application or configuration, share it across all service clients and
+/// credentials, and dispose it on shutdown. When an external <see cref="OneNexusSdkOptions.HttpClient"/> is supplied (for example,
+/// a Keyed Singleton from <c>IHttpClientFactory</c>), it remains caller-owned and is not disposed by this instance.
+/// </remarks>
+public sealed class OneNexusSdk : IDisposable
+{
+    internal const string CasServiceName = "cas";
+    internal static readonly Uri DefaultCasEndpoint = new Uri("https://auth.onenexus.cloud");
+
+    private readonly HttpClient _http;
+    private readonly bool _ownsHttp;
+    private int _disposed;
+
+    /// <summary>Initializes a new SDK instance with its own HTTP transport or a caller-supplied <see cref="HttpClient"/>.</summary>
+    public OneNexusSdk(OneNexusSdkOptions? options = null)
+    {
+        options ??= new OneNexusSdkOptions();
+        ArgumentNullException.ThrowIfNull(options.Endpoints);
+        ArgumentNullException.ThrowIfNull(options.Context);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MaxRetries);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxRetryDelay, TimeSpan.Zero);
+        if (options.Timeout <= TimeSpan.Zero && options.Timeout != System.Threading.Timeout.InfiniteTimeSpan)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Timeout must be positive or Timeout.InfiniteTimeSpan.");
+        }
+
+        Endpoints = options.Endpoints;
+        Context = options.Context;
+        MaxRetries = options.MaxRetries;
+        MaxRetryDelay = options.MaxRetryDelay;
+        Timeout = options.Timeout;
+
+        if (options.HttpClient is not null)
+        {
+            _http = options.HttpClient;
+            _ownsHttp = false;
+        }
+        else
+        {
+            _http = new HttpClient(OneNexusSdkOptions.CreateDefaultHttpHandler())
+            {
+                Timeout = System.Threading.Timeout.InfiniteTimeSpan,
+            };
+            _ownsHttp = true;
+        }
+    }
+
+    /// <summary>The server-adjusted clock shared across all clients and credentials created from this SDK instance.</summary>
+    public ClientContext Context { get; }
+
+    /// <summary>The configured service endpoint overrides for this SDK instance.</summary>
+    public ServiceCatalog Endpoints { get; }
+
+    internal int MaxRetries { get; }
+
+    internal TimeSpan MaxRetryDelay { get; }
+
+    internal TimeSpan Timeout { get; }
+
+    /// <summary>Resolves a service endpoint from an explicit override, the configured catalog, or a default URI.</summary>
+    public Uri ResolveEndpoint(string serviceName, Uri? overrideEndpoint = null, Uri? defaultEndpoint = null, string? fallbackServiceName = null)
+    {
+        ThrowIfDisposed();
+        return ResolveServiceEndpoint(serviceName, overrideEndpoint, defaultEndpoint, fallbackServiceName, nameof(overrideEndpoint));
+    }
+
+    /// <summary>Wraps a static access token obtained outside the SDK.</summary>
+    public TokenGrantCredentials CreateTokenGrantCredentials(AccessToken accessToken)
+    {
+        ThrowIfDisposed();
+        return new TokenGrantCredentials(accessToken);
+    }
+
+    /// <summary>Wraps a token grant and optionally refreshes it through this SDK instance's HTTP transport.</summary>
+    public TokenGrantCredentials CreateTokenGrantCredentials(TokenGrant grant, OidcOptions? options = null) =>
+        new TokenGrantCredentials(this, grant, options);
+
+    /// <summary>Creates private-key JWT client credentials backed by this SDK instance's HTTP transport.</summary>
+    public PrivateKeyJwtCredentials CreatePrivateKeyJwtCredentials(OidcOptions options, SigningCredentials signing) =>
+        new PrivateKeyJwtCredentials(this, options, signing);
+
+    /// <summary>Creates workload identity file credentials backed by this SDK instance's HTTP transport.</summary>
+    public WorkloadIdentityFileCredentials CreateWorkloadIdentityCredentials(
+        OidcOptions? options = null,
+        string tokenPath = WorkloadIdentityFileCredentials.DefaultTokenPath) =>
+        new WorkloadIdentityFileCredentials(this, options, tokenPath);
+
+    /// <summary>Disposes the SDK-owned HTTP transport. An injected <see cref="HttpClient"/> remains caller-owned.</summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0 && _ownsHttp)
+        {
+            _http.Dispose();
+        }
+    }
+
+    internal void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+    internal Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        ThrowIfDisposed();
+        return _http.SendAsync(request, cancellationToken);
+    }
+
+    internal CancellationTokenSource? CreateTimeoutTokenSource(CancellationToken cancellationToken)
+    {
+        if (Timeout == System.Threading.Timeout.InfiniteTimeSpan)
+        {
+            return null;
+        }
+
+        CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(Timeout);
+        return cts;
+    }
+
+    internal Uri ResolveCasIssuer(Uri? issuer)
+    {
+        ThrowIfDisposed();
+        return issuer is not null
+            ? OidcClient.ValidateEndpoint(issuer, nameof(issuer))
+            : ResolveServiceEndpoint(CasServiceName, null, DefaultCasEndpoint);
+    }
+
+    internal Uri ResolveServiceEndpoint(
+        string serviceName,
+        Uri? baseUrl,
+        Uri? defaultEndpoint,
+        string? fallbackServiceName = null,
+        [CallerArgumentExpression(nameof(baseUrl))] string? paramName = null)
+    {
+        ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
+        if (baseUrl is not null)
+        {
+            return OidcClient.ValidateServiceEndpoint(baseUrl, paramName);
+        }
+        if (Endpoints.TryGetEndpoint(serviceName, out Uri? configured))
+        {
+            return configured;
+        }
+        if (fallbackServiceName is not null && Endpoints.TryGetEndpoint(fallbackServiceName, out configured))
+        {
+            return configured;
+        }
+        if (defaultEndpoint is not null)
+        {
+            return OidcClient.ValidateServiceEndpoint(defaultEndpoint, nameof(defaultEndpoint));
+        }
+
+        throw new InvalidOperationException($"No endpoint is configured for service '{serviceName}'.");
+    }
+}

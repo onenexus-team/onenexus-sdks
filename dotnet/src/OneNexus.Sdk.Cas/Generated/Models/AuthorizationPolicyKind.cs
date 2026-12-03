@@ -3,7 +3,7 @@ using System.Runtime.Serialization;
 using System;
 namespace OneNexus.Sdk.Cas.Models
 {
-    /// <summary>The catalogue that owns the newly published policy.</summary>
+    /// <summary>Whether the policy is tenant-managed or platform-managed.</summary>
     [global::System.CodeDom.Compiler.GeneratedCode("Kiota", "1.0.0")]
     public enum AuthorizationPolicyKind
     {

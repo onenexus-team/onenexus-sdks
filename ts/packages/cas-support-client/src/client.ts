@@ -1,5 +1,19 @@
-import { ClientBase, type ClientBaseConfig } from '@onenexus-team/sdk-core';
+import {
+    ClientBase,
+    type ClientBaseConfig,
+    type PlatformRequestOptions,
+} from '@onenexus-team/sdk-core';
 
+import {
+    type EvaluateAuthorizationRequest,
+    type EvaluateAuthorizationResponse,
+    mapEvaluateAuthorizationResponse,
+    toWireEvaluateAuthorizationRequest,
+} from './cedar-models.js';
+import {
+    createCasSupportGeneratedClient,
+    type CasSupportGeneratedClient,
+} from './generated/casSupportGeneratedClient.js';
 import type {
     AddTenantUserRequest,
     CreateTenantRequest,
@@ -11,8 +25,7 @@ import type {
     DescribeTenantRequest,
     DescribeTenantResponse,
     EmptyS3Request,
-    EvaluateAuthorizationRequest,
-    EvaluateAuthorizationResponse,
+    EvaluateAuthorizationResponse as GeneratedEvaluateAuthorizationResponse,
     ListS3AccountsResponse,
     ListTenantsRequest,
     ListTenantsResponse,
@@ -33,12 +46,7 @@ import type {
     UnsuspendTenantResponse,
     UnsuspendTenantUserRequest,
     UnsuspendTenantUserResponse,
-} from './generated/schemas/index.js';
-import { getCephS3 } from './generated/ceph-s3/ceph-s3.js';
-import { getSupportAccount } from './generated/support-account/support-account.js';
-import { getSupportAuthorization } from './generated/support-authorization/support-authorization.js';
-import { getTenant } from './generated/tenant/tenant.js';
-import type { PlatformMutatorOptions } from './mutator.js';
+} from './generated/public-models.js';
 
 /**
  * Shared empty request body for the parameterless S3 administration RPCs.
@@ -46,7 +54,7 @@ import type { PlatformMutatorOptions } from './mutator.js';
  */
 const EMPTY_S3_REQUEST: EmptyS3Request = {};
 
-const createIdempotencyHeaders = () => ({
+const createIdempotencyHeaders = (): Record<string, string> => ({
     'X-Nx1-Idempotency-Key': globalThis.crypto.randomUUID(),
 });
 
@@ -58,8 +66,9 @@ const createIdempotencyHeaders = () => ({
  * provides `Authorization` headers for every request. `issuer` for the
  * underlying credential is configured separately, on the credential itself.
  *
- * Retry settings (`retry.limit`, `retry.backoffLimitMs`) and credential refresh
- * leeway (`refreshLeewayMs`) are inherited from {@link ClientBaseConfig}.
+ * Retry settings (`retry.limit`, `retry.backoffLimitMs`), credential refresh
+ * leeway (`refreshLeewayMs`), and optional custom `fetch` / Kiota `middlewares`
+ * are inherited from {@link ClientBaseConfig}.
  */
 export type CasSupportClientConfig = ClientBaseConfig;
 
@@ -70,7 +79,7 @@ export type CasSupportClientConfig = ClientBaseConfig;
  * exported so future per-call overrides (custom headers, request-id, etc.)
  * can be added without changing every method signature.
  */
-export type CasSupportRequestOptions = Omit<PlatformMutatorOptions, 'http'>;
+export type CasSupportRequestOptions = PlatformRequestOptions;
 
 /**
  * Typed client for the Central Auth Service Support API `/support-api/*` RPC
@@ -81,17 +90,15 @@ export type CasSupportRequestOptions = Omit<PlatformMutatorOptions, 'http'>;
  * OpenAPI spec (`specs/cas-support/openapi.json`) and shares the same
  * transport, credential, and error primitives from `@onenexus-team/sdk-core`.
  *
- * Each method is a thin binding around an orval-generated function: the client
- * inherits {@link ClientBase}'s Ky transport, credentials, retry policy, and
- * client context, then passes the transport through to the mutator via the
- * second-argument options slot.
- * Construction is cheap; instantiate one per CAS deployment (typically once
- * per process), or per logical caller when an application needs to talk to CAS
- * under multiple identities.
+ * Each method is a thin binding around a Kiota-generated request builder: the
+ * client inherits {@link ClientBase}'s Kiota `FetchRequestAdapter`,
+ * credentials, retry/clock-skew middleware, and client context. Construction is
+ * cheap; instantiate one per CAS deployment (typically once per process), or
+ * per logical caller when an application needs to talk to CAS under multiple
+ * identities.
  *
- * Method names follow the OpenAPI operation IDs. The generated functions are
- * already RPC-shaped (for example `createTenant`), and these wrappers keep the
- * public surface flat while hiding internal transport options from consumers.
+ * Method names follow the OpenAPI operation IDs. These wrappers keep the public
+ * surface flat while hiding internal Kiota transport options from consumers.
  *
  * @example
  * ```ts
@@ -117,17 +124,11 @@ export type CasSupportRequestOptions = Omit<PlatformMutatorOptions, 'http'>;
  * ```
  */
 export class CasSupportClient extends ClientBase {
-    private readonly tenant: ReturnType<typeof getTenant>;
-    private readonly cephS3: ReturnType<typeof getCephS3>;
-    private readonly supportAuthorization: ReturnType<typeof getSupportAuthorization>;
-    private readonly supportAccount: ReturnType<typeof getSupportAccount>;
+    private readonly api: CasSupportGeneratedClient;
 
     constructor(config: CasSupportClientConfig) {
         super(config);
-        this.tenant = getTenant();
-        this.cephS3 = getCephS3();
-        this.supportAuthorization = getSupportAuthorization();
-        this.supportAccount = getSupportAccount();
+        this.api = createCasSupportGeneratedClient(this.adapter);
     }
 
     // -- Tenant management ---------------------------------------------------
@@ -141,7 +142,12 @@ export class CasSupportClient extends ClientBase {
         req: CreateTenantRequest,
         options?: CasSupportRequestOptions,
     ): Promise<CreateTenantResponse> =>
-        this.tenant.createTenant(req, createIdempotencyHeaders(), this.mutatorOptions(options));
+        this.required<CreateTenantResponse>(
+            this.api.supportApi.createTenant.post(
+                req,
+                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            ),
+        );
 
     /**
      * Look up a tenant by Guid PK.
@@ -152,7 +158,9 @@ export class CasSupportClient extends ClientBase {
         req: DescribeTenantRequest,
         options?: CasSupportRequestOptions,
     ): Promise<DescribeTenantResponse> =>
-        this.tenant.describeTenant(req, this.mutatorOptions(options));
+        this.required<DescribeTenantResponse>(
+            this.api.supportApi.describeTenant.post(req, this.requestConfig(options)),
+        );
 
     /**
      * Page across all tenants known to CAS. Platform-admin / support surface — there is no tenant
@@ -172,7 +180,10 @@ export class CasSupportClient extends ClientBase {
     listTenants = (
         req: ListTenantsRequest,
         options?: CasSupportRequestOptions,
-    ): Promise<ListTenantsResponse> => this.tenant.listTenants(req, this.mutatorOptions(options));
+    ): Promise<ListTenantsResponse> =>
+        this.required<ListTenantsResponse>(
+            this.api.supportApi.listTenants.post(req, this.requestConfig(options)),
+        );
 
     /**
      * Page across the users belonging to a specific tenant. Platform-admin / support surface — the
@@ -200,7 +211,9 @@ export class CasSupportClient extends ClientBase {
         req: ListTenantUsersRequest,
         options?: CasSupportRequestOptions,
     ): Promise<ListTenantUsersResponse> =>
-        this.tenant.listTenantUsers(req, this.mutatorOptions(options));
+        this.required<ListTenantUsersResponse>(
+            this.api.supportApi.listTenantUsers.post(req, this.requestConfig(options)),
+        );
 
     /**
      * Searches users across all tenants by name, email, or a complete user id.
@@ -214,7 +227,10 @@ export class CasSupportClient extends ClientBase {
     searchUsers = (
         req: SearchUsersRequest,
         options?: CasSupportRequestOptions,
-    ): Promise<SearchUsersResponse> => this.tenant.searchUsers(req, this.mutatorOptions(options));
+    ): Promise<SearchUsersResponse> =>
+        this.required<SearchUsersResponse>(
+            this.api.supportApi.searchUsers.post(req, this.requestConfig(options)),
+        );
 
     /**
      * Add a roleless user to an existing active tenant. Role grants are separate authorization-
@@ -232,7 +248,12 @@ export class CasSupportClient extends ClientBase {
         req: AddTenantUserRequest,
         options?: CasSupportRequestOptions,
     ): Promise<CreateUserResponse> =>
-        this.tenant.addTenantUser(req, createIdempotencyHeaders(), this.mutatorOptions(options));
+        this.required<CreateUserResponse>(
+            this.api.supportApi.addTenantUser.post(
+                req,
+                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            ),
+        );
 
     /**
      * Re-sends the invitation email for an existing pending user.
@@ -243,7 +264,12 @@ export class CasSupportClient extends ClientBase {
         req: ResendInvitationRequest,
         options?: CasSupportRequestOptions,
     ): Promise<ResendInvitationResponse> =>
-        this.tenant.resendInvitation(req, createIdempotencyHeaders(), this.mutatorOptions(options));
+        this.required<ResendInvitationResponse>(
+            this.api.supportApi.resendInvitation.post(
+                req,
+                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            ),
+        );
 
     /**
      * Suspends a tenant, preventing normal sign-in and onboarding traffic.
@@ -254,7 +280,12 @@ export class CasSupportClient extends ClientBase {
         req: SuspendTenantRequest,
         options?: CasSupportRequestOptions,
     ): Promise<SuspendTenantResponse> =>
-        this.tenant.suspendTenant(req, createIdempotencyHeaders(), this.mutatorOptions(options));
+        this.required<SuspendTenantResponse>(
+            this.api.supportApi.suspendTenant.post(
+                req,
+                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            ),
+        );
 
     /**
      * Re-activates a suspended tenant.
@@ -265,7 +296,12 @@ export class CasSupportClient extends ClientBase {
         req: UnsuspendTenantRequest,
         options?: CasSupportRequestOptions,
     ): Promise<UnsuspendTenantResponse> =>
-        this.tenant.unsuspendTenant(req, createIdempotencyHeaders(), this.mutatorOptions(options));
+        this.required<UnsuspendTenantResponse>(
+            this.api.supportApi.unsuspendTenant.post(
+                req,
+                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            ),
+        );
 
     /**
      * Suspends an active user while retaining their role assignments.
@@ -281,10 +317,11 @@ export class CasSupportClient extends ClientBase {
         req: SuspendTenantUserRequest,
         options?: CasSupportRequestOptions,
     ): Promise<SuspendTenantUserResponse> =>
-        this.tenant.suspendTenantUser(
-            req,
-            createIdempotencyHeaders(),
-            this.mutatorOptions(options),
+        this.required<SuspendTenantUserResponse>(
+            this.api.supportApi.suspendTenantUser.post(
+                req,
+                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            ),
         );
 
     /**
@@ -299,10 +336,11 @@ export class CasSupportClient extends ClientBase {
         req: UnsuspendTenantUserRequest,
         options?: CasSupportRequestOptions,
     ): Promise<UnsuspendTenantUserResponse> =>
-        this.tenant.unsuspendTenantUser(
-            req,
-            createIdempotencyHeaders(),
-            this.mutatorOptions(options),
+        this.required<UnsuspendTenantUserResponse>(
+            this.api.supportApi.unsuspendTenantUser.post(
+                req,
+                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            ),
         );
 
     /**
@@ -321,9 +359,10 @@ export class CasSupportClient extends ClientBase {
         req: RemoveTenantUserRequest,
         options?: CasSupportRequestOptions,
     ): Promise<void> =>
-        this.tenant
-            .removeTenantUser(req, createIdempotencyHeaders(), this.mutatorOptions(options))
-            .then(() => undefined);
+        this.api.supportApi.removeTenantUser.post(
+            req,
+            this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+        );
 
     // -- Accounts ------------------------------------------------------------
 
@@ -338,7 +377,9 @@ export class CasSupportClient extends ClientBase {
         req: DescribeAccountRequest,
         options?: CasSupportRequestOptions,
     ): Promise<DescribeAccountResponse> =>
-        this.supportAccount.describeAccount(req, this.mutatorOptions(options));
+        this.required<DescribeAccountResponse>(
+            this.api.supportApi.describeAccount.post(req, this.requestConfig(options)),
+        );
 
     /**
      * Deletes a person's account by the id {@link describeAccount} returned, once none of its users
@@ -349,9 +390,10 @@ export class CasSupportClient extends ClientBase {
      * @see POST /support-api/DeleteAccount
      */
     deleteAccount = (req: DeleteAccountRequest, options?: CasSupportRequestOptions): Promise<void> =>
-        this.supportAccount
-            .deleteAccount(req, createIdempotencyHeaders(), this.mutatorOptions(options))
-            .then(() => undefined);
+        this.api.supportApi.deleteAccount.post(
+            req,
+            this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+        );
 
     // -- Authorization diagnostics -----------------------------------------
 
@@ -361,11 +403,18 @@ export class CasSupportClient extends ClientBase {
      *
      * @see POST /support-api/EvaluateAuthorization
      */
-    evaluateAuthorization = (
+    evaluateAuthorization = async (
         req: EvaluateAuthorizationRequest,
         options?: CasSupportRequestOptions,
     ): Promise<EvaluateAuthorizationResponse> =>
-        this.supportAuthorization.evaluateAuthorization(req, this.mutatorOptions(options));
+        mapEvaluateAuthorizationResponse(
+            await this.required<GeneratedEvaluateAuthorizationResponse>(
+                this.api.supportApi.evaluateAuthorization.post(
+                    toWireEvaluateAuthorizationRequest(req),
+                    this.requestConfig(options),
+                ),
+            ),
+        );
 
     // -- Ceph S3 administration ---------------------------------------------
 
@@ -375,7 +424,12 @@ export class CasSupportClient extends ClientBase {
      * @see POST /support-api/GetS3DefaultAccount
      */
     getS3DefaultAccount = (options?: CasSupportRequestOptions): Promise<S3DefaultAccountResponse> =>
-        this.cephS3.getS3DefaultAccount(EMPTY_S3_REQUEST, this.mutatorOptions(options));
+        this.required<S3DefaultAccountResponse>(
+            this.api.supportApi.getS3DefaultAccount.post(
+                EMPTY_S3_REQUEST,
+                this.requestConfig(options),
+            ),
+        );
 
     /**
      * Provision the first-party default S3 account and its account-root user. Idempotent on the
@@ -387,10 +441,11 @@ export class CasSupportClient extends ClientBase {
     provisionS3DefaultAccount = (
         options?: CasSupportRequestOptions,
     ): Promise<ProvisionS3DefaultAccountResponse> =>
-        this.cephS3.provisionS3DefaultAccount(
-            EMPTY_S3_REQUEST,
-            createIdempotencyHeaders(),
-            this.mutatorOptions(options),
+        this.required<ProvisionS3DefaultAccountResponse>(
+            this.api.supportApi.provisionS3DefaultAccount.post(
+                EMPTY_S3_REQUEST,
+                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            ),
         );
 
     /**
@@ -399,5 +454,7 @@ export class CasSupportClient extends ClientBase {
      * @see POST /support-api/ListS3Accounts
      */
     listS3Accounts = (options?: CasSupportRequestOptions): Promise<ListS3AccountsResponse> =>
-        this.cephS3.listS3Accounts(EMPTY_S3_REQUEST, this.mutatorOptions(options));
+        this.required<ListS3AccountsResponse>(
+            this.api.supportApi.listS3Accounts.post(EMPTY_S3_REQUEST, this.requestConfig(options)),
+        );
 }

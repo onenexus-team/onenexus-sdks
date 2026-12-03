@@ -1,7 +1,9 @@
+# Strict required/non-nullable fields applied by scripts/strict-kiota-models.cs
+# (track microsoft/kiota#3911 and microsoft/kiota#3492 for native generator support).
 from __future__ import annotations
 import datetime
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from kiota_abstractions.serialization import Parsable, ParseNode, SerializationWriter
 from typing import Any, Optional, TYPE_CHECKING, Union
 
@@ -9,25 +11,25 @@ if TYPE_CHECKING:
     from .authorization_policy_kind import AuthorizationPolicyKind
     from .authorization_policy_lifecycle_status import AuthorizationPolicyLifecycleStatus
 
-@dataclass
+@dataclass(kw_only=True)
 class AuthorizationPolicySummary(Parsable):
     """
     Tenant-scoped authorization policy summary.
     """
     # Optimistic concurrency token for policy content changes.
-    content_state_token: Optional[str] = None
+    content_state_token: str
     # Human-readable policy description.
-    description: Optional[str] = None
+    description: str
     # SHA-256 hash of the canonically normalized policy document.
-    document_hash: Optional[str] = None
+    document_hash: str
     # The catalogue that owns this policy.
-    kind: Optional[AuthorizationPolicyKind] = None
+    kind: AuthorizationPolicyKind
     # Immutable machine-readable policy name.
-    name: Optional[str] = None
+    name: str
     # UTC instant of the latest successful publication, when present.
     published_at_utc: Optional[datetime.datetime] = None
     # Current policy lifecycle state.
-    status: Optional[AuthorizationPolicyLifecycleStatus] = None
+    status: AuthorizationPolicyLifecycleStatus
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> AuthorizationPolicySummary:
@@ -38,7 +40,13 @@ class AuthorizationPolicySummary(Parsable):
         """
         if parse_node is None:
             raise TypeError("parse_node cannot be null.")
-        return AuthorizationPolicySummary()
+        instance = AuthorizationPolicySummary.__new__(AuthorizationPolicySummary)
+        for _f in fields(AuthorizationPolicySummary):
+            if _f.default is not MISSING:
+                setattr(instance, _f.name, _f.default)
+            elif _f.default_factory is not MISSING:
+                setattr(instance, _f.name, _f.default_factory())
+        return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:
         """

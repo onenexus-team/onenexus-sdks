@@ -21,6 +21,7 @@ timezone-aware `datetime`).
 
 - Python >= 3.11
 - [`uv`](https://docs.astral.sh/uv/)
+- .NET 11 SDK (pinned in `global.json`; only needed for regenerating clients via `scripts/generate-python-clients.sh`, which runs the pinned Kiota tool and `scripts/strict-kiota-models.cs`)
 
 ## Commands
 
@@ -33,20 +34,17 @@ uv run pytest                 # run the test suite
 uv run mypy packages          # type-check (strict)
 uv run ruff check .           # lint
 bash ../scripts/build-python-wheels.sh --version 0.0.5  # build release wheels for a given version
+```
 
-# regenerate the CAS client from the OpenAPI spec
-dotnet tool restore
-dotnet tool run kiota generate \
-	--language python \
-	--class-name CasGeneratedClient \
-	--namespace-name onenexus_cas_client.generated \
-	--openapi ../specs/cas/openapi.json \
-	--output packages/cas-client/src/onenexus_cas_client/generated \
-	--clean-output \
-	--exclude-backward-compatible \
-	--additional-data false \
-	--structured-mime-types application/json \
-	--log-level none
+Regenerate the CAS client from the repository root (runs Kiota plus
+[`scripts/strict-kiota-models.cs`](../scripts/strict-kiota-models.cs)
+`--language python` to enforce OpenAPI `required` and non-nullable fields on
+the generated dataclasses; track `microsoft/kiota#3911` and
+`microsoft/kiota#3492` for native upstream support):
+
+```sh
+source scripts/dev-env.sh
+bash scripts/generate-python-clients.sh
 ```
 
 Without `uv`:
