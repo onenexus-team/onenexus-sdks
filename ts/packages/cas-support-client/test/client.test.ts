@@ -491,6 +491,24 @@ describe('CasSupportClient', () => {
             expect(result.status).toBe('Active');
         });
 
+        it('resetTenantSignInPolicy POSTs the tenant ID with a key and resolves on 204', async () => {
+            let observedBody: unknown;
+            let observedKey: string | null = null;
+            server.use(
+                http.post(`${BASE_URL}/support-api/ResetTenantSignInPolicy`, async ({ request }) => {
+                    observedKey = request.headers.get('x-nx1-idempotency-key');
+                    observedBody = await request.json();
+                    return new HttpResponse(null, { status: 204 });
+                }),
+            );
+
+            const support = new CasSupportClient({ baseUrl: BASE_URL, credentials: staticCreds() });
+            await expect(support.resetTenantSignInPolicy({ tenantId: TENANT_ID })).resolves.toBeUndefined();
+
+            expect(observedBody).toEqual({ tenantId: TENANT_ID });
+            expect(observedKey).toMatch(/^[a-zA-Z0-9_.-]{16,128}$/);
+        });
+
         it('evaluateAuthorization serializes plain JSON context (including getValue and quoted keys) and preserves Object.prototype attribute names', async () => {
             let observedBody: unknown;
             const wireEntities = [

@@ -33,7 +33,7 @@ class ConfirmChangeRequestBuilder(BaseRequestBuilder):
     
     async def post(self,body: ConfirmChangeRequest, request_configuration: Optional[RequestConfiguration[QueryParameters]] = None) -> None:
         """
-        Send exactly one of `passkeyAnswer`, the browser's answer to thechange's passkey request from one of the caller's own passkeys, made onCAS's or the console's page; and `code`, from `SendChangeCode`.A wrong passkey answer ends the change, and so do five wrong codes. Thechange is made exactly as it was asked for, after every check is madeagain, and only once.
+        Send exactly one of `passkeyAnswer`, the browser's answer to thechange's passkey request from one of the caller's own passkeys, made onCAS's or the console's page; and `code`, from `SendChangeCode`.A wrong passkey answer ends the change, and so do five wrong codes. Thechange is made exactly as it was asked for, after every check is madeagain, and only once. A change that came back with `continueAt` isconfirmed there, not here.
         param body: Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code.
         param request_configuration: Configuration for the request such as headers, query parameters, and middleware options.
         Returns: None
@@ -60,7 +60,7 @@ class ConfirmChangeRequestBuilder(BaseRequestBuilder):
     
     def to_post_request_information(self,body: ConfirmChangeRequest, request_configuration: Optional[RequestConfiguration[QueryParameters]] = None) -> RequestInformation:
         """
-        Send exactly one of `passkeyAnswer`, the browser's answer to thechange's passkey request from one of the caller's own passkeys, made onCAS's or the console's page; and `code`, from `SendChangeCode`.A wrong passkey answer ends the change, and so do five wrong codes. Thechange is made exactly as it was asked for, after every check is madeagain, and only once.
+        Send exactly one of `passkeyAnswer`, the browser's answer to thechange's passkey request from one of the caller's own passkeys, made onCAS's or the console's page; and `code`, from `SendChangeCode`.A wrong passkey answer ends the change, and so do five wrong codes. Thechange is made exactly as it was asked for, after every check is madeagain, and only once. A change that came back with `continueAt` isconfirmed there, not here.
         param body: Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code.
         param request_configuration: Configuration for the request such as headers, query parameters, and middleware options.
         Returns: RequestInformation

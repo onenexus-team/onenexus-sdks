@@ -6,13 +6,19 @@ import { AddServiceClientKeyRequestBuilderRequestsMetadata, type AddServiceClien
 // @ts-ignore
 import { AddTenantOwnerRequestBuilderRequestsMetadata, type AddTenantOwnerRequestBuilder } from './addTenantOwner/index.js';
 // @ts-ignore
+import { ApproveDirectoryLinkRequestBuilderRequestsMetadata, type ApproveDirectoryLinkRequestBuilder } from './approveDirectoryLink/index.js';
+// @ts-ignore
 import { AssignRoleRequestBuilderRequestsMetadata, type AssignRoleRequestBuilder } from './assignRole/index.js';
 // @ts-ignore
 import { AssumeS3RoleRequestBuilderRequestsMetadata, type AssumeS3RoleRequestBuilder } from './assumeS3Role/index.js';
 // @ts-ignore
 import { AttachPolicyToRoleRequestBuilderRequestsMetadata, type AttachPolicyToRoleRequestBuilder } from './attachPolicyToRole/index.js';
 // @ts-ignore
+import { ClearDirectoryPinRequestBuilderRequestsMetadata, type ClearDirectoryPinRequestBuilder } from './clearDirectoryPin/index.js';
+// @ts-ignore
 import { ConfirmChangeRequestBuilderRequestsMetadata, type ConfirmChangeRequestBuilder } from './confirmChange/index.js';
+// @ts-ignore
+import { ConnectTenantDirectoryRequestBuilderRequestsMetadata, type ConnectTenantDirectoryRequestBuilder } from './connectTenantDirectory/index.js';
 // @ts-ignore
 import { CreateRoleRequestBuilderRequestsMetadata, type CreateRoleRequestBuilder } from './createRole/index.js';
 // @ts-ignore
@@ -29,6 +35,8 @@ import { DetachPolicyFromRoleRequestBuilderRequestsMetadata, type DetachPolicyFr
 import { DisableServiceClientRequestBuilderRequestsMetadata, type DisableServiceClientRequestBuilder } from './disableServiceClient/index.js';
 // @ts-ignore
 import { GetPolicyRequestBuilderRequestsMetadata, type GetPolicyRequestBuilder } from './getPolicy/index.js';
+// @ts-ignore
+import { ListDirectoryLinksRequestBuilderRequestsMetadata, type ListDirectoryLinksRequestBuilder } from './listDirectoryLinks/index.js';
 // @ts-ignore
 import { ListMyTenantsRequestBuilderRequestsMetadata, type ListMyTenantsRequestBuilder } from './listMyTenants/index.js';
 // @ts-ignore
@@ -50,6 +58,8 @@ import { ListUsersRequestBuilderRequestsMetadata, type ListUsersRequestBuilder }
 // @ts-ignore
 import { PublishPolicyRequestBuilderRequestsMetadata, type PublishPolicyRequestBuilder } from './publishPolicy/index.js';
 // @ts-ignore
+import { RejectDirectoryLinkRequestBuilderRequestsMetadata, type RejectDirectoryLinkRequestBuilder } from './rejectDirectoryLink/index.js';
+// @ts-ignore
 import { RemoveRoleAssignmentRequestBuilderRequestsMetadata, type RemoveRoleAssignmentRequestBuilder } from './removeRoleAssignment/index.js';
 // @ts-ignore
 import { RemoveServiceClientKeyRequestBuilderRequestsMetadata, type RemoveServiceClientKeyRequestBuilder } from './removeServiceClientKey/index.js';
@@ -61,6 +71,8 @@ import { RemoveUserRequestBuilderRequestsMetadata, type RemoveUserRequestBuilder
 import { ResendUserInvitationRequestBuilderRequestsMetadata, type ResendUserInvitationRequestBuilder } from './resendUserInvitation/index.js';
 // @ts-ignore
 import { SendChangeCodeRequestBuilderRequestsMetadata, type SendChangeCodeRequestBuilder } from './sendChangeCode/index.js';
+// @ts-ignore
+import { SetSignInRuleRequestBuilderRequestsMetadata, type SetSignInRuleRequestBuilder } from './setSignInRule/index.js';
 // @ts-ignore
 import { SuspendUserRequestBuilderRequestsMetadata, type SuspendUserRequestBuilder } from './suspendUser/index.js';
 // @ts-ignore
@@ -85,6 +97,10 @@ export interface ApiRequestBuilder extends BaseRequestBuilder<ApiRequestBuilder>
      */
     get addTenantOwner(): AddTenantOwnerRequestBuilder;
     /**
+     * The ApproveDirectoryLink property
+     */
+    get approveDirectoryLink(): ApproveDirectoryLinkRequestBuilder;
+    /**
      * The AssignRole property
      */
     get assignRole(): AssignRoleRequestBuilder;
@@ -97,9 +113,17 @@ export interface ApiRequestBuilder extends BaseRequestBuilder<ApiRequestBuilder>
      */
     get attachPolicyToRole(): AttachPolicyToRoleRequestBuilder;
     /**
+     * The ClearDirectoryPin property
+     */
+    get clearDirectoryPin(): ClearDirectoryPinRequestBuilder;
+    /**
      * The ConfirmChange property
      */
     get confirmChange(): ConfirmChangeRequestBuilder;
+    /**
+     * The ConnectTenantDirectory property
+     */
+    get connectTenantDirectory(): ConnectTenantDirectoryRequestBuilder;
     /**
      * The CreateRole property
      */
@@ -132,6 +156,10 @@ export interface ApiRequestBuilder extends BaseRequestBuilder<ApiRequestBuilder>
      * The GetPolicy property
      */
     get getPolicy(): GetPolicyRequestBuilder;
+    /**
+     * The ListDirectoryLinks property
+     */
+    get listDirectoryLinks(): ListDirectoryLinksRequestBuilder;
     /**
      * The ListMyTenants property
      */
@@ -173,6 +201,10 @@ export interface ApiRequestBuilder extends BaseRequestBuilder<ApiRequestBuilder>
      */
     get publishPolicy(): PublishPolicyRequestBuilder;
     /**
+     * The RejectDirectoryLink property
+     */
+    get rejectDirectoryLink(): RejectDirectoryLinkRequestBuilder;
+    /**
      * The RemoveRoleAssignment property
      */
     get removeRoleAssignment(): RemoveRoleAssignmentRequestBuilder;
@@ -196,6 +228,10 @@ export interface ApiRequestBuilder extends BaseRequestBuilder<ApiRequestBuilder>
      * The SendChangeCode property
      */
     get sendChangeCode(): SendChangeCodeRequestBuilder;
+    /**
+     * The SetSignInRule property
+     */
+    get setSignInRule(): SetSignInRuleRequestBuilder;
     /**
      * The SuspendUser property
      */
@@ -227,6 +263,9 @@ export const ApiRequestBuilderNavigationMetadata: Record<Exclude<keyof ApiReques
     addTenantOwner: {
         requestsMetadata: AddTenantOwnerRequestBuilderRequestsMetadata,
     },
+    approveDirectoryLink: {
+        requestsMetadata: ApproveDirectoryLinkRequestBuilderRequestsMetadata,
+    },
     assignRole: {
         requestsMetadata: AssignRoleRequestBuilderRequestsMetadata,
     },
@@ -236,8 +275,14 @@ export const ApiRequestBuilderNavigationMetadata: Record<Exclude<keyof ApiReques
     attachPolicyToRole: {
         requestsMetadata: AttachPolicyToRoleRequestBuilderRequestsMetadata,
     },
+    clearDirectoryPin: {
+        requestsMetadata: ClearDirectoryPinRequestBuilderRequestsMetadata,
+    },
     confirmChange: {
         requestsMetadata: ConfirmChangeRequestBuilderRequestsMetadata,
+    },
+    connectTenantDirectory: {
+        requestsMetadata: ConnectTenantDirectoryRequestBuilderRequestsMetadata,
     },
     createRole: {
         requestsMetadata: CreateRoleRequestBuilderRequestsMetadata,
@@ -262,6 +307,9 @@ export const ApiRequestBuilderNavigationMetadata: Record<Exclude<keyof ApiReques
     },
     getPolicy: {
         requestsMetadata: GetPolicyRequestBuilderRequestsMetadata,
+    },
+    listDirectoryLinks: {
+        requestsMetadata: ListDirectoryLinksRequestBuilderRequestsMetadata,
     },
     listMyTenants: {
         requestsMetadata: ListMyTenantsRequestBuilderRequestsMetadata,
@@ -293,6 +341,9 @@ export const ApiRequestBuilderNavigationMetadata: Record<Exclude<keyof ApiReques
     publishPolicy: {
         requestsMetadata: PublishPolicyRequestBuilderRequestsMetadata,
     },
+    rejectDirectoryLink: {
+        requestsMetadata: RejectDirectoryLinkRequestBuilderRequestsMetadata,
+    },
     removeRoleAssignment: {
         requestsMetadata: RemoveRoleAssignmentRequestBuilderRequestsMetadata,
     },
@@ -310,6 +361,9 @@ export const ApiRequestBuilderNavigationMetadata: Record<Exclude<keyof ApiReques
     },
     sendChangeCode: {
         requestsMetadata: SendChangeCodeRequestBuilderRequestsMetadata,
+    },
+    setSignInRule: {
+        requestsMetadata: SetSignInRuleRequestBuilderRequestsMetadata,
     },
     suspendUser: {
         requestsMetadata: SuspendUserRequestBuilderRequestsMetadata,

@@ -15,6 +15,7 @@ using OneNexus.Sdk.Cas.Support.SupportApi.ListTenants;
 using OneNexus.Sdk.Cas.Support.SupportApi.ProvisionS3DefaultAccount;
 using OneNexus.Sdk.Cas.Support.SupportApi.RemoveTenantUser;
 using OneNexus.Sdk.Cas.Support.SupportApi.ResendInvitation;
+using OneNexus.Sdk.Cas.Support.SupportApi.ResetTenantSignInPolicy;
 using OneNexus.Sdk.Cas.Support.SupportApi.SearchUsers;
 using OneNexus.Sdk.Cas.Support.SupportApi.SuspendTenant;
 using OneNexus.Sdk.Cas.Support.SupportApi.SuspendTenantUser;
@@ -96,6 +97,11 @@ namespace OneNexus.Sdk.Cas.Support.SupportApi
         public global::OneNexus.Sdk.Cas.Support.SupportApi.ResendInvitation.ResendInvitationRequestBuilder ResendInvitation
         {
             get => new global::OneNexus.Sdk.Cas.Support.SupportApi.ResendInvitation.ResendInvitationRequestBuilder(PathParameters, RequestAdapter);
+        }
+        /// <summary>The ResetTenantSignInPolicy property</summary>
+        public global::OneNexus.Sdk.Cas.Support.SupportApi.ResetTenantSignInPolicy.ResetTenantSignInPolicyRequestBuilder ResetTenantSignInPolicy
+        {
+            get => new global::OneNexus.Sdk.Cas.Support.SupportApi.ResetTenantSignInPolicy.ResetTenantSignInPolicyRequestBuilder(PathParameters, RequestAdapter);
         }
         /// <summary>The SearchUsers property</summary>
         public global::OneNexus.Sdk.Cas.Support.SupportApi.SearchUsers.SearchUsersRequestBuilder SearchUsers

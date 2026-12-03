@@ -382,4 +382,74 @@ public sealed class CasClient
     /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
     public Task ConfirmChangeAsync(ConfirmChangeRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
         _api.Api.ConfirmChange.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken);
+
+    /// <summary>Asks to connect, require or replace the caller's tenant's Google or Microsoft directory; the caller confirms it at <c>ContinueAt</c>.</summary>
+    public Task<ChangeConfirmationResponse> ConnectTenantDirectoryAsync(ConnectTenantDirectoryRequest request, CancellationToken cancellationToken = default) =>
+        ConnectTenantDirectoryAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Asks to connect, require or replace the caller's tenant's Google or Microsoft directory; the caller confirms it at <c>ContinueAt</c>.</summary>
+    /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
+    public Task<ChangeConfirmationResponse> ConnectTenantDirectoryAsync(ConnectTenantDirectoryRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.Api.ConnectTenantDirectory.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
+
+    /// <summary>Asks to set the caller's tenant back to "any method"; the caller confirms it at <c>ContinueAt</c> through the directory.</summary>
+    public Task<ChangeConfirmationResponse> SetSignInRuleAsync(SetSignInRuleRequest request, CancellationToken cancellationToken = default) =>
+        SetSignInRuleAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Asks to set the caller's tenant back to "any method"; the caller confirms it at <c>ContinueAt</c> through the directory.</summary>
+    /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
+    public Task<ChangeConfirmationResponse> SetSignInRuleAsync(SetSignInRuleRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.Api.SetSignInRule.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
+
+    /// <summary>Lists the caller's tenant's sign-in rule, its directory, and a page of its live users with their directory identities.</summary>
+    public Task<ListDirectoryLinksResponse> ListDirectoryLinksAsync(ListDirectoryLinksRequest? request = null, CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.Api.ListDirectoryLinks.PostAsync(request ?? new ListDirectoryLinksRequest(), cancellationToken: cancellationToken));
+
+    /// <summary>Lists every live user of the caller's tenant with their directory identity, following cursors through all pages.</summary>
+    /// <remarks>
+    /// Pages hold up to 200 items. <c>Limit</c>, <c>After</c> and <c>Before</c> are ignored, and <paramref name="request"/> is not modified.
+    /// The tenant's rule and directory are on each page of <see cref="ListDirectoryLinksAsync"/>, not here.
+    /// </remarks>
+    public IAsyncEnumerable<DirectoryLink> ListAllDirectoryLinksAsync(ListDirectoryLinksRequest? request = null, CancellationToken cancellationToken = default) =>
+        Paging.ByCursorAsync(request ?? new ListDirectoryLinksRequest(), ListDirectoryLinksRequest.CreateFromDiscriminatorValue,
+            static (page, after) =>
+            {
+                page.Limit = MaxPageSize;
+                page.Before = null;
+                page.After = after;
+            },
+            ListDirectoryLinksAsync, static page => page.Items, static page => page.After, cancellationToken);
+
+    /// <summary>Asks to approve a directory identity waiting on a user of the caller's tenant; nothing changes until the caller confirms it.</summary>
+    public Task<ChangeConfirmationResponse> ApproveDirectoryLinkAsync(DirectoryLinkRequest request, CancellationToken cancellationToken = default) =>
+        ApproveDirectoryLinkAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Asks to approve a directory identity waiting on a user of the caller's tenant; nothing changes until the caller confirms it.</summary>
+    /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
+    public Task<ChangeConfirmationResponse> ApproveDirectoryLinkAsync(DirectoryLinkRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.Api.ApproveDirectoryLink.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
+
+    /// <summary>Asks to reject a directory identity waiting on a user of the caller's tenant; nothing changes until the caller confirms it.</summary>
+    public Task<ChangeConfirmationResponse> RejectDirectoryLinkAsync(DirectoryLinkRequest request, CancellationToken cancellationToken = default) =>
+        RejectDirectoryLinkAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Asks to reject a directory identity waiting on a user of the caller's tenant; nothing changes until the caller confirms it.</summary>
+    /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
+    public Task<ChangeConfirmationResponse> RejectDirectoryLinkAsync(DirectoryLinkRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.Api.RejectDirectoryLink.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
+
+    /// <summary>Asks to clear the directory identity pinned on a user of the caller's tenant; nothing changes until the caller confirms it.</summary>
+    public Task<ChangeConfirmationResponse> ClearDirectoryPinAsync(DirectoryLinkRequest request, CancellationToken cancellationToken = default) =>
+        ClearDirectoryPinAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Asks to clear the directory identity pinned on a user of the caller's tenant; nothing changes until the caller confirms it.</summary>
+    /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
+    public Task<ChangeConfirmationResponse> ClearDirectoryPinAsync(DirectoryLinkRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.Api.ClearDirectoryPin.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
 }

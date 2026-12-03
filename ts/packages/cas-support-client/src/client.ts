@@ -35,6 +35,7 @@ import type {
     RemoveTenantUserRequest,
     ResendInvitationRequest,
     ResendInvitationResponse,
+    ResetTenantSignInPolicyRequest,
     S3DefaultAccountResponse,
     SearchUsersRequest,
     SearchUsersResponse,
@@ -301,6 +302,26 @@ export class CasSupportClient extends ClientBase {
                 req,
                 this.requestConfig(options, { headers: createIdempotencyHeaders() }),
             ),
+        );
+
+    /**
+     * Sets a tenant's sign-in rule back to "any method" and disconnects its directory, for a
+     * tenant whose owners can no longer sign in through it.
+     *
+     * Every directory identity pinned or waiting on the tenant's users is cleared, and its owners'
+     * open changes end. Every owner is emailed. This lowers the tenant's protection, so confirm the
+     * request through a second channel first. A repeat succeeds and emails the owners again; an
+     * unknown tenant is a 404 (`NotFoundError`). Automatic retries reuse the same idempotency key.
+     *
+     * @see POST /support-api/ResetTenantSignInPolicy
+     */
+    resetTenantSignInPolicy = (
+        req: ResetTenantSignInPolicyRequest,
+        options?: CasSupportRequestOptions,
+    ): Promise<void> =>
+        this.api.supportApi.resetTenantSignInPolicy.post(
+            req,
+            this.requestConfig(options, { headers: createIdempotencyHeaders() }),
         );
 
     /**

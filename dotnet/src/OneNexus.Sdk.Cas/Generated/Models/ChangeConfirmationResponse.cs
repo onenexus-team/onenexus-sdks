@@ -17,6 +17,14 @@ namespace OneNexus.Sdk.Cas.Models
     {
         /// <summary>The changeId property</summary>
         public Guid ChangeId { get; set; }
+        /// <summary>Set for a change that ends at Google or Microsoft, and for every changein a tenant whose rule is its directory: CAS&apos;s page for the change. Theconsole sends the whole page there with a `returnUrl` on its ownaddress, and does not confirm the change itself.</summary>
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
+#nullable enable
+        public string? ContinueAt { get; set; }
+#nullable restore
+#else
+        public string ContinueAt { get; set; }
+#endif
         /// <summary>The change as a question in the caller&apos;s language, such as &quot;Make Bob Tran (bob@alice-labs.com) an owner of alice-labs?&quot;.</summary>
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
 #nullable enable
@@ -54,6 +62,7 @@ namespace OneNexus.Sdk.Cas.Models
             return new Dictionary<string, Action<IParseNode>>
             {
                 { "changeId", n => { if (n.GetGuidValue() is { } v) ChangeId = v; } },
+                { "continueAt", n => { ContinueAt = n.GetStringValue(); } },
                 { "description", n => { if (n.GetStringValue() is { } v) Description = v; } },
                 { "expiresAt", n => { if (n.GetDateTimeOffsetValue() is { } v) ExpiresAt = v; } },
                 { "passkeyRequest", n => { PasskeyRequest = n.GetObjectValue<global::OneNexus.Sdk.Cas.Models.JsonElement>(global::OneNexus.Sdk.Cas.Models.JsonElement.CreateFromDiscriminatorValue); } },
@@ -67,6 +76,7 @@ namespace OneNexus.Sdk.Cas.Models
         {
             if(ReferenceEquals(writer, null)) throw new ArgumentNullException(nameof(writer));
             writer.WriteGuidValue("changeId", ChangeId);
+            writer.WriteStringValue("continueAt", ContinueAt);
             writer.WriteStringValue("description", Description);
             writer.WriteDateTimeOffsetValue("expiresAt", ExpiresAt);
             writer.WriteObjectValue<global::OneNexus.Sdk.Cas.Models.JsonElement>("passkeyRequest", PasskeyRequest);

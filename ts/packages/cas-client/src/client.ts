@@ -21,6 +21,7 @@ import type {
     AuthorizationRelationshipRemovedResponse,
     ChangeConfirmationResponse as GeneratedChangeConfirmationResponse,
     ConfirmChangeRequest as GeneratedConfirmChangeRequest,
+    ConnectTenantDirectoryRequest,
     CreateAuthorizationRoleRequest,
     CreateAuthorizationRoleResponse,
     CreateServiceClientRequest,
@@ -32,12 +33,15 @@ import type {
     DeletePolicyRequest,
     DeletePolicyResponse,
     DetachPolicyFromRoleRequest,
+    DirectoryLinkRequest,
     DisableServiceClientRequest,
     DisableServiceClientResponse,
     GetPolicyRequest,
     GetPolicyResponse as GeneratedGetPolicyResponse,
     ListAuthorizationRolesRequest,
     ListAuthorizationRolesResponse,
+    ListDirectoryLinksRequest,
+    ListDirectoryLinksResponse,
     ListMyTenantsResponse,
     ListPoliciesRequest,
     ListPoliciesResponse,
@@ -58,6 +62,7 @@ import type {
     RemoveUserRequest,
     ResendUserInvitationRequest,
     SendChangeCodeRequest,
+    SetSignInRuleRequest,
     SuspendUserRequest,
     SuspendUserResponse,
     TenantOwnerChangeRequest,
@@ -365,7 +370,8 @@ export class CasClient extends ClientBase {
      * as `PublicKeyCredential.toJSON()` gives it, and `code`, from {@link CasClient.sendChangeCode}.
      * The request carries nothing about the change itself, so CAS makes exactly the change that
      * was asked for. A proof that does not confirm it is refused (403); a wrong passkey answer, or
-     * the fifth wrong code, ends the change, which is then not found (404).
+     * the fifth wrong code, ends the change, which is then not found (404). A change that came
+     * back with `continueAt` is confirmed on that page, not here (409).
      *
      * @see POST /api/ConfirmChange
      */
@@ -383,6 +389,139 @@ export class CasClient extends ClientBase {
             this.requestConfig(options, { headers: createIdempotencyHeaders() }),
         );
     };
+
+    // -- Company directory -----------------------------------------------------
+
+    /**
+     * Asks to connect a Google or Microsoft directory to the caller's tenant, to require it, or
+     * to replace it.
+     *
+     * The caller must be an active owner of a tenant whose rule is "any method". `Connect` and
+     * `ConnectAndRequire` need a tenant with no directory, `Replace` one with a directory, whose
+     * pins it clears, and `Require` the connected directory's provider; otherwise CAS refuses
+     * (409). The change comes back with `continueAt`: send the whole page there, with a
+     * `returnUrl` on your own address. CAS confirms it there and ends with a sign-in at the
+     * provider, which names the directory and pins the caller's identity.
+     *
+     * @see POST /api/ConnectTenantDirectory
+     */
+    connectTenantDirectory = async (
+        req: ConnectTenantDirectoryRequest,
+        options?: CasRequestOptions,
+    ): Promise<ChangeConfirmationResponse> =>
+        mapChangeConfirmationResponse(
+            await this.required<GeneratedChangeConfirmationResponse>(
+                this.api.api.connectTenantDirectory.post(
+                    req,
+                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                ),
+            ),
+        );
+
+    /**
+     * Asks to set the caller's tenant back to "any method".
+     *
+     * Only `Any`, and only from a tenant whose rule is its directory; a tenant on "any method"
+     * already is refused (409). The directory stays connected and its pins stay. The change comes
+     * back with `continueAt`, where the caller confirms it by signing in through the directory.
+     *
+     * @see POST /api/SetSignInRule
+     */
+    setSignInRule = async (
+        req: SetSignInRuleRequest,
+        options?: CasRequestOptions,
+    ): Promise<ChangeConfirmationResponse> =>
+        mapChangeConfirmationResponse(
+            await this.required<GeneratedChangeConfirmationResponse>(
+                this.api.api.setSignInRule.post(
+                    req,
+                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                ),
+            ),
+        );
+
+    /**
+     * Lists the caller's tenant's sign-in rule, its directory, and a page of its live users with
+     * their directory identities: pinned, waiting for an owner, or none yet.
+     *
+     * Owner only. It changes nothing, so it needs no confirmation. Send one returned cursor at a
+     * time.
+     *
+     * @see POST /api/ListDirectoryLinks
+     */
+    listDirectoryLinks = (
+        req: ListDirectoryLinksRequest = {},
+        options?: CasRequestOptions,
+    ): Promise<ListDirectoryLinksResponse> =>
+        this.required<ListDirectoryLinksResponse>(
+            this.api.api.listDirectoryLinks.post(req, this.requestConfig(options)),
+        );
+
+    /**
+     * Asks to approve a directory identity waiting on a user of the caller's tenant.
+     *
+     * Name the `identity` as {@link CasClient.listDirectoryLinks} returned it; a user with no such
+     * identity waiting is not found (404). For an invited user whose account does not sign in
+     * yet, approving also confirms the account and activates the user. Confirm the returned change
+     * like an owner change, or at `continueAt` when it is set.
+     *
+     * @see POST /api/ApproveDirectoryLink
+     */
+    approveDirectoryLink = async (
+        req: DirectoryLinkRequest,
+        options?: CasRequestOptions,
+    ): Promise<ChangeConfirmationResponse> =>
+        mapChangeConfirmationResponse(
+            await this.required<GeneratedChangeConfirmationResponse>(
+                this.api.api.approveDirectoryLink.post(
+                    req,
+                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                ),
+            ),
+        );
+
+    /**
+     * Asks to reject a directory identity waiting on a user of the caller's tenant.
+     *
+     * A user with no such identity waiting is not found (404). The user's next sign-in through
+     * the directory asks again.
+     *
+     * @see POST /api/RejectDirectoryLink
+     */
+    rejectDirectoryLink = async (
+        req: DirectoryLinkRequest,
+        options?: CasRequestOptions,
+    ): Promise<ChangeConfirmationResponse> =>
+        mapChangeConfirmationResponse(
+            await this.required<GeneratedChangeConfirmationResponse>(
+                this.api.api.rejectDirectoryLink.post(
+                    req,
+                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                ),
+            ),
+        );
+
+    /**
+     * Asks to clear the directory identity pinned on a user of the caller's tenant, for example
+     * once the person has a new account in the directory.
+     *
+     * A user whose pin is not `identity` is not found (404). The user's next sign-in through the
+     * directory pins again, under the same rule.
+     *
+     * @see POST /api/ClearDirectoryPin
+     */
+    clearDirectoryPin = async (
+        req: DirectoryLinkRequest,
+        options?: CasRequestOptions,
+    ): Promise<ChangeConfirmationResponse> =>
+        mapChangeConfirmationResponse(
+            await this.required<GeneratedChangeConfirmationResponse>(
+                this.api.api.clearDirectoryPin.post(
+                    req,
+                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                ),
+            ),
+        );
 
     // -- Tenant S3 -----------------------------------------------------------
 

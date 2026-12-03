@@ -3,7 +3,7 @@ using System.Runtime.Serialization;
 using System;
 namespace OneNexus.Sdk.Cas.Models
 {
-    /// <summary>Whether this is the tenant root user or an ordinary member.</summary>
+    /// <summary>Distinguishes a tenant&apos;s owners from its ordinary members. Only thetenant&apos;s owner page changes it.</summary>
     [global::System.CodeDom.Compiler.GeneratedCode("Kiota", "1.0.0")]
     public enum UserKind
     {

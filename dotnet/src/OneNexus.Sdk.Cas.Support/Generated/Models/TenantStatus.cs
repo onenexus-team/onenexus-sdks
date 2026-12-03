@@ -3,7 +3,7 @@ using System.Runtime.Serialization;
 using System;
 namespace OneNexus.Sdk.Cas.Support.Models
 {
-    /// <summary>Lifecycle status.</summary>
+    /// <summary>The current status after the operation.</summary>
     [global::System.CodeDom.Compiler.GeneratedCode("Kiota", "1.0.0")]
     public enum TenantStatus
     {

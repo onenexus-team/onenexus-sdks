@@ -135,6 +135,15 @@ public sealed class CasSupportClient
         ServiceTransport.RequiredAsync(
             _api.SupportApi.UnsuspendTenant.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
 
+    /// <summary>Sets a tenant's sign-in rule back to "any method" and disconnects its directory, clearing every pin and emailing every owner.</summary>
+    public Task ResetTenantSignInPolicyAsync(ResetTenantSignInPolicyRequest request, CancellationToken cancellationToken = default) =>
+        ResetTenantSignInPolicyAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Sets a tenant's sign-in rule back to "any method" and disconnects its directory, clearing every pin and emailing every owner.</summary>
+    /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
+    public Task ResetTenantSignInPolicyAsync(ResetTenantSignInPolicyRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+        _api.SupportApi.ResetTenantSignInPolicy.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken);
+
     /// <summary>Suspends an active user.</summary>
     public Task<SuspendTenantUserResponse> SuspendTenantUserAsync(SuspendTenantUserRequest request, CancellationToken cancellationToken = default) =>
         SuspendTenantUserAsync(request, idempotencyKey: null, cancellationToken);

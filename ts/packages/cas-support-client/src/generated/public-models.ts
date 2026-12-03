@@ -45,6 +45,7 @@ export type {
     RemoveTenantUserRequest,
     ResendInvitationRequest,
     ResendInvitationResponse,
+    ResetTenantSignInPolicyRequest,
     S3AccessKey,
     S3Account,
     S3DefaultAccountResponse,

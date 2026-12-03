@@ -28,6 +28,8 @@ import { RemoveTenantUserRequestBuilderRequestsMetadata, type RemoveTenantUserRe
 // @ts-ignore
 import { ResendInvitationRequestBuilderRequestsMetadata, type ResendInvitationRequestBuilder } from './resendInvitation/index.js';
 // @ts-ignore
+import { ResetTenantSignInPolicyRequestBuilderRequestsMetadata, type ResetTenantSignInPolicyRequestBuilder } from './resetTenantSignInPolicy/index.js';
+// @ts-ignore
 import { SearchUsersRequestBuilderRequestsMetadata, type SearchUsersRequestBuilder } from './searchUsers/index.js';
 // @ts-ignore
 import { SuspendTenantRequestBuilderRequestsMetadata, type SuspendTenantRequestBuilder } from './suspendTenant/index.js';
@@ -97,6 +99,10 @@ export interface SupportApiRequestBuilder extends BaseRequestBuilder<SupportApiR
      */
     get resendInvitation(): ResendInvitationRequestBuilder;
     /**
+     * The ResetTenantSignInPolicy property
+     */
+    get resetTenantSignInPolicy(): ResetTenantSignInPolicyRequestBuilder;
+    /**
      * The SearchUsers property
      */
     get searchUsers(): SearchUsersRequestBuilder;
@@ -163,6 +169,9 @@ export const SupportApiRequestBuilderNavigationMetadata: Record<Exclude<keyof Su
     },
     resendInvitation: {
         requestsMetadata: ResendInvitationRequestBuilderRequestsMetadata,
+    },
+    resetTenantSignInPolicy: {
+        requestsMetadata: ResetTenantSignInPolicyRequestBuilderRequestsMetadata,
     },
     searchUsers: {
         requestsMetadata: SearchUsersRequestBuilderRequestsMetadata,

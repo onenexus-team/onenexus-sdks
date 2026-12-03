@@ -20,12 +20,16 @@ from onenexus_cas_client import (
     AttachPolicyToRoleRequest,
     CasClient,
     ConfirmChangeRequest,
+    ConnectTenantDirectoryRequest,
     CreateAuthorizationRoleRequest,
     CreateServiceClientRequest,
     DeleteAuthorizationRoleRequest,
     DeletePolicyRequest,
     DetachPolicyFromRoleRequest,
+    DirectoryIntent,
+    DirectoryLinkRequest,
     GetPolicyRequest,
+    ListDirectoryLinksRequest,
     ListPoliciesRequest,
     ListPolicyAttachmentsRequest,
     ListRoleAssignmentsRequest,
@@ -37,6 +41,8 @@ from onenexus_cas_client import (
     RemoveUserRequest,
     ResendUserInvitationRequest,
     SendChangeCodeRequest,
+    SetSignInRuleRequest,
+    SignInPolicy,
     SuspendUserRequest,
     SuspendUserResponse,
     TenantOwnerChangeRequest,
@@ -304,6 +310,93 @@ async def test_owner_change_methods_route_through_kiota() -> None:
         ("/api/SendChangeCode", {"changeId": str(change_id)}),
         ("/api/ConfirmChange", {"changeId": str(change_id), "code": "035790"}),
     ]
+
+
+async def test_company_directory_methods_route_through_kiota() -> None:
+    captured: list[tuple[str, object, str | None]] = []
+    user_id = UUID("0193fabc-1234-7def-abcd-1234567890b1")
+    change_id = UUID("0193fabc-1234-7def-abcd-1234567890b0")
+    identity = f"microsoft:3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01:{user_id}"
+    continue_at = f"https://auth.test/t/confirm-change/{change_id}"
+    change = {
+        "changeId": str(change_id),
+        "description": "Connect a Microsoft directory to Acme?",
+        "expiresAt": "2026-12-03T10:10:00Z",
+        "passkeyRequest": None,
+        "continueAt": continue_at,
+    }
+    links = {
+        "signInRule": "Directory",
+        "directory": {
+            "provider": "microsoft",
+            "id": "3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01",
+            "name": "acme.example",
+        },
+        "items": [
+            {
+                "userId": str(user_id),
+                "displayName": "Bob Tran",
+                "email": "bob@acme.example",
+                "kind": "Member",
+                "status": "Active",
+                "identity": identity,
+                "directoryAddress": "bob@acme.example",
+                "pinnedAt": "2026-12-03T09:00:00Z",
+            }
+        ],
+        "after": "cursor-2",
+        "before": None,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(
+            (
+                request.url.path,
+                json.loads(request.content),
+                request.headers.get("X-Nx1-Idempotency-Key"),
+            )
+        )
+        if request.url.path == "/api/ListDirectoryLinks":
+            return httpx.Response(200, json=links)
+        return httpx.Response(200, json=change)
+
+    link = DirectoryLinkRequest(user_id=user_id, identity=identity)
+    async with _client(httpx.MockTransport(handler)) as cas:
+        changes = [
+            await cas.connect_tenant_directory(
+                ConnectTenantDirectoryRequest(
+                    provider="microsoft", intent=DirectoryIntent.ConnectAndRequire
+                )
+            ),
+            await cas.set_sign_in_rule(SetSignInRuleRequest(rule=SignInPolicy.Any)),
+            await cas.approve_directory_link(link),
+            await cas.reject_directory_link(link),
+            await cas.clear_directory_pin(link),
+        ]
+        listed = await cas.list_directory_links(ListDirectoryLinksRequest(limit=50))
+
+    assert [c.continue_at for c in changes] == [continue_at] * 5
+    assert listed.sign_in_rule == SignInPolicy.Directory
+    assert listed.directory is not None
+    assert listed.directory.id == "3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01"
+    assert [(i.user_id, i.identity, i.pinned_at) for i in listed.items] == [
+        (user_id, identity, datetime(2026, 12, 3, 9, 0, tzinfo=UTC))
+    ]
+    assert listed.after == "cursor-2"
+    link_body = {"identity": identity, "userId": str(user_id)}
+    assert [(path, body) for path, body, _ in captured] == [
+        ("/api/ConnectTenantDirectory", {"intent": "ConnectAndRequire", "provider": "microsoft"}),
+        ("/api/SetSignInRule", {"rule": "Any"}),
+        ("/api/ApproveDirectoryLink", link_body),
+        ("/api/RejectDirectoryLink", link_body),
+        ("/api/ClearDirectoryPin", link_body),
+        ("/api/ListDirectoryLinks", {"limit": 50}),
+    ]
+    # Every change carries its own key; the read carries none.
+    keys = [key for _, _, key in captured]
+    assert all(key is not None and IDEMPOTENCY_KEY_PATTERN.match(key) for key in keys[:5])
+    assert len(set(keys[:5])) == 5
+    assert keys[5] is None
 
 
 @pytest.mark.parametrize("operation", ["SuspendUser", "UnsuspendUser"])

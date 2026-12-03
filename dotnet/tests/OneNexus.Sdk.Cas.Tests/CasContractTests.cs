@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net.Http;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
@@ -33,13 +34,12 @@ public sealed class CasContractTests
     [DynamicData(nameof(PagedOperations))]
     public async Task ListAllFollowsEveryCursor(string path, string method, int limit)
     {
-        var item = WireTests.MinimalPagedItemJson("cas", path);
         var bodies = new List<JsonNode>();
         using var http = new HttpClient(new TestHandler(async (request, ct) =>
         {
             Assert.AreEqual(new Uri(WireTests.Origin, path), request.RequestUri);
             bodies.Add(JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!);
-            return TestHandler.Json(bodies.Count == 1 ? $$"""{"items":[{{item}},{{item}}],"after":"next"}""" : $$"""{"items":[{{item}}]}""");
+            return TestHandler.Json(bodies.Count == 1 ? Page(path, items: 2, after: "next") : Page(path, items: 1, after: null));
         }));
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
         CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
@@ -48,5 +48,17 @@ public sealed class CasContractTests
         Assert.AreEqual(limit, (int)bodies[0]["limit"]!);
         Assert.IsNull(bodies[0]["after"]);
         Assert.AreEqual("next", (string?)bodies[1]["after"]);
+    }
+
+    // A page keeps the response's other required fields, such as ListDirectoryLinks' signInRule.
+    private static string Page(string path, int items, string? after)
+    {
+        JsonObject page = JsonNode.Parse(WireTests.MinimalResponseJson("cas", path))!.AsObject();
+        page["items"] = new JsonArray(Enumerable.Range(0, items).Select(_ => JsonNode.Parse(WireTests.MinimalPagedItemJson("cas", path))).ToArray());
+        if (after is not null)
+        {
+            page["after"] = after;
+        }
+        return page.ToJsonString();
     }
 }

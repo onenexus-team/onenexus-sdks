@@ -312,6 +312,10 @@ export interface ChangeConfirmationResponse extends Parsable {
      */
     changeId: Guid;
     /**
+     * Set for a change that ends at Google or Microsoft, and for every changein a tenant whose rule is its directory: CAS's page for the change. Theconsole sends the whole page there with a `returnUrl` on its ownaddress, and does not confirm the change itself.
+     */
+    continueAt?: string | null;
+    /**
      * The change as a question in the caller's language, such as "Make Bob Tran (bob@alice-labs.com) an owner of alice-labs?".
      */
     description: string;
@@ -340,6 +344,19 @@ export interface ConfirmChangeRequest extends Parsable {
      * The passkeyAnswer property
      */
     passkeyAnswer?: JsonElement | null;
+}
+/**
+ * Request body for `POST /api/ConnectTenantDirectory`.
+ */
+export interface ConnectTenantDirectoryRequest extends Parsable {
+    /**
+     * How `ConnectTenantDirectory` connects the directory.
+     */
+    intent: DirectoryIntent;
+    /**
+     * `google` or `microsoft`. For DirectoryIntent.Require, the connected directory's.
+     */
+    provider: string;
 }
 /**
  * Creates a new instance of the appropriate class based on discriminator value
@@ -532,6 +549,15 @@ export function createConfirmChangeRequestFromDiscriminatorValue(parseNode: Pars
 /**
  * Creates a new instance of the appropriate class based on discriminator value
  * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {ConnectTenantDirectoryRequest}
+ */
+// @ts-ignore
+export function createConnectTenantDirectoryRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoConnectTenantDirectoryRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
  * @returns {CreateAuthorizationRoleRequest}
  */
 // @ts-ignore
@@ -631,6 +657,24 @@ export function createDetachPolicyFromRoleRequestFromDiscriminatorValue(parseNod
 /**
  * Creates a new instance of the appropriate class based on discriminator value
  * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {DirectoryLink}
+ */
+// @ts-ignore
+export function createDirectoryLinkFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoDirectoryLink;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {DirectoryLinkRequest}
+ */
+// @ts-ignore
+export function createDirectoryLinkRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoDirectoryLinkRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
  * @returns {DisableServiceClientRequest}
  */
 // @ts-ignore
@@ -708,6 +752,24 @@ export function createListAuthorizationRolesRequestFromDiscriminatorValue(parseN
 // @ts-ignore
 export function createListAuthorizationRolesResponseFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
     return deserializeIntoListAuthorizationRolesResponse;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {ListDirectoryLinksRequest}
+ */
+// @ts-ignore
+export function createListDirectoryLinksRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoListDirectoryLinksRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {ListDirectoryLinksResponse}
+ */
+// @ts-ignore
+export function createListDirectoryLinksResponseFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoListDirectoryLinksResponse;
 }
 /**
  * Creates a new instance of the appropriate class based on discriminator value
@@ -977,6 +1039,15 @@ export interface CreateServiceClientResponse extends Parsable {
 /**
  * Creates a new instance of the appropriate class based on discriminator value
  * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {SetSignInRuleRequest}
+ */
+// @ts-ignore
+export function createSetSignInRuleRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoSetSignInRuleRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
  * @returns {SuspendUserRequest}
  */
 // @ts-ignore
@@ -991,6 +1062,15 @@ export function createSuspendUserRequestFromDiscriminatorValue(parseNode: ParseN
 // @ts-ignore
 export function createSuspendUserResponseFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
     return deserializeIntoSuspendUserResponse;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {TenantDirectory}
+ */
+// @ts-ignore
+export function createTenantDirectoryFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoTenantDirectory;
 }
 /**
  * Creates a new instance of the appropriate class based on discriminator value
@@ -1397,6 +1477,7 @@ export function deserializeIntoAuthorizationRoleAssignment(authorizationRoleAssi
 export function deserializeIntoChangeConfirmationResponse(changeConfirmationResponse: Partial<ChangeConfirmationResponse> | undefined = {}) : Record<string, (node: ParseNode) => void> {
     return {
         "changeId": n => { changeConfirmationResponse.changeId = n.getGuidValue(); },
+        "continueAt": n => { changeConfirmationResponse.continueAt = n.getStringValue(); },
         "description": n => { changeConfirmationResponse.description = n.getStringValue(); },
         "expiresAt": n => { changeConfirmationResponse.expiresAt = n.getDateValue(); },
         "passkeyRequest": n => { changeConfirmationResponse.passkeyRequest = n.getObjectValue<JsonElement>(createJsonElementFromDiscriminatorValue); },
@@ -1413,6 +1494,18 @@ export function deserializeIntoConfirmChangeRequest(confirmChangeRequest: Partia
         "changeId": n => { confirmChangeRequest.changeId = n.getGuidValue(); },
         "code": n => { confirmChangeRequest.code = n.getStringValue(); },
         "passkeyAnswer": n => { confirmChangeRequest.passkeyAnswer = n.getObjectValue<JsonElement>(createJsonElementFromDiscriminatorValue); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param ConnectTenantDirectoryRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoConnectTenantDirectoryRequest(connectTenantDirectoryRequest: Partial<ConnectTenantDirectoryRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "intent": n => { connectTenantDirectoryRequest.intent = n.getEnumValue<DirectoryIntent>(DirectoryIntentObject); },
+        "provider": n => { connectTenantDirectoryRequest.provider = n.getStringValue(); },
     }
 }
 /**
@@ -1546,6 +1639,36 @@ export function deserializeIntoDetachPolicyFromRoleRequest(detachPolicyFromRoleR
 }
 /**
  * The deserialization information for the current model
+ * @param DirectoryLink The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoDirectoryLink(directoryLink: Partial<DirectoryLink> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "directoryAddress": n => { directoryLink.directoryAddress = n.getStringValue(); },
+        "displayName": n => { directoryLink.displayName = n.getStringValue(); },
+        "email": n => { directoryLink.email = n.getStringValue(); },
+        "identity": n => { directoryLink.identity = n.getStringValue(); },
+        "kind": n => { directoryLink.kind = n.getEnumValue<UserKind>(UserKindObject); },
+        "pinnedAt": n => { directoryLink.pinnedAt = n.getDateValue(); },
+        "status": n => { directoryLink.status = n.getEnumValue<UserLifecycleState>(UserLifecycleStateObject); },
+        "userId": n => { directoryLink.userId = n.getGuidValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param DirectoryLinkRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoDirectoryLinkRequest(directoryLinkRequest: Partial<DirectoryLinkRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "identity": n => { directoryLinkRequest.identity = n.getStringValue(); },
+        "userId": n => { directoryLinkRequest.userId = n.getGuidValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
  * @param DisableServiceClientRequest The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -1639,6 +1762,34 @@ export function deserializeIntoListAuthorizationRolesRequest(listAuthorizationRo
 export function deserializeIntoListAuthorizationRolesResponse(listAuthorizationRolesResponse: Partial<ListAuthorizationRolesResponse> | undefined = {}) : Record<string, (node: ParseNode) => void> {
     return {
         "items": n => { listAuthorizationRolesResponse.items = n.getCollectionOfObjectValues<AuthorizationRole>(createAuthorizationRoleFromDiscriminatorValue); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param ListDirectoryLinksRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoListDirectoryLinksRequest(listDirectoryLinksRequest: Partial<ListDirectoryLinksRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "after": n => { listDirectoryLinksRequest.after = n.getStringValue(); },
+        "before": n => { listDirectoryLinksRequest.before = n.getStringValue(); },
+        "limit": n => { listDirectoryLinksRequest.limit = n.getNumberValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param ListDirectoryLinksResponse The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoListDirectoryLinksResponse(listDirectoryLinksResponse: Partial<ListDirectoryLinksResponse> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "after": n => { listDirectoryLinksResponse.after = n.getStringValue(); },
+        "before": n => { listDirectoryLinksResponse.before = n.getStringValue(); },
+        "directory": n => { listDirectoryLinksResponse.directory = n.getObjectValue<TenantDirectory>(createTenantDirectoryFromDiscriminatorValue); },
+        "items": n => { listDirectoryLinksResponse.items = n.getCollectionOfObjectValues<DirectoryLink>(createDirectoryLinkFromDiscriminatorValue); },
+        "signInRule": n => { listDirectoryLinksResponse.signInRule = n.getEnumValue<SignInPolicy>(SignInPolicyObject); },
     }
 }
 /**
@@ -1991,6 +2142,17 @@ export function deserializeIntoServiceClientKey(serviceClientKey: Partial<Servic
 }
 /**
  * The deserialization information for the current model
+ * @param SetSignInRuleRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoSetSignInRuleRequest(setSignInRuleRequest: Partial<SetSignInRuleRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "rule": n => { setSignInRuleRequest.rule = n.getEnumValue<SignInPolicy>(SignInPolicyObject); },
+    }
+}
+/**
+ * The deserialization information for the current model
  * @param SuspendUserRequest The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -2010,6 +2172,19 @@ export function deserializeIntoSuspendUserResponse(suspendUserResponse: Partial<
     return {
         "status": n => { suspendUserResponse.status = n.getEnumValue<UserLifecycleState>(UserLifecycleStateObject); },
         "userId": n => { suspendUserResponse.userId = n.getGuidValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param TenantDirectory The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoTenantDirectory(tenantDirectory: Partial<TenantDirectory> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "id": n => { tenantDirectory.id = n.getStringValue(); },
+        "name": n => { tenantDirectory.name = n.getStringValue(); },
+        "provider": n => { tenantDirectory.provider = n.getStringValue(); },
     }
 }
 /**
@@ -2198,6 +2373,57 @@ export interface DetachPolicyFromRoleRequest extends Parsable {
      */
     roleUri: string;
 }
+export type DirectoryIntent = (typeof DirectoryIntentObject)[keyof typeof DirectoryIntentObject];
+/**
+ * A user's directory identity in the tenant.
+ */
+export interface DirectoryLink extends Parsable {
+    /**
+     * The address the directory gave; `null` when it gave none.
+     */
+    directoryAddress?: string | null;
+    /**
+     * The displayName property
+     */
+    displayName: string;
+    /**
+     * The user's OneNexus address.
+     */
+    email: string;
+    /**
+     * The identity, to name in an approval, a rejection or a clearing; `null` until the user first passes the door.
+     */
+    identity?: string | null;
+    /**
+     * Distinguishes a tenant's owners from its ordinary members. Only thetenant's owner page changes it.
+     */
+    kind: UserKind;
+    /**
+     * When an owner or a matching address approved it; `null` while it waits for an owner, or with no identity.
+     */
+    pinnedAt?: Date | null;
+    /**
+     * Explicit lifecycle state of a OneNexusUser, replacing thead hoc "no marker at all means pending" inference that the old`Invitation*` columns required.
+     */
+    status: UserLifecycleState;
+    /**
+     * The userId property
+     */
+    userId: Guid;
+}
+/**
+ * Request body for `POST /api/ApproveDirectoryLink`, `RejectDirectoryLink` and `ClearDirectoryPin`.
+ */
+export interface DirectoryLinkRequest extends Parsable {
+    /**
+     * The identity as `ListDirectoryLinks` returned it.
+     */
+    identity: string;
+    /**
+     * The userId property
+     */
+    userId: Guid;
+}
 /**
  * Request body for `DisableServiceClient`.
  */
@@ -2267,6 +2493,48 @@ export interface ListAuthorizationRolesResponse extends Parsable {
      * Roles in the caller's tenant, ordered by name.
      */
     items: AuthorizationRole[];
+}
+/**
+ * Request body for `POST /api/ListDirectoryLinks`.
+ */
+export interface ListDirectoryLinksRequest extends Parsable {
+    /**
+     * Forward cursor returned by the preceding response. Mutually exclusive with string? ListDirectoryLinksRequest.Before.
+     */
+    after?: string | null;
+    /**
+     * Backward cursor returned by the preceding response. Mutually exclusive with string? ListDirectoryLinksRequest.After.
+     */
+    before?: string | null;
+    /**
+     * The limit property
+     */
+    limit?: number | string;
+}
+/**
+ * Response body for `POST /api/ListDirectoryLinks`.
+ */
+export interface ListDirectoryLinksResponse extends Parsable {
+    /**
+     * The after property
+     */
+    after?: string | null;
+    /**
+     * The before property
+     */
+    before?: string | null;
+    /**
+     * The directory property
+     */
+    directory?: TenantDirectory | null;
+    /**
+     * The tenant's live users with their directory identities, ordered by user id.
+     */
+    items: DirectoryLink[];
+    /**
+     * The tenant's sign-in rule (federated-sign-in.md, "The company's rule is enforced at the tenant's door").
+     */
+    signInRule: SignInPolicy;
 }
 /**
  * Request body for `POST /api/ListMyTenants`.
@@ -2886,6 +3154,7 @@ export function serializeAuthorizationRoleAssignment(writer: SerializationWriter
 export function serializeChangeConfirmationResponse(writer: SerializationWriter, changeConfirmationResponse: Partial<ChangeConfirmationResponse> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
     if (!changeConfirmationResponse || isSerializingDerivedType) { return; }
     writer.writeGuidValue("changeId", changeConfirmationResponse.changeId);
+    writer.writeStringValue("continueAt", changeConfirmationResponse.continueAt);
     writer.writeStringValue("description", changeConfirmationResponse.description);
     writer.writeDateValue("expiresAt", changeConfirmationResponse.expiresAt);
     writer.writeObjectValue<JsonElement>("passkeyRequest", changeConfirmationResponse.passkeyRequest, serializeJsonElement);
@@ -2902,6 +3171,18 @@ export function serializeConfirmChangeRequest(writer: SerializationWriter, confi
     writer.writeGuidValue("changeId", confirmChangeRequest.changeId);
     writer.writeStringValue("code", confirmChangeRequest.code);
     writer.writeObjectValue<JsonElement>("passkeyAnswer", confirmChangeRequest.passkeyAnswer, serializeJsonElement);
+}
+/**
+ * Serializes information the current object
+ * @param ConnectTenantDirectoryRequest The instance to serialize from.
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeConnectTenantDirectoryRequest(writer: SerializationWriter, connectTenantDirectoryRequest: Partial<ConnectTenantDirectoryRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!connectTenantDirectoryRequest || isSerializingDerivedType) { return; }
+    writer.writeEnumValue<DirectoryIntent>("intent", connectTenantDirectoryRequest.intent);
+    writer.writeStringValue("provider", connectTenantDirectoryRequest.provider);
 }
 /**
  * Serializes information the current object
@@ -3034,6 +3315,36 @@ export function serializeDetachPolicyFromRoleRequest(writer: SerializationWriter
 }
 /**
  * Serializes information the current object
+ * @param DirectoryLink The instance to serialize from.
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeDirectoryLink(writer: SerializationWriter, directoryLink: Partial<DirectoryLink> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!directoryLink || isSerializingDerivedType) { return; }
+    writer.writeStringValue("directoryAddress", directoryLink.directoryAddress);
+    writer.writeStringValue("displayName", directoryLink.displayName);
+    writer.writeStringValue("email", directoryLink.email);
+    writer.writeStringValue("identity", directoryLink.identity);
+    writer.writeEnumValue<UserKind>("kind", directoryLink.kind);
+    writer.writeDateValue("pinnedAt", directoryLink.pinnedAt);
+    writer.writeEnumValue<UserLifecycleState>("status", directoryLink.status);
+    writer.writeGuidValue("userId", directoryLink.userId);
+}
+/**
+ * Serializes information the current object
+ * @param DirectoryLinkRequest The instance to serialize from.
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeDirectoryLinkRequest(writer: SerializationWriter, directoryLinkRequest: Partial<DirectoryLinkRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!directoryLinkRequest || isSerializingDerivedType) { return; }
+    writer.writeStringValue("identity", directoryLinkRequest.identity);
+    writer.writeGuidValue("userId", directoryLinkRequest.userId);
+}
+/**
+ * Serializes information the current object
  * @param DisableServiceClientRequest The instance to serialize from.
  * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
  * @param writer Serialization writer to use to serialize this model
@@ -3129,6 +3440,34 @@ export function serializeListAuthorizationRolesRequest(writer: SerializationWrit
 export function serializeListAuthorizationRolesResponse(writer: SerializationWriter, listAuthorizationRolesResponse: Partial<ListAuthorizationRolesResponse> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
     if (!listAuthorizationRolesResponse || isSerializingDerivedType) { return; }
     writer.writeCollectionOfObjectValues<AuthorizationRole>("items", listAuthorizationRolesResponse.items, serializeAuthorizationRole);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param ListDirectoryLinksRequest The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeListDirectoryLinksRequest(writer: SerializationWriter, listDirectoryLinksRequest: Partial<ListDirectoryLinksRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!listDirectoryLinksRequest || isSerializingDerivedType) { return; }
+    writer.writeStringValue("after", listDirectoryLinksRequest.after);
+    writer.writeStringValue("before", listDirectoryLinksRequest.before);
+    writer.writeNumberValue("limit", listDirectoryLinksRequest.limit);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param ListDirectoryLinksResponse The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeListDirectoryLinksResponse(writer: SerializationWriter, listDirectoryLinksResponse: Partial<ListDirectoryLinksResponse> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!listDirectoryLinksResponse || isSerializingDerivedType) { return; }
+    writer.writeStringValue("after", listDirectoryLinksResponse.after);
+    writer.writeStringValue("before", listDirectoryLinksResponse.before);
+    writer.writeObjectValue<TenantDirectory>("directory", listDirectoryLinksResponse.directory, serializeTenantDirectory);
+    writer.writeCollectionOfObjectValues<DirectoryLink>("items", listDirectoryLinksResponse.items, serializeDirectoryLink);
+    writer.writeEnumValue<SignInPolicy>("signInRule", listDirectoryLinksResponse.signInRule);
 }
 /**
  * Serializes information the current object
@@ -3482,6 +3821,17 @@ export function serializeServiceClientKey(writer: SerializationWriter, serviceCl
 /**
  * Serializes information the current object
  * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param SetSignInRuleRequest The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeSetSignInRuleRequest(writer: SerializationWriter, setSignInRuleRequest: Partial<SetSignInRuleRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!setSignInRuleRequest || isSerializingDerivedType) { return; }
+    writer.writeEnumValue<SignInPolicy>("rule", setSignInRuleRequest.rule);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
  * @param SuspendUserRequest The instance to serialize from.
  * @param writer Serialization writer to use to serialize this model
  */
@@ -3501,6 +3851,19 @@ export function serializeSuspendUserResponse(writer: SerializationWriter, suspen
     if (!suspendUserResponse || isSerializingDerivedType) { return; }
     writer.writeEnumValue<UserLifecycleState>("status", suspendUserResponse.status);
     writer.writeGuidValue("userId", suspendUserResponse.userId);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param TenantDirectory The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeTenantDirectory(writer: SerializationWriter, tenantDirectory: Partial<TenantDirectory> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!tenantDirectory || isSerializingDerivedType) { return; }
+    writer.writeStringValue("id", tenantDirectory.id);
+    writer.writeStringValue("name", tenantDirectory.name);
+    writer.writeStringValue("provider", tenantDirectory.provider);
 }
 /**
  * Serializes information the current object
@@ -3728,6 +4091,16 @@ export interface ServiceClientKey extends Parsable {
     publicJwk: string;
 }
 /**
+ * Request body for `POST /api/SetSignInRule`.
+ */
+export interface SetSignInRuleRequest extends Parsable {
+    /**
+     * Only `Any`: a directory is required through`ConnectTenantDirectory`, whose sign-in proves the owner can pass it.
+     */
+    rule: SignInPolicy;
+}
+export type SignInPolicy = (typeof SignInPolicyObject)[keyof typeof SignInPolicyObject];
+/**
  * Request body for `POST /api/SuspendUser`.
  */
 export interface SuspendUserRequest extends Parsable {
@@ -3748,6 +4121,23 @@ export interface SuspendUserResponse extends Parsable {
      * The target member's identifier.
      */
     userId: Guid;
+}
+/**
+ * A tenant's connected directory.
+ */
+export interface TenantDirectory extends Parsable {
+    /**
+     * The Workspace domain (`hd`) or the Entra directory id (`tid`).
+     */
+    id: string;
+    /**
+     * The Workspace domain, or the domain of the address that connected an Entra directory.
+     */
+    name?: string | null;
+    /**
+     * `google` or `microsoft`.
+     */
+    provider: string;
 }
 /**
  * Request body for `POST /api/AddTenantOwner` and `POST /api/RemoveTenantOwner`.
@@ -3981,7 +4371,7 @@ export const AuthorizationAssigneeKindObject = {
     ServiceClient: "ServiceClient",
 } as const;
 /**
- * Whether the policy is tenant-managed or platform-managed.
+ * The catalogue that owns the newly published policy.
  */
 export const AuthorizationPolicyKindObject = {
     TenantManaged: "TenantManaged",
@@ -3996,13 +4386,22 @@ export const AuthorizationPolicyLifecycleStatusObject = {
     Archived: "Archived",
 } as const;
 /**
- * Publication pipeline outcome.
+ * Publication outcome.
  */
 export const AuthorizationPolicyPublicationDispositionObject = {
     Published: "Published",
     Rejected: "Rejected",
     Conflict: "Conflict",
     Unavailable: "Unavailable",
+} as const;
+/**
+ * How `ConnectTenantDirectory` connects the directory.
+ */
+export const DirectoryIntentObject = {
+    Connect: "Connect",
+    ConnectAndRequire: "ConnectAndRequire",
+    Require: "Require",
+    Replace: "Replace",
 } as const;
 /**
  * Whether the client can obtain new access tokens.
@@ -4013,7 +4412,14 @@ export const OidcApplicationLifecycleStateObject = {
     Deleted: "Deleted",
 } as const;
 /**
- * Whether this is the tenant root user or an ordinary member.
+ * The tenant's sign-in rule (federated-sign-in.md, "The company's rule is enforced at the tenant's door").
+ */
+export const SignInPolicyObject = {
+    Any: "Any",
+    Directory: "Directory",
+} as const;
+/**
+ * Distinguishes a tenant's owners from its ordinary members. Only thetenant's owner page changes it.
  */
 export const UserKindObject = {
     RootUser: "RootUser",

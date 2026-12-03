@@ -22,6 +22,7 @@ from .client import (
     CasClient,
     ChangeConfirmationResponse,
     ConfirmChangeRequest,
+    ConnectTenantDirectoryRequest,
     CreateAuthorizationRoleRequest,
     CreateAuthorizationRoleResponse,
     CreateServiceClientRequest,
@@ -33,12 +34,15 @@ from .client import (
     DeletePolicyRequest,
     DeletePolicyResponse,
     DetachPolicyFromRoleRequest,
+    DirectoryLinkRequest,
     DisableServiceClientRequest,
     DisableServiceClientResponse,
     GetPolicyRequest,
     GetPolicyResponse,
     ListAuthorizationRolesRequest,
     ListAuthorizationRolesResponse,
+    ListDirectoryLinksRequest,
+    ListDirectoryLinksResponse,
     ListMyTenantsResponse,
     ListPoliciesRequest,
     ListPoliciesResponse,
@@ -59,6 +63,7 @@ from .client import (
     RemoveUserRequest,
     ResendUserInvitationRequest,
     SendChangeCodeRequest,
+    SetSignInRuleRequest,
     SuspendUserRequest,
     SuspendUserResponse,
     TenantOwnerChangeRequest,
@@ -72,7 +77,11 @@ from .client import (
     UpdateProfileResponse,
     resolve_assume_s3_role_base_url,
 )
+from .generated.models.directory_intent import DirectoryIntent
+from .generated.models.directory_link import DirectoryLink
 from .generated.models.my_tenant import MyTenant
+from .generated.models.sign_in_policy import SignInPolicy
+from .generated.models.tenant_directory import TenantDirectory
 from .generated.models.user_lifecycle_state import UserLifecycleState
 
 __all__ = [
@@ -89,6 +98,7 @@ __all__ = [
     "CasClient",
     "ChangeConfirmationResponse",
     "ConfirmChangeRequest",
+    "ConnectTenantDirectoryRequest",
     "CreateAuthorizationRoleRequest",
     "CreateAuthorizationRoleResponse",
     "CreateServiceClientRequest",
@@ -99,6 +109,9 @@ __all__ = [
     "DeleteAuthorizationRoleResponse",
     "DeletePolicyRequest",
     "DeletePolicyResponse",
+    "DirectoryIntent",
+    "DirectoryLink",
+    "DirectoryLinkRequest",
     "DisableServiceClientRequest",
     "DisableServiceClientResponse",
     "GetPolicyRequest",
@@ -108,6 +121,8 @@ __all__ = [
 
     "ListAuthorizationRolesRequest",
     "ListAuthorizationRolesResponse",
+    "ListDirectoryLinksRequest",
+    "ListDirectoryLinksResponse",
     "ListMyTenantsResponse",
     "ListPoliciesRequest",
     "ListPoliciesResponse",
@@ -131,8 +146,11 @@ __all__ = [
     "RemoveUserRequest",
     "ResendUserInvitationRequest",
     "SendChangeCodeRequest",
+    "SetSignInRuleRequest",
+    "SignInPolicy",
     "SuspendUserRequest",
     "SuspendUserResponse",
+    "TenantDirectory",
     "TenantOwnerChangeRequest",
     "UnsuspendUserRequest",
     "UnsuspendUserResponse",
