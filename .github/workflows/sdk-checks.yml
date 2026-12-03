@@ -17,7 +17,22 @@ jobs:
       - run: python3 -m unittest discover -s tests/logging -p 'test_*.py'
       - run: python3 scripts/test-go-module-release.py
       - run: python3 scripts/test-sdk-release.py
+  python-min:
+    name: python 3.11 compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.11'
+      - uses: astral-sh/setup-uv@v10.4.1
+        with:
+          version: '0.11.21'
+      - working-directory: python
+        env:
+          UV_PYTHON: '3.11'
+          ONENEXUS_LOGGING_SCENARIOS: ${{ github.workspace }}/tests/logging/scenarios.json
+        run: uv sync --all-extras --frozen && uv run --frozen pytest -q
   packages:
     uses: ./.github/workflows/sdk-build.yml
-    with:
-      ref: ${{ github.sha }}

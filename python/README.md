@@ -16,6 +16,7 @@ timezone-aware `datetime`).
 | `onenexus-cas-client` | Kiota-generated async client for the CAS Customer API, with a small facade wired to `onenexus-sdk-core` credentials. |
 | `onenexus-boto3` | boto3 credential bridge that exchanges OneNexus credentials for temporary S3 credentials through CAS. |
 | `onenexus-observability-python` | Contract-backed structured logs and W3C context; [usage and validation](packages/observability/README.md). |
+| `nexusai` | NexusAI MLOps SDK and CLI; [usage and installation](packages/nexusai/README.md). |
 
 ## Prerequisites
 
@@ -33,7 +34,7 @@ uv sync --all-extras --group examples  # also install example-only deps such as 
 uv run pytest                 # run the test suite
 uv run mypy packages          # type-check (strict)
 uv run ruff check .           # lint
-bash ../scripts/build-python-wheels.sh --version 0.0.5  # build release wheels for a given version
+bash ../scripts/build-python-wheels.sh --version 1.2.0  # build release wheels for a given version
 ```
 
 Regenerate the CAS client from the repository root (runs Kiota plus
@@ -59,31 +60,34 @@ python -m venv .venv
 ## Release wheels
 
 Local Python wheel builds pass the package version explicitly via
-`--version`. Publishing a GitHub release with a tag such as `v0.0.6`
-triggers the SDK release workflow, which derives `0.0.6` from the tag and
-builds wheels for:
+`--version`. Pushing a stable tag such as `v1.2.0` on `main` triggers the
+unified SDK release workflow (`workflow_dispatch` runs a dry-run build without
+publishing), which derives `1.2.0` from the tag and builds wheels for:
 
 - `onenexus-sdk-core`
 - `onenexus-cas-client`
 - `onenexus-boto3`
 - `onenexus-observability-python`
+- `nexusai` (with `onenexus-sdk-core` and `onenexus-cas-client` automatically pinned to the same release URLs and SHA-256 hashes)
 
-The workflow runs in parallel with the TypeScript release job, caches uv package
-restores, uploads the wheels as a workflow artifact, and attaches them to the
-GitHub release that triggered the workflow.
+The workflow builds and validates all languages in parallel, generates
+`SHA256SUMS` and build provenance attestations, publishes registry packages,
+and creates the immutable GitHub release with all artifacts attached.
 
 Consumers can install from the release asset URLs directly. For example, for
-version `0.0.1`:
+version `1.2.0`:
 
 ```txt
-onenexus-sdk-core @ https://github.com/<owner>/<repo>/releases/download/v0.0.1/onenexus_sdk_core-0.0.1-py3-none-any.whl
-onenexus-cas-client @ https://github.com/<owner>/<repo>/releases/download/v0.0.1/onenexus_cas_client-0.0.1-py3-none-any.whl
-onenexus-boto3 @ https://github.com/<owner>/<repo>/releases/download/v0.0.1/onenexus_boto3-0.0.1-py3-none-any.whl
+onenexus-sdk-core @ https://github.com/<owner>/<repo>/releases/download/v1.2.0/onenexus_sdk_core-1.2.0-py3-none-any.whl
+onenexus-cas-client @ https://github.com/<owner>/<repo>/releases/download/v1.2.0/onenexus_cas_client-1.2.0-py3-none-any.whl
+onenexus-boto3 @ https://github.com/<owner>/<repo>/releases/download/v1.2.0/onenexus_boto3-1.2.0-py3-none-any.whl
 ```
 
 Include the internal OneNexus dependencies your selected package needs. For
 example, `onenexus-cas-client` needs `onenexus-sdk-core`, and `onenexus-boto3`
-needs both `onenexus-sdk-core` and `onenexus-cas-client`.
+needs both `onenexus-sdk-core` and `onenexus-cas-client`. The `nexusai` wheel
+embeds same-release URLs and SHA-256 digests for `onenexus-sdk-core` and
+`onenexus-cas-client` so it can be installed from its single wheel URL.
 
 ### Shared logging package
 

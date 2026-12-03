@@ -189,12 +189,17 @@ can be overridden with `ONENEXUS_DOTNET_SDK_VERSION`, `ONENEXUS_NODE_VERSION`,
 
 ## Publishing SDK packages
 
-Local SDK versions come from `VERSION`. Publishing a GitHub Release `vX.Y.Z`
-builds and tests every language before any SDK package is published.
+Local SDK versions come from `VERSION`. Pushing an unused stable `vX.Y.Z` tag
+on `main` triggers [`.github/workflows/sdk-release.yml`](.github/workflows/sdk-release.yml)
+(`workflow_dispatch` runs a dry-run build without publishing). Do not pre-create
+the GitHub Release manually; the workflow validates every language, generates
+`SHA256SUMS` and build provenance attestations, publishes each registry
+destination, and creates the immutable GitHub Release with all artifacts
+attached.
 
 | Package | Destination |
 |---|---|
-| Python SDKs and logging wheel | GitHub Release assets |
+| Python SDKs (`sdk-core`, `cas-client`, `boto3`, `observability`, `nexusai`) | GitHub Release assets |
 | TypeScript SDKs and logging package | GitHub npm registry and Release assets |
 | .NET core, CAS, CAS Support, MLOps and logging packages | GitHub NuGet registry and Release assets |
 | Go logging module | Automatic `go/packages/observability/vX.Y.Z` tag at the SDK commit and Release ZIP |

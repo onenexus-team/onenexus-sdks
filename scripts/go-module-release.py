@@ -79,33 +79,51 @@ def git(*args: str) -> str:
                           check=True, timeout=60).stdout.strip()
 
 
-def preflight(version: str) -> None:
+def preflight(version: str, *, allow_existing_sha: str | None = None) -> bool:
     _, tag = identity(version)
     files()
     if git("status", "--porcelain", "--", MODULE_PATH):
         raise ValueError("uncommitted_go_module")
     git("merge-base", "--is-ancestor", "HEAD", "origin/main")
     # Authentication/network failures raise; they are never interpreted as absence.
-    refs = git("ls-remote", "--refs", "origin", "refs/tags/" + MODULE_PATH + "/v*")
+    refs = git("ls-remote", "--tags", "origin", "refs/tags/" + MODULE_PATH + "/v*")
     requested = tuple(map(int, version.split(".")))
+    targets: dict[str, str] = {}
+    peeled: dict[str, str] = {}
     for line in refs.splitlines():
-        ref = line.split()[1]
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        obj_sha, ref = parts[0], parts[1]
+        if ref.endswith("^{}"):
+            peeled[ref[:-3]] = obj_sha
+        else:
+            targets[ref] = obj_sha
+
+    tag_already_matches = False
+    for ref, obj_sha in targets.items():
+        target_sha = peeled.get(ref, obj_sha)
         published = ref.removeprefix("refs/tags/" + MODULE_PATH + "/v")
         if ref == "refs/tags/" + tag:
-            raise ValueError("go_module_tag_exists")
+            if allow_existing_sha is not None and target_sha == allow_existing_sha:
+                tag_already_matches = True
+            else:
+                raise ValueError("go_module_tag_exists")
         if SEMVER.fullmatch(published) and tuple(map(int, published.split("."))) > requested:
             raise ValueError("newer_go_module_exists")
+    return tag_already_matches
 
 
 def publish(version: str, path: Path) -> None:
     verify(version, path)
-    preflight(version)
     _, tag = identity(version)
-    # Atomic creation at GitHub rejects a racing publisher even at the same SHA.
-    # No force update, tag deletion or 'skip duplicate'. No locally-generated code.
     sha = git("rev-parse", "HEAD")
     if git("rev-parse", "refs/tags/v" + version + "^{commit}") != sha:
         raise ValueError("go_tag_must_match_sdk_release")
+    if preflight(version, allow_existing_sha=sha):
+        return
+    # Atomic creation at GitHub rejects a racing publisher even at the same SHA.
+    # No force update, tag deletion or 'skip duplicate'. No locally-generated code.
     subprocess.run(["gh", "api", "repos/onenexus-team/onenexus-sdks/git/refs",
                     "--method", "POST", "-f", "ref=refs/tags/" + tag, "-f", "sha=" + sha],
                    cwd=ROOT, check=True, capture_output=True, text=True, timeout=60)

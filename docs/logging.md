@@ -309,9 +309,9 @@ sequenceDiagram
 | Step | Required result |
 |---|---|
 | Merge the SDK change | PR checks pass |
-| Publish a GitHub Release with an unused stable `vX.Y.Z` tag on main | Starts `sdk-release.yml`; pushing a tag alone does not |
+| Push an unused stable `vX.Y.Z` tag on `main` (or run `workflow_dispatch` for a dry-run) | Starts `sdk-release.yml`, validates the tag and release guards, and refuses to overwrite an existing release |
 | Build all languages | Source tests, shared scenarios, installed-package tests and artifact checks pass before any publisher starts |
-| Publish tested artifacts | Wheels attached, npm/NuGet uploaded, Go tag created |
+| Publish tested artifacts | `SHA256SUMS` and provenance attestations generated; npm/NuGet uploaded, Go tag created, and immutable GitHub Release created with all artifacts attached |
 | Verify remote installs | Clean consumers can install each adopted package by version |
 
 - Go consumers upgrading from the previous `go/observability` module must update imports and the `go.mod` requirement to `github.com/onenexus-team/onenexus-sdks/go/packages/observability`. Existing published versions remain available at their original path.

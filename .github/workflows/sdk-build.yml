@@ -2,9 +2,6 @@ name: Build and validate SDK packages
 on:
   workflow_call:
     inputs:
-      ref:
-        required: true
-        type: string
       version:
         required: false
         type: string
@@ -22,8 +19,6 @@ jobs:
         language: [python, typescript, dotnet, go]
     steps:
       - uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.14'

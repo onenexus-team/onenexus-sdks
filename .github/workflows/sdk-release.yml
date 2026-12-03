@@ -1,118 +1,249 @@
 name: SDK release
 on:
-  release:
-    types: [published]
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Dry-run SDK version to build and verify (for example, 1.2.0)
+        required: true
+        type: string
 permissions:
   contents: read
 concurrency:
-  group: sdk-release
+  group: sdk-release-${{ github.event_name }}
   cancel-in-progress: false
 jobs:
   prepare:
-    if: startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      should_publish: ${{ steps.version.outputs.should_publish }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name }}
           fetch-depth: 0
       - id: version
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          DISPATCH_VERSION: ${{ inputs.version }}
         run: |
-          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
-          git merge-base --is-ancestor HEAD origin/main
-          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            [[ "$GITHUB_REF_TYPE" == "tag" ]] || exit 1
+            release_tag="$GITHUB_REF_NAME"
+            [[ "$release_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
+            version="${release_tag#v}"
+            git merge-base --is-ancestor HEAD origin/main
+            should_publish="true"
+          else
+            version="$DISPATCH_VERSION"
+            [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
+            release_tag="v$version"
+            should_publish="false"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$release_tag" >> "$GITHUB_OUTPUT"
+          echo "should_publish=$should_publish" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.14'
       - run: python3 -m unittest discover -s tests/logging -p 'test_*.py'
       - run: python3 scripts/test-go-module-release.py
       - run: python3 scripts/test-sdk-release.py
+      - name: Preflight unified and legacy release history
+        if: steps.version.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_VERSION: ${{ steps.version.outputs.version }}
+        run: python3 scripts/sdk-release-ops.py preflight --version "$SDK_VERSION"
+      - name: Preflight Go module tag
+        if: steps.version.outputs.should_publish == 'true'
+        env:
+          SDK_VERSION: ${{ steps.version.outputs.version }}
+        run: python3 scripts/go-module-release.py preflight --version "$SDK_VERSION"
   build:
     needs: prepare
     uses: ./.github/workflows/sdk-build.yml
     with:
-      ref: ${{ github.event.release.tag_name }}
       version: ${{ needs.prepare.outputs.version }}
-  publish:
-    # The whole language matrix must pass before ANY package is published.
+  stage:
+    # The whole language matrix must pass before ANY package is attested or published.
+    if: needs.prepare.outputs.should_publish == 'true'
     needs: [prepare, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
-      contents: write
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [python, typescript, dotnet, go]
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ github.event.release.tag_name }}
-          fetch-depth: 0
       - uses: actions/download-artifact@v8.0.2
         with:
-          name: sdk-${{ matrix.language }}
-          path: .artifacts/publish
+          name: sdk-python
+          path: .artifacts/publish/python
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: sdk-typescript
+          path: .artifacts/publish/typescript
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: sdk-dotnet
+          path: .artifacts/publish/dotnet
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: sdk-go
+          path: .artifacts/publish/go
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Verify artifact versions, hashes, and dependency inventory
+        env:
+          SDK_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          for language in python typescript dotnet go; do
+            python3 scripts/verify-sdk-artifacts.py "$language" "$SDK_VERSION" ".artifacts/publish/$language"
+          done
+      - name: Stage release artifacts and generate SHA256SUMS
+        run: |
+          mkdir -p .artifacts/release
+          for language in python typescript dotnet go; do
+            cp .artifacts/publish/"$language"/* .artifacts/release/
+          done
+          (
+            cd .artifacts/release
+            LC_ALL=C sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
+            mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
+          )
+      - name: Attest build provenance for release artifacts
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-path: |
+            .artifacts/release/*.whl
+            .artifacts/release/*.tgz
+            .artifacts/release/*.nupkg
+            .artifacts/release/*.zip
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sdk-release-bundle
+          path: .artifacts/release/
+          if-no-files-found: error
+  publish-npm:
+    if: needs.prepare.outputs.should_publish == 'true'
+    needs: [prepare, build, stage]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: sdk-typescript
+          path: .artifacts/publish/typescript
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.14'
       - uses: actions/setup-node@v7.2.0
-        if: matrix.language == 'typescript'
         with:
           node-version-file: .node-version
-      - uses: actions/setup-dotnet@v6.1.0
-        if: matrix.language == 'dotnet'
-        with:
-          global-json-file: global.json
-      - name: Verify artifact versions and dependency inventory
+      - name: Verify TypeScript artifacts
         env:
-          SDK_LANGUAGE: ${{ matrix.language }}
           SDK_VERSION: ${{ needs.prepare.outputs.version }}
-        run: python3 scripts/verify-sdk-artifacts.py "$SDK_LANGUAGE" "$SDK_VERSION" .artifacts/publish
-      - name: Publish npm packages
-        if: matrix.language == 'typescript'
+        run: python3 scripts/verify-sdk-artifacts.py typescript "$SDK_VERSION" .artifacts/publish/typescript
+      - name: Publish npm packages (verifying any existing versions)
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}
           SDK_VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          npmrc="$RUNNER_TEMP/sdk.npmrc"
-          trap 'rm -f "$npmrc"' EXIT
-          cat > "$npmrc" <<'EOF'
-          @onenexus-team:registry=https://npm.pkg.github.com
-          //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
-          EOF
-          chmod 600 "$npmrc"
-          export NPM_CONFIG_USERCONFIG="$npmrc"
-          for name in sdk-core cas-client cas-support-client observability; do
-            npm publish ".artifacts/publish/onenexus-team-$name-$SDK_VERSION.tgz" --registry=https://npm.pkg.github.com
-          done
-      - name: Publish NuGet packages
-        if: matrix.language == 'dotnet'
+        run: python3 scripts/sdk-release-ops.py publish-npm --version "$SDK_VERSION" --dir .artifacts/publish/typescript
+  publish-nuget:
+    if: needs.prepare.outputs.should_publish == 'true'
+    needs: [prepare, build, stage]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: sdk-dotnet
+          path: .artifacts/publish/dotnet
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Verify .NET artifacts
+        env:
+          SDK_VERSION: ${{ needs.prepare.outputs.version }}
+        run: python3 scripts/verify-sdk-artifacts.py dotnet "$SDK_VERSION" .artifacts/publish/dotnet
+      - name: Publish NuGet packages (verifying any existing versions)
         env:
           NUGET_AUTH_TOKEN: ${{ github.token }}
           SDK_VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          for name in OneNexus.Sdk.Core OneNexus.Sdk.Cas OneNexus.Sdk.Cas.Support OneNexus.Sdk.MLOps OneNexus.Observability; do
-            dotnet nuget push ".artifacts/publish/$name.$SDK_VERSION.nupkg" \
-              --api-key "$NUGET_AUTH_TOKEN" --source https://nuget.pkg.github.com/onenexus-team/index.json
-          done
+        run: python3 scripts/sdk-release-ops.py publish-nuget --version "$SDK_VERSION" --dir .artifacts/publish/dotnet
+  publish-go:
+    if: needs.prepare.outputs.should_publish == 'true'
+    needs: [prepare, build, stage]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: sdk-go
+          path: .artifacts/publish/go
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Verify Go artifacts
+        env:
+          SDK_VERSION: ${{ needs.prepare.outputs.version }}
+        run: python3 scripts/verify-sdk-artifacts.py go "$SDK_VERSION" .artifacts/publish/go
       - name: Create Go module tag at the SDK release commit
-        if: matrix.language == 'go'
         env:
           GH_TOKEN: ${{ github.token }}
           SDK_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           python3 scripts/go-module-release.py publish \
-            --version "$SDK_VERSION" --archive ".artifacts/publish/observability-go-v$SDK_VERSION.zip"
-      - name: Attach the tested artifacts to the SDK release
-        uses: softprops/action-gh-release@v3.0.5
+            --version "$SDK_VERSION" --archive ".artifacts/publish/go/observability-go-v$SDK_VERSION.zip"
+  publish-github-release:
+    if: needs.prepare.outputs.should_publish == 'true'
+    needs: [prepare, build, stage, publish-npm, publish-nuget, publish-go]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
-          files: .artifacts/publish/*
-          fail_on_unmatched_files: true
-          overwrite_files: false
+          name: sdk-release-bundle
+          path: .artifacts/release
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Verify staged bundle checksums
+        run: (cd .artifacts/release && sha256sum -c SHA256SUMS)
+      - name: Create immutable GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 scripts/sdk-release-ops.py check-release-absent --tag "$RELEASE_TAG"
+          gh release create "$RELEASE_TAG" \
+            .artifacts/release/* \
+            --verify-tag \
+            --title "OneNexus SDKs $RELEASE_VERSION" \
+            --generate-notes
