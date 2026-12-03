@@ -43,7 +43,7 @@ internal static class CasRouting
         try
         {
             Span<byte> buffer = rented is not null ? rented.AsSpan(0, maxBytes) : stackalloc byte[StackPayloadLimit];
-            if (!Base64Url.TryDecodeFromChars(payloadChars, buffer, out var bytesWritten)
+            if (Base64Url.DecodeFromChars(payloadChars, buffer, out _, out var bytesWritten) != OperationStatus.Done
                 || !TryReadIssuer(buffer[..bytesWritten], out var isObject, out string? issuerValue))
             {
                 return globalBaseUrl;

@@ -155,6 +155,8 @@ public sealed class OneNexusSdkTests
 
         clock.Advance(TimeSpan.FromSeconds(30));
         TaskCanceledException error = await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => pending);
+        Assert.IsTrue(pending.IsCanceled);
+        Assert.IsFalse(pending.IsFaulted);
         Assert.IsInstanceOfType<TimeoutException>(error.InnerException);
     }
 

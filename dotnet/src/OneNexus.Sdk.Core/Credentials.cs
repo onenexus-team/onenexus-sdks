@@ -124,7 +124,7 @@ public abstract class CachedCredentials : IAccessTokenCredential
             return ValueTask.FromResult(cached);
         }
 
-        TaskCompletionSource<AccessToken>? started = null;
+        TaskCompletionSource? gate = null;
         Task<AccessToken> refresh;
         lock (_refreshGate)
         {
@@ -136,16 +136,35 @@ public abstract class CachedCredentials : IAccessTokenCredential
                     return ValueTask.FromResult(refreshed);
                 }
 
-                started = new TaskCompletionSource<AccessToken>(TaskCreationOptions.RunContinuationsAsynchronously);
-                _refresh = started.Task;
+                gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task<AccessToken> started = RefreshAndStoreAsync(context, gate.Task);
+                _refresh = started;
+                _ = started.ContinueWith(
+                    static (task, state) =>
+                    {
+                        // Waiters cancel independently via WaitAsync; mark observed so an abandoned failed refresh never raises UnobservedTaskException.
+                        if (task.IsFaulted)
+                        {
+                            _ = task.Exception;
+                        }
+                        var self = (CachedCredentials)state!;
+                        lock (self._refreshGate)
+                        {
+                            if (ReferenceEquals(self._refresh, task))
+                            {
+                                self._refresh = null;
+                            }
+                        }
+                    },
+                    this,
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
             }
             refresh = _refresh;
         }
 
-        if (started is not null)
-        {
-            _ = RunRefreshAsync(context, started);
-        }
+        gate?.TrySetResult();
 
         // Cancel only this wait. Other callers can still use the grant being acquired.
         return new ValueTask<AccessToken>(refresh.WaitAsync(cancellationToken));
@@ -167,20 +186,12 @@ public abstract class CachedCredentials : IAccessTokenCredential
         return token.ExpiresAt - context.UtcNow > leeway ? token : null;
     }
 
-    private async Task RunRefreshAsync(ClientContext context, TaskCompletionSource<AccessToken> completion)
+    private async Task<AccessToken> RefreshAndStoreAsync(ClientContext context, Task start)
     {
-        try
-        {
-            TokenGrant grant = await RefreshAsync(context).ConfigureAwait(false);
-            Volatile.Write(ref _grant, grant);
-            completion.TrySetResult(grant.AccessToken);
-        }
-        catch (Exception ex)
-        {
-            completion.TrySetException(ex);
-            // Waiters cancel independently via WaitAsync; mark observed so an abandoned failed refresh never raises UnobservedTaskException.
-            _ = completion.Task.Exception;
-        }
+        await start.ConfigureAwait(false);
+        TokenGrant grant = await RefreshAsync(context).ConfigureAwait(false);
+        Volatile.Write(ref _grant, grant);
+        return grant.AccessToken;
     }
 
     private protected abstract Task<TokenGrant> RefreshAsync(ClientContext context);

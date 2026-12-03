@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Kiota.Abstractions.Serialization;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OneNexus.Sdk.Cas;
 using OneNexus.Sdk.Cas.Models;
@@ -82,9 +83,11 @@ public sealed class CasBehaviorTests
         await Assert.ThrowsExactlyAsync<ArgumentException>(() =>
             sdk.CreateCasClient(WireTests.Token(nestedToken), WireTests.Origin).AssumeS3RoleAsync(new AssumeS3RoleRequest()));
 
-        // Non-JWT, non-object JSON, and malformed JSON payloads fall back to the global origin.
+        // Opaque tokens (including two dots with invalid Base64Url), non-object JSON, and malformed JSON fall back to global origin.
         var fallbacks = new[]
         {
+            "opaque.~.value",
+            "a.b.c",
             "a.b.c.d",
             "header." + Base64Url.EncodeToString(Encoding.UTF8.GetBytes("[1,2]")) + ".sig",
             "header." + Base64Url.EncodeToString(Encoding.UTF8.GetBytes("""{"iss":"https://auth.eu-1.example.test",bad""")) + ".sig",
@@ -119,6 +122,42 @@ public sealed class CasBehaviorTests
         StringAssert.Contains(bodies[0], "retry-policy");
         Assert.AreEqual("idem-key-0123456789", keys[0]);
         Assert.AreEqual("idem-key-0123456789", keys[1]);
+    }
+
+    [TestMethod]
+    public async Task ListAllPolicyAttachmentsKeepsCopiedUntypedArraysAlive()
+    {
+        var sentBodies = new List<JsonNode>();
+        using var http = new HttpClient(new TestHandler(async (request, ct) =>
+        {
+            sentBodies.Add(JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!);
+            return TestHandler.Json("""{"items":[]}""");
+        }));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
+        var request = new ListPolicyAttachmentsRequest
+        {
+            Policy = new AuthorizationPolicyReference
+            {
+                Kind = AuthorizationPolicyKind.TenantManaged,
+                Name = "example",
+                AdditionalData = new Dictionary<string, object>
+                {
+                    ["tags"] = new UntypedArray([new UntypedString("alpha"), new UntypedString("beta")]),
+                },
+            },
+        };
+
+        await foreach (AuthorizationPolicyAttachment _ in client.ListAllPolicyAttachmentsAsync(request))
+        {
+        }
+
+        Assert.HasCount(1, sentBodies);
+        JsonArray? tags = sentBodies[0]["policy"]?["tags"]?.AsArray();
+        Assert.IsNotNull(tags);
+        Assert.HasCount(2, tags);
+        Assert.AreEqual("alpha", (string?)tags[0]);
+        Assert.AreEqual("beta", (string?)tags[1]);
     }
 
     [TestMethod]

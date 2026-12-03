@@ -128,8 +128,8 @@ internal static class ServiceTransport
                 uri = new Uri(route.SelectOrigin(fixedToken.Value), uri.PathAndQuery);
             }
 
-            // Kiota serializes once. Reuse its backing buffer without copying when exposable so retries replay cleanly.
-            ArraySegment<byte>? body = await ReadBodyAsync(request.Content, cancellationToken).ConfigureAwait(false);
+            // Kiota serializes once. Each HTTP attempt owns a fresh message with the same body and operation headers.
+            var body = request.Content is null ? null : await request.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
             AccessToken? nextToken = fixedToken;
             for (var attempt = 0; ; attempt++)
             {
@@ -150,7 +150,9 @@ internal static class ServiceTransport
                     await Task.Delay(Backoff(attempt), _sdk.Context.Clock, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
-                catch (TaskCanceledException ex) when (attempt < maxRetries && !cancellationToken.IsCancellationRequested && ex.InnerException is TimeoutException)
+                // Only retry TaskCanceledException(TimeoutException) on SDK-owned SocketsHttpHandler where HttpClient.Timeout is
+                // infinite, so this can only come from ConnectTimeout before request transmission — never a caller HttpClient.Timeout.
+                catch (TaskCanceledException ex) when (attempt < maxRetries && _sdk.OwnsHttpClient && !cancellationToken.IsCancellationRequested && ex.InnerException is TimeoutException)
                 {
                     await Task.Delay(Backoff(attempt), _sdk.Context.Clock, cancellationToken).ConfigureAwait(false);
                     continue;
@@ -208,26 +210,7 @@ internal static class ServiceTransport
             (_credentials ?? throw new InvalidOperationException("This operation requires CAS credentials. Supply them when constructing the client."))
                 .GetTokenAsync(_sdk.Context, cancellationToken);
 
-        private static async Task<ArraySegment<byte>?> ReadBodyAsync(HttpContent? content, CancellationToken cancellationToken)
-        {
-            if (content is null)
-            {
-                return null;
-            }
-
-            Stream stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            if (stream is MemoryStream memory && memory.TryGetBuffer(out ArraySegment<byte> buffer) && buffer.Array is not null)
-            {
-                var position = checked((int)memory.Position);
-                var count = checked((int)(memory.Length - memory.Position));
-                return new ArraySegment<byte>(buffer.Array, buffer.Offset + position, count);
-            }
-
-            var bytes = await content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            return new ArraySegment<byte>(bytes);
-        }
-
-        private static HttpRequestMessage CreateAttempt(HttpRequestMessage template, Uri uri, ArraySegment<byte>? body, AccessToken? token)
+        private static HttpRequestMessage CreateAttempt(HttpRequestMessage template, Uri uri, byte[]? body, AccessToken? token)
         {
             var message = new HttpRequestMessage(template.Method, uri);
             CopyHeaders(template.Headers, message.Headers);
@@ -235,9 +218,9 @@ internal static class ServiceTransport
             {
                 message.Headers.Authorization = token.AuthorizationHeader;
             }
-            if (body is ArraySegment<byte> segment && segment.Array is not null && template.Content is not null)
+            if (body is not null && template.Content is not null)
             {
-                message.Content = new ByteArrayContent(segment.Array, segment.Offset, segment.Count);
+                message.Content = new ByteArrayContent(body);
                 CopyHeaders(template.Content.Headers, message.Content.Headers);
             }
             return message;

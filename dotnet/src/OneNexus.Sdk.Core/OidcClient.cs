@@ -127,15 +127,19 @@ internal sealed class OidcClient
             }
 
             response.EnsureSuccessStatusCode();
-            TokenResponse payload = await response.Content.ReadFromJsonAsync(SdkJsonContext.Default.TokenResponse, cancellationToken).ConfigureAwait(false)
+            TokenResponse payload = await response.Content.ReadFromJsonAsync(OidcJsonContext.Default.TokenResponse, cancellationToken).ConfigureAwait(false)
                 ?? throw new JsonException("CAS did not return a bearer access token.");
-            if (string.IsNullOrWhiteSpace(payload.AccessToken) || (payload.TokenType is not null
+            if (string.IsNullOrWhiteSpace(payload.AccessToken) || (payload.HasTokenType
                 && !string.Equals(payload.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase)))
             {
                 throw new JsonException("CAS did not return a bearer access token.");
             }
 
-            var seconds = payload.ExpiresIn ?? 3600;
+            if (payload.HasExpiresIn && payload.ExpiresIn is null)
+            {
+                throw new JsonException("Invalid token lifetime.");
+            }
+            var seconds = payload.HasExpiresIn ? payload.ExpiresIn!.Value : 3600;
             DateTimeOffset now = context.UtcNow;
             if (seconds <= 0 || seconds > (DateTimeOffset.MaxValue - now).TotalSeconds)
             {
@@ -144,10 +148,10 @@ internal sealed class OidcClient
 
             return new TokenGrant(new AccessToken(payload.AccessToken, now.AddSeconds(seconds)) { Lifetime = TimeSpan.FromSeconds(seconds) })
             {
-                RefreshToken = payload.RefreshToken ?? prior?.RefreshToken,
-                IdToken = payload.IdToken ?? prior?.IdToken,
-                Scopes = payload.Scope is not null
-                    ? payload.Scope.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                RefreshToken = payload.HasRefreshToken ? payload.RefreshToken : prior?.RefreshToken,
+                IdToken = payload.HasIdToken ? payload.IdToken : prior?.IdToken,
+                Scopes = payload.HasScope
+                    ? payload.Scope?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? []
                     : prior?.Scopes ?? [],
             };
         }
@@ -163,7 +167,7 @@ internal sealed class OidcClient
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         using HttpResponseMessage response = await _sdk.SendAsync(request, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        DiscoveryMetadata metadata = await response.Content.ReadFromJsonAsync(SdkJsonContext.Default.DiscoveryMetadata, cancellationToken).ConfigureAwait(false)
+        DiscoveryMetadata metadata = await response.Content.ReadFromJsonAsync(OidcJsonContext.Default.DiscoveryMetadata, cancellationToken).ConfigureAwait(false)
             ?? throw new JsonException("Missing discovery metadata.");
         if (string.IsNullOrEmpty(metadata.Issuer))
         {
@@ -192,7 +196,7 @@ internal sealed class OidcClient
 
         try
         {
-            return await response.Content.ReadFromJsonAsync(SdkJsonContext.Default.ErrorResponse, cancellationToken).ConfigureAwait(false);
+            return await response.Content.ReadFromJsonAsync(OidcJsonContext.Default.ErrorResponse, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
@@ -202,24 +206,44 @@ internal sealed class OidcClient
 
     internal sealed class TokenResponse
     {
+        private string? _tokenType;
+        private long? _expiresIn;
+        private string? _refreshToken;
+        private string? _idToken;
+        private string? _scope;
+
         [JsonPropertyName("access_token")]
-        public string? AccessToken { get; init; }
+        public string? AccessToken { get; set; }
 
         [JsonPropertyName("token_type")]
-        public string? TokenType { get; init; }
+        public string? TokenType { get => _tokenType; set { _tokenType = value; HasTokenType = true; } }
 
         [JsonPropertyName("expires_in")]
-        [JsonNumberHandling(JsonNumberHandling.Strict)]
-        public long? ExpiresIn { get; init; }
+        public long? ExpiresIn { get => _expiresIn; set { _expiresIn = value; HasExpiresIn = true; } }
 
         [JsonPropertyName("refresh_token")]
-        public string? RefreshToken { get; init; }
+        public string? RefreshToken { get => _refreshToken; set { _refreshToken = value; HasRefreshToken = true; } }
 
         [JsonPropertyName("id_token")]
-        public string? IdToken { get; init; }
+        public string? IdToken { get => _idToken; set { _idToken = value; HasIdToken = true; } }
 
         [JsonPropertyName("scope")]
-        public string? Scope { get; init; }
+        public string? Scope { get => _scope; set { _scope = value; HasScope = true; } }
+
+        [JsonIgnore]
+        public bool HasTokenType { get; private set; }
+
+        [JsonIgnore]
+        public bool HasExpiresIn { get; private set; }
+
+        [JsonIgnore]
+        public bool HasRefreshToken { get; private set; }
+
+        [JsonIgnore]
+        public bool HasIdToken { get; private set; }
+
+        [JsonIgnore]
+        public bool HasScope { get; private set; }
     }
 
     internal sealed class DiscoveryMetadata

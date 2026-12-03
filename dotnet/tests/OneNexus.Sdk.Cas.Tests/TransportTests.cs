@@ -145,33 +145,34 @@ public sealed class TransportTests
     }
 
     [TestMethod]
-    public async Task PerAttemptConnectTimeoutRetriesWithinLogicalBudget()
+    public async Task CallerOwnedHttpClientTimeoutDoesNotReplayRequest()
     {
         var attempts = 0;
-        using var http = new HttpClient(new TestHandler((_, _) =>
+        using var http = new HttpClient(new TestHandler(async (request, ct) =>
         {
-            if (++attempts == 1)
-            {
-                throw new TaskCanceledException("Connect timed out.", new TimeoutException("Connect timed out."));
-            }
-            return Task.FromResult(TestHandler.Json("{}"));
-        }));
-        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, MaxRetryDelay = TimeSpan.Zero });
+            attempts++;
+            _ = await request.Content!.ReadAsByteArrayAsync(ct);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return TestHandler.Json("{}");
+        }))
+        {
+            Timeout = TimeSpan.FromMilliseconds(80),
+        };
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions
+        {
+            HttpClient = http,
+            MaxRetryDelay = TimeSpan.Zero,
+            Timeout = TimeSpan.FromSeconds(30),
+        });
         CasClient client = sdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
-        await client.ListUsersAsync();
-        Assert.AreEqual(2, attempts);
 
-        var noRetryAttempts = 0;
-        using var failingHttp = new HttpClient(new TestHandler((_, _) =>
-        {
-            noRetryAttempts++;
-            throw new TaskCanceledException("Connect timed out.", new TimeoutException("Connect timed out."));
-        }));
-        using var noRetrySdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = failingHttp, MaxRetries = 0 });
-        CasClient noRetryClient = noRetrySdk.CreateCasClient(WireTests.Token(), WireTests.Origin);
-        TaskCanceledException error = await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => noRetryClient.ListUsersAsync());
-        Assert.IsInstanceOfType<TimeoutException>(error.InnerException);
-        Assert.AreEqual(1, noRetryAttempts);
+        TaskCanceledException listError = await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => client.ListUsersAsync());
+        Assert.IsInstanceOfType<TimeoutException>(listError.InnerException);
+        Assert.AreEqual(1, attempts);
+
+        TaskCanceledException s3Error = await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => client.AssumeS3RoleAsync(new AssumeS3RoleRequest()));
+        Assert.IsInstanceOfType<TimeoutException>(s3Error.InnerException);
+        Assert.AreEqual(2, attempts);
     }
 
     [TestMethod]

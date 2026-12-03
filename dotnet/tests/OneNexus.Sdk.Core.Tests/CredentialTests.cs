@@ -4,6 +4,7 @@ using System.Collections.Specialized;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
@@ -23,6 +24,7 @@ public sealed class CredentialTests
 {
     private static readonly string[] ExpectedRefreshTokens = ["initial", "rotated"];
     private static readonly string[] ExpectedSubjects = ["first", "second"];
+    private static readonly string[] ExpectedScopes = ["read", "write"];
     private static readonly Uri Issuer = new Uri("https://issuer.example.test");
     private static readonly Uri Endpoint = new Uri(Issuer, "connect/token");
 
@@ -88,7 +90,8 @@ public sealed class CredentialTests
     public async Task AbandonedFailedRefreshDoesNotSurfaceUnobservedTaskExceptionAndRecovers()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseFailure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Run continuations inline so SetResult() synchronously drives the abandoned refresh through faulting before returning.
+        var releaseFailure = new TaskCompletionSource();
         var attempts = 0;
         var unobserved = new List<Exception>();
         void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs args)
@@ -103,17 +106,17 @@ public sealed class CredentialTests
         TaskScheduler.UnobservedTaskException += OnUnobserved;
         try
         {
-            using var http = new HttpClient(new TestHandler(async (_, ct) =>
+            using var http = new HttpClient(new TestHandler(async (_, _) =>
             {
                 if (Interlocked.Increment(ref attempts) == 1)
                 {
                     started.TrySetResult();
-                    await releaseFailure.Task.WaitAsync(ct);
+                    await releaseFailure.Task.ConfigureAwait(false);
                     throw new HttpRequestException("abandoned-refresh-failure");
                 }
                 return TestHandler.Json("""{"access_token":"recovered","expires_in":3600}""");
             }));
-            using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+            using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, Timeout = Timeout.InfiniteTimeSpan });
             var grant = new TokenGrant(new AccessToken("expired", DateTimeOffset.UnixEpoch)) { RefreshToken = "rt" };
             TokenGrantCredentials credential = sdk.CreateTokenGrantCredentials(grant, new OidcOptions(Issuer)
             {
@@ -122,35 +125,47 @@ public sealed class CredentialTests
             });
             var context = new ClientContext();
 
-            await RunAbandonedRefreshAsync(credential, context, started, releaseFailure);
+            // Run the abandoned refresh and recovery in a non-inlined method so no local keeps the abandoned Task rooted.
+            AccessToken recovered = await RunAbandonedRefreshAndRecoverAsync(credential, context, started, releaseFailure);
+            Assert.AreEqual("recovered", recovered.Value);
+            Assert.AreEqual(2, attempts);
+
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
 
             Assert.IsEmpty(unobserved);
-            AccessToken recovered = await credential.GetTokenAsync(context);
-            Assert.AreEqual("recovered", recovered.Value);
-            Assert.AreEqual(2, attempts);
         }
         finally
         {
             TaskScheduler.UnobservedTaskException -= OnUnobserved;
         }
+    }
 
-        static async Task RunAbandonedRefreshAsync(
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<AccessToken> RunAbandonedRefreshAndRecoverAsync(
+        TokenGrantCredentials credential,
+        ClientContext context,
+        TaskCompletionSource started,
+        TaskCompletionSource releaseFailure)
+    {
+        await StartAndAbandonAsync(credential, context, started);
+
+        // Drives the abandoned refresh to fault synchronously without awaiting or observing it, then starts attempt 2 to replace any slot reference.
+        releaseFailure.SetResult();
+        return await credential.GetTokenAsync(context);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static async Task StartAndAbandonAsync(
             TokenGrantCredentials credential,
             ClientContext context,
-            TaskCompletionSource started,
-            TaskCompletionSource releaseFailure)
+            TaskCompletionSource started)
         {
             using var cts = new CancellationTokenSource();
             Task<AccessToken> first = credential.GetTokenAsync(context, cts.Token).AsTask();
             await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
             cts.Cancel();
             await Assert.ThrowsAsync<OperationCanceledException>(() => first);
-            releaseFailure.SetResult();
-            // Let the abandoned refresh reach its fault handler before collecting.
-            await Task.Delay(50);
         }
     }
 
@@ -158,7 +173,10 @@ public sealed class CredentialTests
     [DataRow("""{"expires_in":3600}""")]
     [DataRow("""{"access_token":123,"expires_in":3600}""")]
     [DataRow("""{"access_token":"tok","expires_in":"3600"}""")]
+    [DataRow("""{"access_token":"tok","expires_in":null}""")]
     [DataRow("""{"access_token":"tok","token_type":"MAC","expires_in":3600}""")]
+    [DataRow("""{"access_token":"tok","token_type":null,"expires_in":3600}""")]
+    [DataRow("""{"ACCESS_TOKEN":"upper-only","expires_in":3600}""")]
     [DataRow("""null""")]
     public async Task RejectsMalformedOidcTokenPayloadWithJsonException(string payload)
     {
@@ -171,6 +189,46 @@ public sealed class CredentialTests
             TokenEndpoint = Endpoint,
         });
         await Assert.ThrowsExactlyAsync<JsonException>(() => credential.GetTokenAsync(sdk.Context).AsTask());
+    }
+
+    [TestMethod]
+    public async Task TokenResponseIsCaseSensitiveAndExplicitNullsClearPriorGrantMetadata()
+    {
+        var clock = new TestClock(DateTimeOffset.FromUnixTimeSeconds(1800000000));
+        var context = new ClientContext(clock);
+        var calls = 0;
+        using var http = new HttpClient(new TestHandler((_, _) => Task.FromResult(TestHandler.Json(++calls switch
+        {
+            // Extension field ACCESS_TOKEN must not overwrite case-sensitive access_token; omitted fields carry forward.
+            1 => """{"access_token":"real-token","ACCESS_TOKEN":"extension-value","expires_in":60}""",
+            // Explicit nulls clear prior grant metadata instead of carrying it forward.
+            _ => """{"access_token":"cleared-token","expires_in":60,"refresh_token":null,"id_token":null,"scope":null}""",
+        }))));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, Context = context });
+        var initial = new TokenGrant(new AccessToken("expired", DateTimeOffset.UnixEpoch))
+        {
+            RefreshToken = "prior-rt",
+            IdToken = "prior-id",
+            Scopes = ExpectedScopes,
+        };
+        TokenGrantCredentials credential = sdk.CreateTokenGrantCredentials(initial, new OidcOptions(Issuer)
+        {
+            ClientId = "application",
+            TokenEndpoint = Endpoint,
+        });
+
+        AccessToken first = await credential.GetTokenAsync(context);
+        Assert.AreEqual("real-token", first.Value);
+        Assert.AreEqual("prior-rt", credential.Snapshot.RefreshToken);
+        Assert.AreEqual("prior-id", credential.Snapshot.IdToken);
+        CollectionAssert.AreEqual(ExpectedScopes, (System.Collections.ICollection)credential.Snapshot.Scopes);
+
+        clock.Now = clock.Now.AddMinutes(2);
+        AccessToken second = await credential.GetTokenAsync(context);
+        Assert.AreEqual("cleared-token", second.Value);
+        Assert.IsNull(credential.Snapshot.RefreshToken);
+        Assert.IsNull(credential.Snapshot.IdToken);
+        Assert.IsEmpty(credential.Snapshot.Scopes);
     }
 
     [TestMethod]

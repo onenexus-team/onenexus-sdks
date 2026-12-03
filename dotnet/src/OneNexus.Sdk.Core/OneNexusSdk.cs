@@ -64,6 +64,8 @@ public sealed class OneNexusSdk : IDisposable
     /// <summary>The configured service endpoint overrides for this SDK instance.</summary>
     public ServiceCatalog Endpoints { get; }
 
+    internal bool OwnsHttpClient => _ownsHttp;
+
     internal int MaxRetries { get; }
 
     internal TimeSpan MaxRetryDelay { get; }

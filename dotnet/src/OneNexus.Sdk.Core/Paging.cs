@@ -88,9 +88,14 @@ internal static class Paging
     {
         using var writer = new JsonSerializationWriter();
         writer.WriteObjectValue(null, request);
-        using Stream content = writer.GetSerializedContent();
-        using var document = JsonDocument.Parse(content);
-        return new JsonParseNode(document.RootElement).GetObjectValue(factory)
+        JsonElement json;
+        // Clone before disposing the document: Kiota's JsonParseNode stores untyped arrays as lazy enumerables over JsonElement.
+        using (Stream content = writer.GetSerializedContent())
+        using (JsonDocument document = JsonDocument.Parse(content))
+        {
+            json = document.RootElement.Clone();
+        }
+        return new JsonParseNode(json).GetObjectValue(factory)
             ?? throw new InvalidDataException("The list request could not be copied.");
     }
 }
