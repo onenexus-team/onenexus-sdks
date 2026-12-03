@@ -8,10 +8,13 @@ from typing import Any, Optional, TYPE_CHECKING, Union
 if TYPE_CHECKING:
     from .add_service_client_key.add_service_client_key_request_builder import AddServiceClientKeyRequestBuilder
     from .add_tenant_owner.add_tenant_owner_request_builder import AddTenantOwnerRequestBuilder
+    from .approve_directory_link.approve_directory_link_request_builder import ApproveDirectoryLinkRequestBuilder
     from .assign_role.assign_role_request_builder import AssignRoleRequestBuilder
     from .assume_s3_role.assume_s3_role_request_builder import AssumeS3RoleRequestBuilder
     from .attach_policy_to_role.attach_policy_to_role_request_builder import AttachPolicyToRoleRequestBuilder
+    from .clear_directory_pin.clear_directory_pin_request_builder import ClearDirectoryPinRequestBuilder
     from .confirm_change.confirm_change_request_builder import ConfirmChangeRequestBuilder
+    from .connect_tenant_directory.connect_tenant_directory_request_builder import ConnectTenantDirectoryRequestBuilder
     from .create_role.create_role_request_builder import CreateRoleRequestBuilder
     from .create_service_client.create_service_client_request_builder import CreateServiceClientRequestBuilder
     from .create_user.create_user_request_builder import CreateUserRequestBuilder
@@ -20,6 +23,7 @@ if TYPE_CHECKING:
     from .detach_policy_from_role.detach_policy_from_role_request_builder import DetachPolicyFromRoleRequestBuilder
     from .disable_service_client.disable_service_client_request_builder import DisableServiceClientRequestBuilder
     from .get_policy.get_policy_request_builder import GetPolicyRequestBuilder
+    from .list_directory_links.list_directory_links_request_builder import ListDirectoryLinksRequestBuilder
     from .list_my_tenants.list_my_tenants_request_builder import ListMyTenantsRequestBuilder
     from .list_policies.list_policies_request_builder import ListPoliciesRequestBuilder
     from .list_policy_attachments.list_policy_attachments_request_builder import ListPolicyAttachmentsRequestBuilder
@@ -30,12 +34,14 @@ if TYPE_CHECKING:
     from .list_service_clients.list_service_clients_request_builder import ListServiceClientsRequestBuilder
     from .list_users.list_users_request_builder import ListUsersRequestBuilder
     from .publish_policy.publish_policy_request_builder import PublishPolicyRequestBuilder
+    from .reject_directory_link.reject_directory_link_request_builder import RejectDirectoryLinkRequestBuilder
     from .remove_role_assignment.remove_role_assignment_request_builder import RemoveRoleAssignmentRequestBuilder
     from .remove_service_client_key.remove_service_client_key_request_builder import RemoveServiceClientKeyRequestBuilder
     from .remove_tenant_owner.remove_tenant_owner_request_builder import RemoveTenantOwnerRequestBuilder
     from .remove_user.remove_user_request_builder import RemoveUserRequestBuilder
     from .resend_user_invitation.resend_user_invitation_request_builder import ResendUserInvitationRequestBuilder
     from .send_change_code.send_change_code_request_builder import SendChangeCodeRequestBuilder
+    from .set_sign_in_rule.set_sign_in_rule_request_builder import SetSignInRuleRequestBuilder
     from .suspend_user.suspend_user_request_builder import SuspendUserRequestBuilder
     from .unsuspend_user.unsuspend_user_request_builder import UnsuspendUserRequestBuilder
     from .update_policy.update_policy_request_builder import UpdatePolicyRequestBuilder
@@ -73,6 +79,15 @@ class ApiRequestBuilder(BaseRequestBuilder):
         return AddTenantOwnerRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
+    def approve_directory_link(self) -> ApproveDirectoryLinkRequestBuilder:
+        """
+        The ApproveDirectoryLink property
+        """
+        from .approve_directory_link.approve_directory_link_request_builder import ApproveDirectoryLinkRequestBuilder
+
+        return ApproveDirectoryLinkRequestBuilder(self.request_adapter, self.path_parameters)
+    
+    @property
     def assign_role(self) -> AssignRoleRequestBuilder:
         """
         The AssignRole property
@@ -100,6 +115,15 @@ class ApiRequestBuilder(BaseRequestBuilder):
         return AttachPolicyToRoleRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
+    def clear_directory_pin(self) -> ClearDirectoryPinRequestBuilder:
+        """
+        The ClearDirectoryPin property
+        """
+        from .clear_directory_pin.clear_directory_pin_request_builder import ClearDirectoryPinRequestBuilder
+
+        return ClearDirectoryPinRequestBuilder(self.request_adapter, self.path_parameters)
+    
+    @property
     def confirm_change(self) -> ConfirmChangeRequestBuilder:
         """
         The ConfirmChange property
@@ -107,6 +131,15 @@ class ApiRequestBuilder(BaseRequestBuilder):
         from .confirm_change.confirm_change_request_builder import ConfirmChangeRequestBuilder
 
         return ConfirmChangeRequestBuilder(self.request_adapter, self.path_parameters)
+    
+    @property
+    def connect_tenant_directory(self) -> ConnectTenantDirectoryRequestBuilder:
+        """
+        The ConnectTenantDirectory property
+        """
+        from .connect_tenant_directory.connect_tenant_directory_request_builder import ConnectTenantDirectoryRequestBuilder
+
+        return ConnectTenantDirectoryRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
     def create_role(self) -> CreateRoleRequestBuilder:
@@ -179,6 +212,15 @@ class ApiRequestBuilder(BaseRequestBuilder):
         from .get_policy.get_policy_request_builder import GetPolicyRequestBuilder
 
         return GetPolicyRequestBuilder(self.request_adapter, self.path_parameters)
+    
+    @property
+    def list_directory_links(self) -> ListDirectoryLinksRequestBuilder:
+        """
+        The ListDirectoryLinks property
+        """
+        from .list_directory_links.list_directory_links_request_builder import ListDirectoryLinksRequestBuilder
+
+        return ListDirectoryLinksRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
     def list_my_tenants(self) -> ListMyTenantsRequestBuilder:
@@ -271,6 +313,15 @@ class ApiRequestBuilder(BaseRequestBuilder):
         return PublishPolicyRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
+    def reject_directory_link(self) -> RejectDirectoryLinkRequestBuilder:
+        """
+        The RejectDirectoryLink property
+        """
+        from .reject_directory_link.reject_directory_link_request_builder import RejectDirectoryLinkRequestBuilder
+
+        return RejectDirectoryLinkRequestBuilder(self.request_adapter, self.path_parameters)
+    
+    @property
     def remove_role_assignment(self) -> RemoveRoleAssignmentRequestBuilder:
         """
         The RemoveRoleAssignment property
@@ -323,6 +374,15 @@ class ApiRequestBuilder(BaseRequestBuilder):
         from .send_change_code.send_change_code_request_builder import SendChangeCodeRequestBuilder
 
         return SendChangeCodeRequestBuilder(self.request_adapter, self.path_parameters)
+    
+    @property
+    def set_sign_in_rule(self) -> SetSignInRuleRequestBuilder:
+        """
+        The SetSignInRule property
+        """
+        from .set_sign_in_rule.set_sign_in_rule_request_builder import SetSignInRuleRequestBuilder
+
+        return SetSignInRuleRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
     def suspend_user(self) -> SuspendUserRequestBuilder:

@@ -2212,6 +2212,698 @@
         }
       }
     },
+    "/api/ConnectTenantDirectory": {
+      "post": {
+        "tags": [
+          "ChangeConfirmation"
+        ],
+        "summary": "Asks to connect a Google or Microsoft directory to the caller's tenant, to require it, or to replace it.",
+        "description": "The caller must be an active owner of an active tenant whose rule is\n\"any method\". `Connect` and `ConnectAndRequire` need a tenant\nwith no directory, `Replace` one with a directory, which it\nreplaces and whose pins it clears, and `Require` the connected\ndirectory's provider. The change is confirmed on CAS's page at\n`continueAt`, with the caller's passkey or an emailed code, then a\nsign-in at the provider with its account picker: a company account,\nnever a personal one, and for `Require` the identity pinned on the\ncaller in the connected directory. That sign-in names the directory and\npins the caller's identity. Every owner is emailed.",
+        "operationId": "ConnectTenantDirectory",
+        "parameters": [
+          {
+            "name": "X-Nx1-Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectTenantDirectoryRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectTenantDirectoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The change, waiting for confirmation at `continueAt`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeConfirmationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The provider is not one CAS signs in with here.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an active owner of an active tenant, or not a person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant's rule or directory does not allow this intent now.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller has ten changes waiting already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "callerTenant",
+          "caller": "human",
+          "authorizationActions": [ ],
+          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key"
+        }
+      }
+    },
+    "/api/SetSignInRule": {
+      "post": {
+        "tags": [
+          "ChangeConfirmation"
+        ],
+        "summary": "Asks to set the caller's tenant back to \"any method\".",
+        "description": "Only `Any`, and only from a tenant whose rule is its directory; the\ndirectory stays connected and its pins stay. Anyone who can sign in to\nthe tenant's users then opens it, for as long as the rule lasts and the\nhour its access tokens keep working. Confirmed at `continueAt`\nthrough the directory, as the identity pinned on the caller. Every owner\nis emailed.",
+        "operationId": "SetSignInRule",
+        "parameters": [
+          {
+            "name": "X-Nx1-Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSignInRuleRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSignInRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The change, waiting for confirmation at `continueAt`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeConfirmationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A rule other than `Any`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an active owner of an active tenant, or not a person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant's rule is \"any method\" already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller has ten changes waiting already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "callerTenant",
+          "caller": "human",
+          "authorizationActions": [ ],
+          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key"
+        }
+      }
+    },
+    "/api/ApproveDirectoryLink": {
+      "post": {
+        "tags": [
+          "ChangeConfirmation"
+        ],
+        "summary": "Asks to approve a directory identity that waits on a user of the caller's tenant.",
+        "description": "Acts only while the user still has `identity` waiting. For an\ninvited user whose account does not sign in yet, while the invitation\nis open, approving also confirms the account, ties the identity to it,\nand activates the user; an identity tied to another account cannot be\napproved for it. Otherwise approving only pins.",
+        "operationId": "ApproveDirectoryLink",
+        "parameters": [
+          {
+            "name": "X-Nx1-Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryLinkRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The change, waiting for confirmation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeConfirmationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an active owner of an active tenant, or not a person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The user has no such identity waiting.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller has ten changes waiting already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "callerTenant",
+          "caller": "human",
+          "authorizationActions": [ ],
+          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key",
+          "sensitiveData": "personalData"
+        }
+      }
+    },
+    "/api/RejectDirectoryLink": {
+      "post": {
+        "tags": [
+          "ChangeConfirmation"
+        ],
+        "summary": "Asks to reject a directory identity that waits on a user of the caller's tenant.",
+        "description": "Acts only while the user still has `identity` waiting. The user's next crossing of the door asks again.",
+        "operationId": "RejectDirectoryLink",
+        "parameters": [
+          {
+            "name": "X-Nx1-Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryLinkRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The change, waiting for confirmation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeConfirmationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an active owner of an active tenant, or not a person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The user has no such identity waiting.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller has ten changes waiting already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "callerTenant",
+          "caller": "human",
+          "authorizationActions": [ ],
+          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key",
+          "sensitiveData": "personalData"
+        }
+      }
+    },
+    "/api/ClearDirectoryPin": {
+      "post": {
+        "tags": [
+          "ChangeConfirmation"
+        ],
+        "summary": "Asks to clear the directory identity pinned on a user of the caller's tenant.",
+        "description": "Acts only while `identity` is still the user's pin, for example\nonce the person has a new account in the directory. Their next crossing\nof the door pins again under the same rule.",
+        "operationId": "ClearDirectoryPin",
+        "parameters": [
+          {
+            "name": "X-Nx1-Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryLinkRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The change, waiting for confirmation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeConfirmationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an active owner of an active tenant, or not a person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The user has no such pin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller has ten changes waiting already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "callerTenant",
+          "caller": "human",
+          "authorizationActions": [ ],
+          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key",
+          "sensitiveData": "personalData"
+        }
+      }
+    },
+    "/api/ListDirectoryLinks": {
+      "post": {
+        "tags": [
+          "ChangeConfirmation"
+        ],
+        "summary": "Lists the caller's tenant's sign-in rule, its directory, and its users' directory identities.",
+        "description": "For the console's directory links screen. Owner only; changes nothing,\nso it needs no confirmation. Lists every live user: with an identity pinned or\nwaiting, and without one yet, which their next crossing of the door settles.",
+        "operationId": "ListDirectoryLinks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListDirectoryLinksRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListDirectoryLinksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The tenant's rule, directory and a page of links.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListDirectoryLinksResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an active owner of an active tenant, or not a person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "read",
+          "tenantScope": "callerTenant",
+          "caller": "human",
+          "authorizationActions": [ ],
+          "sensitiveData": "personalData"
+        }
+      }
+    },
     "/api/SendChangeCode": {
       "post": {
         "tags": [
@@ -2344,7 +3036,7 @@
           "ChangeConfirmation"
         ],
         "summary": "Confirms one of the caller's waiting changes, and makes it.",
-        "description": "Send exactly one of `passkeyAnswer`, the browser's answer to the\nchange's passkey request from one of the caller's own passkeys, made on\nCAS's or the console's page; and `code`, from `SendChangeCode`.\nA wrong passkey answer ends the change, and so do five wrong codes. The\nchange is made exactly as it was asked for, after every check is made\nagain, and only once.",
+        "description": "Send exactly one of `passkeyAnswer`, the browser's answer to the\nchange's passkey request from one of the caller's own passkeys, made on\nCAS's or the console's page; and `code`, from `SendChangeCode`.\nA wrong passkey answer ends the change, and so do five wrong codes. The\nchange is made exactly as it was asked for, after every check is made\nagain, and only once. A change that came back with `continueAt` is\nconfirmed there, not here.",
         "operationId": "ConfirmChange",
         "parameters": [
           {
@@ -2420,7 +3112,7 @@
             }
           },
           "409": {
-            "description": "The change can no longer be made, such as for the tenant's last active owner.",
+            "description": "The change can no longer be made, such as for the tenant's last active owner, or is confirmed on CAS's page.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3758,7 +4450,7 @@
           "TenantUser"
         ],
         "summary": "Removes a member from the authenticated caller's tenant for good.",
-        "description": "Requires `CAS::RemoveUser` on the target user's canonical URI.\nThe tenant is derived from the caller and must be active. The member,\ninvited, active or suspended, becomes `Deleted` and loses its role\nassignments in one transaction. Nothing undoes it: the person is invited\nagain as a new user. Removing an invited member withdraws the\ninvitation. An owner is refused (409) until the tenant's owner page\nmakes them a member, and so is the caller's own user. The person's\naccount, session and users in other tenants are untouched. Repeating the\ncall on a removed member returns 204. CAS refuses the member's tokens\nfrom the commit; regional authorization observes the change after CDC\nprojection, and access tokens already issued stay valid until they expire.",
+        "description": "Requires `CAS::RemoveUser` on the target user's canonical URI.\nThe tenant is derived from the caller and must be active. The member,\ninvited, active or suspended, becomes `Deleted` and loses its role\nassignments in one transaction. Nothing undoes it: the person is invited\nagain as a new user. Removing an invited member withdraws the\ninvitation. An owner is refused (409) until a confirmed\n`RemoveTenantOwner` makes them a member, and so is the caller's own user. The person's\naccount, session and users in other tenants are untouched. Repeating the\ncall on a removed member returns 204. CAS refuses the member's tokens\nfrom the commit; regional authorization observes the change after CDC\nprojection, and access tokens already issued stay valid until they expire.",
         "operationId": "RemoveUser",
         "parameters": [
           {
@@ -4364,10 +5056,18 @@
                 "type": "null"
               },
               {
-                "description": "The `PublicKeyCredentialRequestOptions` for the caller's passkeys,\nas WebAuthn's JSON, or `null` when the caller has no passkey and\nconfirms with an emailed code.",
+                "description": "The `PublicKeyCredentialRequestOptions` for the caller's passkeys,\nas WebAuthn's JSON, or `null` when the caller has no passkey and\nconfirms with an emailed code, or confirms at Uri? ChangeConfirmationResponse.ContinueAt.",
                 "$ref": "#/components/schemas/JsonElement"
               }
             ]
+          },
+          "continueAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Set for a change that ends at Google or Microsoft, and for every change\nin a tenant whose rule is its directory: CAS's page for the change. The\nconsole sends the whole page there with a `returnUrl` on its own\naddress, and does not confirm the change itself.",
+            "format": "uri"
           }
         },
         "additionalProperties": false,
@@ -4404,6 +5104,26 @@
         },
         "additionalProperties": false,
         "description": "Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code."
+      },
+      "ConnectTenantDirectoryRequest": {
+        "required": [
+          "provider",
+          "intent"
+        ],
+        "type": "object",
+        "properties": {
+          "provider": {
+            "maxLength": 20,
+            "minLength": 0,
+            "type": "string",
+            "description": "`google` or `microsoft`. For DirectoryIntent.Require, the connected directory's."
+          },
+          "intent": {
+            "$ref": "#/components/schemas/DirectoryIntent"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/ConnectTenantDirectory`."
       },
       "CreateAuthorizationRoleRequest": {
         "required": [
@@ -4626,6 +5346,89 @@
         "additionalProperties": false,
         "description": "Request body for `POST /api/DetachPolicyFromRole`."
       },
+      "DirectoryIntent": {
+        "enum": [
+          "Connect",
+          "ConnectAndRequire",
+          "Require",
+          "Replace"
+        ],
+        "description": "How `ConnectTenantDirectory` connects the directory."
+      },
+      "DirectoryLink": {
+        "required": [
+          "userId",
+          "displayName",
+          "email",
+          "kind",
+          "status"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "description": "The user's OneNexus address."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/UserKind"
+          },
+          "status": {
+            "$ref": "#/components/schemas/UserLifecycleState"
+          },
+          "identity": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The identity, to name in an approval, a rejection or a clearing; `null` until the user first passes the door."
+          },
+          "directoryAddress": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The address the directory gave; `null` when it gave none."
+          },
+          "pinnedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When an owner or a matching address approved it; `null` while it waits for an owner, or with no identity.",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false,
+        "description": "A user's directory identity in the tenant."
+      },
+      "DirectoryLinkRequest": {
+        "required": [
+          "userId",
+          "identity"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "identity": {
+            "maxLength": 320,
+            "minLength": 0,
+            "type": "string",
+            "description": "The identity as `ListDirectoryLinks` returned it."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/ApproveDirectoryLink`, `RejectDirectoryLink` and `ClearDirectoryPin`."
+      },
       "DisableServiceClientRequest": {
         "required": [
           "serviceClientId"
@@ -4738,6 +5541,85 @@
         },
         "additionalProperties": false,
         "description": "Response body for `POST /api/ListRoles`."
+      },
+      "ListDirectoryLinksRequest": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "maximum": 200,
+            "minimum": 1,
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "after": {
+            "maxLength": 36,
+            "minLength": 0,
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Forward cursor returned by the preceding response. Mutually exclusive with string? ListDirectoryLinksRequest.Before."
+          },
+          "before": {
+            "maxLength": 36,
+            "minLength": 0,
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Backward cursor returned by the preceding response. Mutually exclusive with string? ListDirectoryLinksRequest.After."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/ListDirectoryLinks`."
+      },
+      "ListDirectoryLinksResponse": {
+        "required": [
+          "signInRule",
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "signInRule": {
+            "$ref": "#/components/schemas/SignInPolicy"
+          },
+          "directory": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The connected directory; `null` when none is.",
+                "$ref": "#/components/schemas/TenantDirectory"
+              }
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryLink"
+            },
+            "description": "The tenant's live users with their directory identities, ordered by user id."
+          },
+          "before": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "after": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "description": "Response body for `POST /api/ListDirectoryLinks`."
       },
       "ListMyTenantsRequest": {
         "type": "object",
@@ -5536,6 +6418,27 @@
         "additionalProperties": false,
         "description": "A public key registered on a service client."
       },
+      "SetSignInRuleRequest": {
+        "required": [
+          "rule"
+        ],
+        "type": "object",
+        "properties": {
+          "rule": {
+            "description": "Only `Any`: a directory is required through\n`ConnectTenantDirectory`, whose sign-in proves the owner can pass it.",
+            "$ref": "#/components/schemas/SignInPolicy"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/SetSignInRule`."
+      },
+      "SignInPolicy": {
+        "enum": [
+          "Any",
+          "Directory"
+        ],
+        "description": "The tenant's sign-in rule (federated-sign-in.md, \"The company's rule is enforced at the tenant's door\")."
+      },
       "SuspendUserRequest": {
         "required": [
           "userId"
@@ -5570,6 +6473,32 @@
         },
         "additionalProperties": false,
         "description": "Response body for `POST /api/SuspendUser`."
+      },
+      "TenantDirectory": {
+        "required": [
+          "provider",
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "`google` or `microsoft`."
+          },
+          "id": {
+            "type": "string",
+            "description": "The Workspace domain (`hd`) or the Entra directory id (`tid`)."
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The Workspace domain, or the domain of the address that connected an Entra directory."
+          }
+        },
+        "additionalProperties": false,
+        "description": "A tenant's connected directory."
       },
       "TenantOwnerChangeRequest": {
         "required": [

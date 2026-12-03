@@ -12,6 +12,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, vi 
 
 import { CasClient } from '../src/client.js';
 import {
+    DirectoryIntent,
+    SignInPolicy,
     UserLifecycleState,
     UserLifecycleStateObject,
     type CreateUserRequest,
@@ -554,6 +556,100 @@ describe('CasClient', () => {
                 `ConfirmChange:{"changeId":"${changeId}","code":"035790"}`,
                 `ConfirmChange:{"changeId":"${changeId}","passkeyAnswer":{"id":"cred-1","response":{"clientDataJSON":"eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0="}}}`,
             ]);
+        });
+
+        it('binds company-directory methods to their generated RPC operations', async () => {
+            const changeId = '0193fabc-1234-7def-abcd-1234567890b0';
+            const userId = '0193fabc-1234-7def-abcd-1234567890b1';
+            const identity = `microsoft:3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01:${userId}`;
+            const expiresAtIso = '2026-12-03T10:10:00Z';
+            const continueAt = `https://auth.onenexus.test/t/confirm-change/${changeId}`;
+            const wireChange = {
+                changeId,
+                description: 'Connect a Microsoft directory to Acme?',
+                expiresAt: expiresAtIso,
+                passkeyRequest: null,
+                continueAt,
+            };
+            const expectedChange = {
+                changeId,
+                description: 'Connect a Microsoft directory to Acme?',
+                expiresAt: new Date(expiresAtIso),
+                passkeyRequest: null,
+                continueAt,
+            };
+            const pinnedAtIso = '2026-12-03T09:00:00Z';
+            const wireLinks = {
+                signInRule: 'Directory',
+                directory: {
+                    provider: 'microsoft',
+                    id: '3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01',
+                    name: 'acme.example',
+                },
+                items: [
+                    {
+                        userId,
+                        displayName: 'Bob Tran',
+                        email: 'bob@acme.example',
+                        kind: 'Member',
+                        status: 'Active',
+                        identity,
+                        directoryAddress: 'bob@acme.example',
+                        pinnedAt: pinnedAtIso,
+                    },
+                ],
+                after: 'cursor-2',
+                before: null,
+            };
+            const observed: string[] = [];
+            const keys: (string | null)[] = [];
+            const handle = (operation: string, reply: () => Response) =>
+                http.post(`${BASE_URL}/api/${operation}`, async ({ request }) => {
+                    keys.push(request.headers.get('x-nx1-idempotency-key'));
+                    observed.push(`${operation}:${JSON.stringify(await request.json())}`);
+                    return reply();
+                });
+            server.use(
+                ...[
+                    'ConnectTenantDirectory',
+                    'SetSignInRule',
+                    'ApproveDirectoryLink',
+                    'RejectDirectoryLink',
+                    'ClearDirectoryPin',
+                ].map((operation) => handle(operation, () => HttpResponse.json(wireChange))),
+                handle('ListDirectoryLinks', () => HttpResponse.json(wireLinks)),
+            );
+
+            const cas = new CasClient({ baseUrl: BASE_URL, credentials: staticCreds() });
+            const link = { userId, identity };
+            expect(
+                await cas.connectTenantDirectory({
+                    provider: 'microsoft',
+                    intent: DirectoryIntent.ConnectAndRequire,
+                }),
+            ).toEqual(expectedChange);
+            expect(await cas.setSignInRule({ rule: SignInPolicy.Any })).toEqual(expectedChange);
+            expect(await cas.approveDirectoryLink(link)).toEqual(expectedChange);
+            expect(await cas.rejectDirectoryLink(link)).toEqual(expectedChange);
+            expect(await cas.clearDirectoryPin(link)).toEqual(expectedChange);
+            const links = await cas.listDirectoryLinks({ limit: 50 });
+            expect(links.signInRule).toBe(SignInPolicy.Directory);
+            expect(links.directory?.id).toBe('3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01');
+            expect(links.items[0]?.identity).toBe(identity);
+            expect(links.items[0]?.pinnedAt).toEqual(new Date(pinnedAtIso));
+            expect(links.after).toBe('cursor-2');
+            expect(observed).toEqual([
+                'ConnectTenantDirectory:{"intent":"ConnectAndRequire","provider":"microsoft"}',
+                'SetSignInRule:{"rule":"Any"}',
+                `ApproveDirectoryLink:{"identity":"${identity}","userId":"${userId}"}`,
+                `RejectDirectoryLink:{"identity":"${identity}","userId":"${userId}"}`,
+                `ClearDirectoryPin:{"identity":"${identity}","userId":"${userId}"}`,
+                'ListDirectoryLinks:{"limit":50}',
+            ]);
+            // Every change carries its own key; the read carries none.
+            expect(new Set(keys.slice(0, 5)).size).toBe(5);
+            expect(keys.slice(0, 5).every((key) => key !== null)).toBe(true);
+            expect(keys[5]).toBeNull();
         });
 
         it('binds authorization policy methods to their generated RPC operations', async () => {

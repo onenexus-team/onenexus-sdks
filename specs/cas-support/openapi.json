@@ -1250,6 +1250,94 @@
         }
       }
     },
+    "/support-api/ResetTenantSignInPolicy": {
+      "post": {
+        "tags": [
+          "Tenant"
+        ],
+        "summary": "Sets a tenant's sign-in rule back to \"any method\" and disconnects its directory.",
+        "description": "For a directory tenant no owner can pass. Every directory identity pinned\non its users is cleared, waiting ones included, and its owners' open\nchanges end, so none confirmed before the reset finishes after it. Every\nowner is emailed. This lowers the tenant's protection on request: the\nrunbook confirms the request through a second channel, and when a stolen\nmailbox made the switch, pairs it with SuspendTenantUser for the user who\nmade it and every owner added since.",
+        "operationId": "ResetTenantSignInPolicy",
+        "parameters": [
+          {
+            "name": "X-Nx1-Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetTenantSignInPolicyRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetTenantSignInPolicyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The rule is \"any method\" and no directory is connected.",
+            "content": {
+              "application/json": { }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No tenant has that id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "selectedTenant",
+          "caller": "operator",
+          "authorizationActions": [
+            "CAS::ResetTenantSignInPolicy"
+          ],
+          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key"
+        }
+      }
+    },
     "/support-api/UnsuspendTenant": {
       "post": {
         "tags": [
@@ -2512,6 +2600,21 @@
         },
         "additionalProperties": false,
         "description": "Response body for `POST /support-api/ResendInvitation`."
+      },
+      "ResetTenantSignInPolicyRequest": {
+        "required": [
+          "tenantId"
+        ],
+        "type": "object",
+        "properties": {
+          "tenantId": {
+            "type": "string",
+            "description": "The tenant whose rule goes back to \"any method\" and whose directory is disconnected.",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /support-api/ResetTenantSignInPolicy`."
       },
       "S3AccessKey": {
         "required": [

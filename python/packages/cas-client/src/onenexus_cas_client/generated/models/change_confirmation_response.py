@@ -18,6 +18,8 @@ class ChangeConfirmationResponse(Parsable):
     """
     # The changeId property
     change_id: UUID
+    # Set for a change that ends at Google or Microsoft, and for every changein a tenant whose rule is its directory: CAS's page for the change. Theconsole sends the whole page there with a `returnUrl` on its ownaddress, and does not confirm the change itself.
+    continue_at: Optional[str] = None
     # The change as a question in the caller's language, such as "Make Bob Tran (bob@alice-labs.com) an owner of alice-labs?".
     description: str
     # When the change can no longer be confirmed, ten minutes after it was asked for.
@@ -53,6 +55,7 @@ class ChangeConfirmationResponse(Parsable):
 
         fields: dict[str, Callable[[Any], None]] = {
             "changeId": lambda n : setattr(self, 'change_id', n.get_uuid_value()),
+            "continueAt": lambda n : setattr(self, 'continue_at', n.get_str_value()),
             "description": lambda n : setattr(self, 'description', n.get_str_value()),
             "expiresAt": lambda n : setattr(self, 'expires_at', n.get_datetime_value()),
             "passkeyRequest": lambda n : setattr(self, 'passkey_request', n.get_object_value(JsonElement)),
@@ -68,6 +71,7 @@ class ChangeConfirmationResponse(Parsable):
         if writer is None:
             raise TypeError("writer cannot be null.")
         writer.write_uuid_value("changeId", self.change_id)
+        writer.write_str_value("continueAt", self.continue_at)
         writer.write_str_value("description", self.description)
         writer.write_datetime_value("expiresAt", self.expires_at)
         writer.write_object_value("passkeyRequest", self.passkey_request)

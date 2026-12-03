@@ -35,6 +35,7 @@ from .generated.models.authorization_relationship_removed_response import (
 )
 from .generated.models.change_confirmation_response import ChangeConfirmationResponse
 from .generated.models.confirm_change_request import ConfirmChangeRequest
+from .generated.models.connect_tenant_directory_request import ConnectTenantDirectoryRequest
 from .generated.models.create_authorization_role_request import CreateAuthorizationRoleRequest
 from .generated.models.create_authorization_role_response import CreateAuthorizationRoleResponse
 from .generated.models.create_service_client_request import CreateServiceClientRequest
@@ -46,6 +47,7 @@ from .generated.models.delete_authorization_role_response import DeleteAuthoriza
 from .generated.models.delete_policy_request import DeletePolicyRequest
 from .generated.models.delete_policy_response import DeletePolicyResponse
 from .generated.models.detach_policy_from_role_request import DetachPolicyFromRoleRequest
+from .generated.models.directory_link_request import DirectoryLinkRequest
 from .generated.models.disable_service_client_request import DisableServiceClientRequest
 from .generated.models.disable_service_client_response import DisableServiceClientResponse
 from .generated.models.empty_s3_request import EmptyS3Request
@@ -54,6 +56,8 @@ from .generated.models.get_policy_request import GetPolicyRequest
 from .generated.models.get_policy_response import GetPolicyResponse
 from .generated.models.list_authorization_roles_request import ListAuthorizationRolesRequest
 from .generated.models.list_authorization_roles_response import ListAuthorizationRolesResponse
+from .generated.models.list_directory_links_request import ListDirectoryLinksRequest
+from .generated.models.list_directory_links_response import ListDirectoryLinksResponse
 from .generated.models.list_my_tenants_request import ListMyTenantsRequest
 from .generated.models.list_my_tenants_response import ListMyTenantsResponse
 from .generated.models.list_policies_request import ListPoliciesRequest
@@ -75,6 +79,7 @@ from .generated.models.remove_service_client_key_response import RemoveServiceCl
 from .generated.models.remove_user_request import RemoveUserRequest
 from .generated.models.resend_user_invitation_request import ResendUserInvitationRequest
 from .generated.models.send_change_code_request import SendChangeCodeRequest
+from .generated.models.set_sign_in_rule_request import SetSignInRuleRequest
 from .generated.models.suspend_user_request import SuspendUserRequest
 from .generated.models.suspend_user_response import SuspendUserResponse
 from .generated.models.tenant_owner_change_request import TenantOwnerChangeRequest
@@ -268,11 +273,123 @@ class CasClient:
         """Confirm one of the caller's waiting changes, which CAS then makes, once.
 
         Send exactly one of ``passkey_answer`` and ``code``. The request carries nothing about
-        the change itself, so CAS makes exactly the change that was asked for.
+        the change itself, so CAS makes exactly the change that was asked for. A change that
+        came back with ``continue_at`` is confirmed on that page, not here (409).
 
         API operation: ``POST /api/ConfirmChange``.
         """
         await self._client.api.confirm_change.post(request, _idempotency_request_configuration())
+
+    async def connect_tenant_directory(
+        self, request: ConnectTenantDirectoryRequest
+    ) -> ChangeConfirmationResponse:
+        """Ask to connect a Google or Microsoft directory to the caller's tenant, to require
+        it, or to replace it.
+
+        The caller must be an active owner of a tenant whose rule is "any method". ``Connect``
+        and ``ConnectAndRequire`` need a tenant with no directory, ``Replace`` one with a
+        directory, whose pins it clears, and ``Require`` the connected directory's provider;
+        otherwise CAS refuses (409). The change comes back with ``continue_at``: send the person
+        there, with a ``returnUrl`` on your own address. CAS confirms it there and ends with a
+        sign-in at the provider, which names the directory and pins the caller's identity.
+
+        API operation: ``POST /api/ConnectTenantDirectory``.
+        """
+        response = await self._client.api.connect_tenant_directory.post(
+            request, _idempotency_request_configuration()
+        )
+        if response is None:
+            raise RuntimeError("CAS ConnectTenantDirectory returned no response body")
+        return response
+
+    async def set_sign_in_rule(self, request: SetSignInRuleRequest) -> ChangeConfirmationResponse:
+        """Ask to set the caller's tenant back to "any method".
+
+        Only ``Any``, and only from a tenant whose rule is its directory; a tenant on "any
+        method" already is refused (409). The directory stays connected and its pins stay. The
+        change comes back with ``continue_at``, where the caller confirms it by signing in
+        through the directory.
+
+        API operation: ``POST /api/SetSignInRule``.
+        """
+        response = await self._client.api.set_sign_in_rule.post(
+            request, _idempotency_request_configuration()
+        )
+        if response is None:
+            raise RuntimeError("CAS SetSignInRule returned no response body")
+        return response
+
+    async def list_directory_links(
+        self, request: ListDirectoryLinksRequest | None = None
+    ) -> ListDirectoryLinksResponse:
+        """List the caller's tenant's sign-in rule, its directory, and a page of its live users
+        with their directory identities: pinned, waiting for an owner, or none yet.
+
+        Owner only. It changes nothing, so it needs no confirmation. Send one returned cursor
+        at a time.
+
+        API operation: ``POST /api/ListDirectoryLinks``.
+        """
+        response = await self._client.api.list_directory_links.post(
+            request or ListDirectoryLinksRequest()
+        )
+        if response is None:
+            raise RuntimeError("CAS ListDirectoryLinks returned no response body")
+        return response
+
+    async def approve_directory_link(
+        self, request: DirectoryLinkRequest
+    ) -> ChangeConfirmationResponse:
+        """Ask to approve a directory identity waiting on a user of the caller's tenant.
+
+        Name the ``identity`` as ``list_directory_links`` returned it; a user with no such
+        identity waiting is not found (404). For an invited user whose account does not sign in
+        yet, approving also confirms the account and activates the user. Confirm the returned
+        change like an owner change, or at ``continue_at`` when it is set.
+
+        API operation: ``POST /api/ApproveDirectoryLink``.
+        """
+        response = await self._client.api.approve_directory_link.post(
+            request, _idempotency_request_configuration()
+        )
+        if response is None:
+            raise RuntimeError("CAS ApproveDirectoryLink returned no response body")
+        return response
+
+    async def reject_directory_link(
+        self, request: DirectoryLinkRequest
+    ) -> ChangeConfirmationResponse:
+        """Ask to reject a directory identity waiting on a user of the caller's tenant.
+
+        A user with no such identity waiting is not found (404). The user's next sign-in
+        through the directory asks again.
+
+        API operation: ``POST /api/RejectDirectoryLink``.
+        """
+        response = await self._client.api.reject_directory_link.post(
+            request, _idempotency_request_configuration()
+        )
+        if response is None:
+            raise RuntimeError("CAS RejectDirectoryLink returned no response body")
+        return response
+
+    async def clear_directory_pin(
+        self, request: DirectoryLinkRequest
+    ) -> ChangeConfirmationResponse:
+        """Ask to clear the directory identity pinned on a user of the caller's tenant, for
+        example once the person has a new account in the directory.
+
+        A user whose pin is not ``identity`` is not found (404). The user's next sign-in
+        through the directory pins again, under the same rule.
+
+        API operation: ``POST /api/ClearDirectoryPin``.
+        """
+        response = await self._client.api.clear_directory_pin.post(
+            request, _idempotency_request_configuration()
+        )
+        if response is None:
+            raise RuntimeError("CAS ClearDirectoryPin returned no response body")
+        return response
 
     async def list_s3_roles(self) -> ListS3RolesResponse:
         """
@@ -714,6 +831,7 @@ __all__ = [
     "CasClient",
     "ChangeConfirmationResponse",
     "ConfirmChangeRequest",
+    "ConnectTenantDirectoryRequest",
     "CreateAuthorizationRoleRequest",
     "CreateAuthorizationRoleResponse",
     "CreateServiceClientRequest",
@@ -725,12 +843,15 @@ __all__ = [
     "DeletePolicyRequest",
     "DeletePolicyResponse",
     "DetachPolicyFromRoleRequest",
+    "DirectoryLinkRequest",
     "DisableServiceClientRequest",
     "DisableServiceClientResponse",
     "GetPolicyRequest",
     "GetPolicyResponse",
     "ListAuthorizationRolesRequest",
     "ListAuthorizationRolesResponse",
+    "ListDirectoryLinksRequest",
+    "ListDirectoryLinksResponse",
     "ListMyTenantsResponse",
     "ListPoliciesRequest",
     "ListPoliciesResponse",
@@ -751,6 +872,7 @@ __all__ = [
     "RemoveUserRequest",
     "ResendUserInvitationRequest",
     "SendChangeCodeRequest",
+    "SetSignInRuleRequest",
     "SuspendUserRequest",
     "SuspendUserResponse",
     "TenantOwnerChangeRequest",

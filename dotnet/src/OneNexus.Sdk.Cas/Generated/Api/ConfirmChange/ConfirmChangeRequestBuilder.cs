@@ -34,7 +34,7 @@ namespace OneNexus.Sdk.Cas.Api.ConfirmChange
         {
         }
         /// <summary>
-        /// Send exactly one of `passkeyAnswer`, the browser&apos;s answer to thechange&apos;s passkey request from one of the caller&apos;s own passkeys, made onCAS&apos;s or the console&apos;s page; and `code`, from `SendChangeCode`.A wrong passkey answer ends the change, and so do five wrong codes. Thechange is made exactly as it was asked for, after every check is madeagain, and only once.
+        /// Send exactly one of `passkeyAnswer`, the browser&apos;s answer to thechange&apos;s passkey request from one of the caller&apos;s own passkeys, made onCAS&apos;s or the console&apos;s page; and `code`, from `SendChangeCode`.A wrong passkey answer ends the change, and so do five wrong codes. Thechange is made exactly as it was asked for, after every check is madeagain, and only once. A change that came back with `continueAt` isconfirmed there, not here.
         /// </summary>
         /// <param name="body">Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code.</param>
         /// <param name="cancellationToken">Cancellation token to use when cancelling requests</param>
@@ -68,7 +68,7 @@ namespace OneNexus.Sdk.Cas.Api.ConfirmChange
             await RequestAdapter.SendNoContentAsync(requestInfo, errorMapping, cancellationToken).ConfigureAwait(false);
         }
         /// <summary>
-        /// Send exactly one of `passkeyAnswer`, the browser&apos;s answer to thechange&apos;s passkey request from one of the caller&apos;s own passkeys, made onCAS&apos;s or the console&apos;s page; and `code`, from `SendChangeCode`.A wrong passkey answer ends the change, and so do five wrong codes. Thechange is made exactly as it was asked for, after every check is madeagain, and only once.
+        /// Send exactly one of `passkeyAnswer`, the browser&apos;s answer to thechange&apos;s passkey request from one of the caller&apos;s own passkeys, made onCAS&apos;s or the console&apos;s page; and `code`, from `SendChangeCode`.A wrong passkey answer ends the change, and so do five wrong codes. Thechange is made exactly as it was asked for, after every check is madeagain, and only once. A change that came back with `continueAt` isconfirmed there, not here.
         /// </summary>
         /// <returns>A <see cref="RequestInformation"/></returns>
         /// <param name="body">Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code.</param>

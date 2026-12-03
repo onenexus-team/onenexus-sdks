@@ -31,7 +31,10 @@ export type UpdatePolicyRequest = Omit<GeneratedUpdatePolicyRequest, 'document'>
     document: JsonElement;
 };
 
-/** A change waiting for the caller to confirm it with `POST /api/ConfirmChange`. */
+/**
+ * A change waiting for the caller to confirm it: with `POST /api/ConfirmChange`, or on CAS's page
+ * at `continueAt` when that is set.
+ */
 export type ChangeConfirmationResponse = Omit<
     GeneratedChangeConfirmationResponse,
     'passkeyRequest'
@@ -72,6 +75,9 @@ export function mapChangeConfirmationResponse(
         description: response.description,
         expiresAt: response.expiresAt,
     };
+    if (response.continueAt !== undefined) {
+        mapped.continueAt = response.continueAt;
+    }
     if (response.passkeyRequest !== undefined) {
         mapped.passkeyRequest =
             response.passkeyRequest === null

@@ -314,6 +314,15 @@ export function createResendInvitationResponseFromDiscriminatorValue(parseNode: 
 /**
  * Creates a new instance of the appropriate class based on discriminator value
  * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {ResetTenantSignInPolicyRequest}
+ */
+// @ts-ignore
+export function createResetTenantSignInPolicyRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoResetTenantSignInPolicyRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
  * @returns {S3AccessKey}
  */
 // @ts-ignore
@@ -915,6 +924,17 @@ export function deserializeIntoResendInvitationResponse(resendInvitationResponse
 }
 /**
  * The deserialization information for the current model
+ * @param ResetTenantSignInPolicyRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoResetTenantSignInPolicyRequest(resetTenantSignInPolicyRequest: Partial<ResetTenantSignInPolicyRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "tenantId": n => { resetTenantSignInPolicyRequest.tenantId = n.getGuidValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
  * @param S3AccessKey The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -1416,6 +1436,15 @@ export interface ResendInvitationResponse extends Parsable {
     userId: Guid;
 }
 /**
+ * Request body for `POST /support-api/ResetTenantSignInPolicy`.
+ */
+export interface ResetTenantSignInPolicyRequest extends Parsable {
+    /**
+     * The tenant whose rule goes back to "any method" and whose directory is disconnected.
+     */
+    tenantId: Guid;
+}
+/**
  * An S3 access key. string? S3AccessKey.SecretAccessKey is only present on theresponse that first created the key — persist it immediately.
  */
 export interface S3AccessKey extends Parsable {
@@ -1861,6 +1890,17 @@ export function serializeResendInvitationResponse(writer: SerializationWriter, r
     writer.writeDateValue("acceptInvitationExpiresAt", resendInvitationResponse.acceptInvitationExpiresAt);
     writer.writeNumberValue("invitationSendCount", resendInvitationResponse.invitationSendCount);
     writer.writeGuidValue("userId", resendInvitationResponse.userId);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param ResetTenantSignInPolicyRequest The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeResetTenantSignInPolicyRequest(writer: SerializationWriter, resetTenantSignInPolicyRequest: Partial<ResetTenantSignInPolicyRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!resetTenantSignInPolicyRequest || isSerializingDerivedType) { return; }
+    writer.writeGuidValue("tenantId", resetTenantSignInPolicyRequest.tenantId);
 }
 /**
  * Serializes information the current object
