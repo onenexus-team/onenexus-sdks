@@ -73,7 +73,7 @@ namespace OneNexus.Sdk.Cas.Models
                 { "displayName", n => { if (n.GetStringValue() is { } v) DisplayName = v; } },
                 { "id", n => { if (n.GetGuidValue() is { } v) Id = v; } },
                 { "keys", n => { if (n.GetCollectionOfObjectValues<global::OneNexus.Sdk.Cas.Models.ServiceClientKey>(global::OneNexus.Sdk.Cas.Models.ServiceClientKey.CreateFromDiscriminatorValue)?.AsList() is { } v) Keys = v; } },
-                { "lifecycleState", n => { if (n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.OidcApplicationLifecycleState>() is { } v) LifecycleState = v; } },
+                { "lifecycleState", n => { LifecycleState = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.OidcApplicationLifecycleState>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'LifecycleState'."); } },
                 { "uri", n => { if (n.GetStringValue() is { } v) Uri = v; } },
             };
         }

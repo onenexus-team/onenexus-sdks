@@ -67,7 +67,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "message_code", n => { if (n.GetStringValue() is { } v) MessageCode = v; } },
                 { "operation_id", n => { OperationId = n.GetGuidValue(); } },
                 { "resource_id", n => { if (n.GetGuidValue() is { } v) ResourceId = v; } },
-                { "status", n => { if (n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceInstanceStatus>() is { } v) Status = v; } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceInstanceStatus>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
             };
         }
         /// <summary>

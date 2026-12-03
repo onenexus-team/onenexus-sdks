@@ -82,7 +82,7 @@ namespace OneNexus.Sdk.MLOps.Models
         {
             return new Dictionary<string, Action<IParseNode>>
             {
-                { "decision", n => { if (n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.SupportAttemptResponse_decision>() is { } v) Decision = v; } },
+                { "decision", n => { Decision = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.SupportAttemptResponse_decision>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Decision'."); } },
                 { "event_id", n => { if (n.GetStringValue() is { } v) EventId = v; } },
                 { "observed_at", n => { if (n.GetDateTimeOffsetValue() is { } v) ObservedAt = v; } },
                 { "policy_status", n => { if (n.GetIntValue() is { } v) PolicyStatus = v; } },

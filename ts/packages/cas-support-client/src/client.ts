@@ -5,6 +5,12 @@ import {
 } from '@onenexus-team/sdk-core';
 
 import {
+    type EvaluateAuthorizationRequest,
+    type EvaluateAuthorizationResponse,
+    mapEvaluateAuthorizationResponse,
+    toWireEvaluateAuthorizationRequest,
+} from './cedar-models.js';
+import {
     createCasSupportGeneratedClient,
     type CasSupportGeneratedClient,
 } from './generated/casSupportGeneratedClient.js';
@@ -19,8 +25,7 @@ import type {
     DescribeTenantRequest,
     DescribeTenantResponse,
     EmptyS3Request,
-    EvaluateAuthorizationRequest,
-    EvaluateAuthorizationResponse,
+    EvaluateAuthorizationResponse as GeneratedEvaluateAuthorizationResponse,
     ListS3AccountsResponse,
     ListTenantsRequest,
     ListTenantsResponse,
@@ -398,12 +403,17 @@ export class CasSupportClient extends ClientBase {
      *
      * @see POST /support-api/EvaluateAuthorization
      */
-    evaluateAuthorization = (
+    evaluateAuthorization = async (
         req: EvaluateAuthorizationRequest,
         options?: CasSupportRequestOptions,
     ): Promise<EvaluateAuthorizationResponse> =>
-        this.required<EvaluateAuthorizationResponse>(
-            this.api.supportApi.evaluateAuthorization.post(req, this.requestConfig(options)),
+        mapEvaluateAuthorizationResponse(
+            await this.required<GeneratedEvaluateAuthorizationResponse>(
+                this.api.supportApi.evaluateAuthorization.post(
+                    toWireEvaluateAuthorizationRequest(req),
+                    this.requestConfig(options),
+                ),
+            ),
         );
 
     // -- Ceph S3 administration ---------------------------------------------

@@ -118,7 +118,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "input_model", n => { if (n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.TrainingModelSourceResponse>(global::OneNexus.Sdk.MLOps.Models.TrainingModelSourceResponse.CreateFromDiscriminatorValue) is { } v) InputModel = v; } },
                 { "message_code", n => { if (n.GetStringValue() is { } v) MessageCode = v; } },
                 { "name", n => { if (n.GetStringValue() is { } v) Name = v; } },
-                { "status", n => { if (n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunStatus>() is { } v) Status = v; } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunStatus>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "step", n => { Step = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunStep>(); } },
                 { "training_type", n => { if (n.GetStringValue() is { } v) TrainingType = v; } },
                 { "updated_at", n => { if (n.GetDateTimeOffsetValue() is { } v) UpdatedAt = v; } },

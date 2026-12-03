@@ -71,8 +71,8 @@ namespace OneNexus.Sdk.Cas.Support.Models
                 { "displayName", n => { if (n.GetStringValue() is { } v) DisplayName = v; } },
                 { "email", n => { if (n.GetStringValue() is { } v) Email = v; } },
                 { "emailConfirmed", n => { if (n.GetBoolValue() is { } v) EmailConfirmed = v; } },
-                { "kind", n => { if (n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserKind>() is { } v) Kind = v; } },
-                { "status", n => { if (n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserLifecycleState>() is { } v) Status = v; } },
+                { "kind", n => { Kind = n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserKind>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Kind'."); } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.UserLifecycleState>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "userId", n => { if (n.GetGuidValue() is { } v) UserId = v; } },
                 { "userUri", n => { if (n.GetStringValue() is { } v) UserUri = v; } },
             };

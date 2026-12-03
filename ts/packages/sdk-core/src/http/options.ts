@@ -1,4 +1,5 @@
 import type { RequestOption } from '@microsoft/kiota-abstractions';
+import type { Middleware } from '@microsoft/kiota-http-fetchlibrary';
 
 /** Key for {@link RequestSignalOption} in Kiota's `requestOptions` map. */
 export const REQUEST_SIGNAL_OPTION_KEY = 'onenexus.requestSignal';
@@ -49,17 +50,32 @@ export class TokenRouteOption implements RequestOption {
  * Retry policy configuration for {@link PlatformTransportMiddleware}.
  *
  * Retry delay uses exponential backoff with full jitter
- * (`Math.min(Math.random() * 300 * 2 ** (attempt - 1), backoffLimitMs)`).
+ * (`Math.min(Math.random() * 300 * 2 ** (attempt - 1), backoffLimitMs)`),
+ * or honors a valid `Retry-After` response header when within `backoffLimitMs`.
  */
 export interface PlatformRetryOptions {
     /** Maximum number of retry attempts after the initial try. Defaults to `2`. */
     readonly limit?: number;
-    /** Upper bound on per-retry backoff delay in milliseconds. Defaults to `5_000`. */
+    /**
+     * Upper bound on per-retry wait delay in milliseconds. Defaults to `5_000`.
+     * When a server responds with a `Retry-After` delay exceeding this bound,
+     * the response is surfaced directly without retrying.
+     */
     readonly backoffLimitMs?: number;
 }
 
 /** Fetch implementation accepted by Kiota's `KiotaClientFactory.create`. */
 export type PlatformFetch = (request: string, init: RequestInit) => Promise<Response>;
+
+/**
+ * Factory returning a fresh Kiota {@link Middleware} instance for one client's
+ * HTTP pipeline.
+ *
+ * Kiota mutates each middleware's `.next` link when wiring a pipeline, so
+ * factories allow callers to reuse one config object across multiple clients
+ * while keeping every transport chain independent.
+ */
+export type PlatformMiddlewareFactory = () => Middleware;
 
 /** Shared per-call options accepted by OneNexus service client operations. */
 export interface PlatformRequestOptions {

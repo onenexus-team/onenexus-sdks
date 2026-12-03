@@ -17,3 +17,15 @@ export { resolveAssumeS3RoleBaseUrl } from './routing.js';
 // maps. Strict required/non-nullable shapes are emitted by
 // `scripts/strict-kiota-models.cs --language typescript`.
 export * from './generated/public-models.js';
+
+// Override Kiota's AdditionalDataHolder-backed JsonElement wrappers with plain
+// JSON object types adapted cleanly at the CasClient facade boundary.
+export type {
+    AuthorizationPolicy,
+    ChangeConfirmationResponse,
+    ConfirmChangeRequest,
+    GetPolicyResponse,
+    JsonElement,
+    PublishPolicyRequest,
+    UpdatePolicyRequest,
+} from './json-models.js';

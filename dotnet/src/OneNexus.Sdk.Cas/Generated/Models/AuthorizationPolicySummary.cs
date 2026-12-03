@@ -74,10 +74,10 @@ namespace OneNexus.Sdk.Cas.Models
                 { "contentStateToken", n => { if (n.GetStringValue() is { } v) ContentStateToken = v; } },
                 { "description", n => { if (n.GetStringValue() is { } v) Description = v; } },
                 { "documentHash", n => { if (n.GetStringValue() is { } v) DocumentHash = v; } },
-                { "kind", n => { if (n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyKind>() is { } v) Kind = v; } },
+                { "kind", n => { Kind = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyKind>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Kind'."); } },
                 { "name", n => { if (n.GetStringValue() is { } v) Name = v; } },
                 { "publishedAtUtc", n => { PublishedAtUtc = n.GetDateTimeOffsetValue(); } },
-                { "status", n => { if (n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyLifecycleStatus>() is { } v) Status = v; } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyLifecycleStatus>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
             };
         }
         /// <summary>

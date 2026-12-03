@@ -17,18 +17,42 @@ import {
     AlreadyExistsError,
     HttpResponseError,
     InvalidArgumentError,
+    ResourceExhaustedError,
     UnavailableError,
 } from '../../src/http/errors.js';
 import { createKiotaAdapter } from '../../src/http/kiota-adapter.js';
-import { RequestSignalOption, TokenRouteOption } from '../../src/http/options.js';
+import {
+    type PlatformMiddlewareFactory,
+    RequestSignalOption,
+    TokenRouteOption,
+} from '../../src/http/options.js';
 import { testContext } from '../helpers/context.js';
 
 const BASE_URL = 'https://cas.test.invalid';
 const REGIONAL_URL = 'https://cas.sg-1.test.invalid';
 
+interface NestedPayload extends Parsable {
+    id?: string | null | undefined;
+}
+
 interface PingPayload extends Parsable {
     ok?: boolean | null | undefined;
     message?: string | null | undefined;
+    count?: number | null | undefined;
+    nested?: NestedPayload | null | undefined;
+}
+
+function createNestedPayloadFromDiscriminatorValue(): (
+    instance?: Parsable,
+) => Record<string, (node: ParseNode) => void> {
+    return (instance?: Parsable) => {
+        const target = (instance ?? {}) as NestedPayload;
+        return {
+            id: (n) => {
+                target.id = n.getStringValue();
+            },
+        };
+    };
 }
 
 function createPingPayloadFromDiscriminatorValue(): (
@@ -42,6 +66,14 @@ function createPingPayloadFromDiscriminatorValue(): (
             },
             message: (n) => {
                 target.message = n.getStringValue();
+            },
+            count: (n) => {
+                target.count = n.getNumberValue();
+            },
+            nested: (n) => {
+                target.nested = n.getObjectValue<NestedPayload>(
+                    createNestedPayloadFromDiscriminatorValue,
+                );
             },
         };
     };
@@ -142,6 +174,38 @@ describe('createKiotaAdapter', () => {
         expect(observedAuth).toEqual(['Bearer at-initial', 'Bearer at-initial']);
         expect(credentials.resolveSpy).toHaveBeenCalledTimes(2);
         expect(credentials.resolveSpy).toHaveBeenCalledWith(context, expect.any(AbortSignal));
+    });
+
+    it('preserves explicit JSON nulls on nested objects and scalars and parses numeric strings', async () => {
+        const context = testContext();
+        const credentials = makeCredentials(token('ok'));
+
+        server.use(
+            http.post(`${BASE_URL}/api/NullAndInt`, () =>
+                HttpResponse.json({
+                    ok: true,
+                    message: null,
+                    count: '42',
+                    nested: null,
+                }),
+            ),
+        );
+
+        const adapter = createKiotaAdapter({ baseUrl: BASE_URL, credentials, context });
+        const result = await adapter.send<PingPayload>(
+            postJsonRequest('/api/NullAndInt'),
+            createPingPayloadFromDiscriminatorValue,
+            undefined,
+        );
+
+        expect(result).toEqual({
+            ok: true,
+            message: null,
+            count: 42,
+            nested: null,
+        });
+        expect(result?.message).toBeNull();
+        expect(result?.nested).toBeNull();
     });
 
     it('handles 204 No Content via sendNoResponseContent', async () => {
@@ -297,6 +361,168 @@ describe('createKiotaAdapter', () => {
             .filter((delay): delay is number => typeof delay === 'number');
         expect(retryDelays).toContain(300);
         expect(retryDelays).toContain(400);
+    });
+
+    it('honors Retry-After delta-seconds and HTTP-date within backoffLimitMs, and surfaces 429 immediately when Retry-After exceeds backoffLimitMs', async () => {
+        const context = testContext();
+        const credentials = makeCredentials(token('x'));
+        vi.spyOn(Math, 'random').mockReturnValue(0);
+
+        // 1) Retry-After exceeds backoffLimitMs -> surface 429 immediately without retrying
+        let throttledCalls = 0;
+        server.use(
+            http.post(`${BASE_URL}/api/ThrottledLong`, () => {
+                throttledCalls += 1;
+                return HttpResponse.json(
+                    { code: 'resource_exhausted', detail: 'slow down' },
+                    {
+                        status: 429,
+                        headers: {
+                            'content-type': 'application/problem+json',
+                            'retry-after': '60',
+                        },
+                    },
+                );
+            }),
+        );
+
+        const adapter = createKiotaAdapter({
+            baseUrl: BASE_URL,
+            credentials,
+            context,
+            retry: { limit: 2, backoffLimitMs: 5_000 },
+        });
+
+        await expect(
+            adapter.send<PingPayload>(
+                postJsonRequest('/api/ThrottledLong'),
+                createPingPayloadFromDiscriminatorValue,
+                undefined,
+            ),
+        ).rejects.toBeInstanceOf(ResourceExhaustedError);
+        expect(throttledCalls).toBe(1);
+
+        // 2) Retry-After delta-seconds within backoffLimitMs -> waits for Retry-After then succeeds
+        const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+        let shortCalls = 0;
+        server.use(
+            http.post(`${BASE_URL}/api/ThrottledShort`, () => {
+                shortCalls += 1;
+                if (shortCalls === 1) {
+                    return HttpResponse.json(
+                        { code: 'resource_exhausted', detail: 'try again shortly' },
+                        {
+                            status: 429,
+                            headers: {
+                                'content-type': 'application/problem+json',
+                                'retry-after': '0.05',
+                            },
+                        },
+                    );
+                }
+                return HttpResponse.json({ ok: true });
+            }),
+        );
+
+        const shortResult = await adapter.send<PingPayload>(
+            postJsonRequest('/api/ThrottledShort'),
+            createPingPayloadFromDiscriminatorValue,
+            undefined,
+        );
+        expect(shortResult).toEqual({ ok: true });
+        expect(shortCalls).toBe(2);
+        const shortDelays = setTimeoutSpy.mock.calls
+            .map((call) => call[1])
+            .filter((delay): delay is number => typeof delay === 'number');
+        expect(shortDelays).toContain(50);
+
+        // 3) Retry-After HTTP-date exceeding backoffLimitMs -> surfaces immediately without retrying
+        let dateCalls = 0;
+        server.use(
+            http.post(`${BASE_URL}/api/ThrottledDate`, () => {
+                dateCalls += 1;
+                const now = new Date('2030-01-01T00:00:00Z');
+                const retryAt = new Date('2030-01-01T00:01:00Z');
+                return HttpResponse.json(
+                    { code: 'resource_exhausted', detail: 'wait a minute' },
+                    {
+                        status: 429,
+                        headers: {
+                            'content-type': 'application/problem+json',
+                            date: now.toUTCString(),
+                            'retry-after': retryAt.toUTCString(),
+                        },
+                    },
+                );
+            }),
+        );
+
+        await expect(
+            adapter.send<PingPayload>(
+                postJsonRequest('/api/ThrottledDate'),
+                createPingPayloadFromDiscriminatorValue,
+                undefined,
+            ),
+        ).rejects.toBeInstanceOf(ResourceExhaustedError);
+        expect(dateCalls).toBe(1);
+    });
+
+    it('retries transient credential-resolution errors for standard and routed requests', async () => {
+        vi.spyOn(Math, 'random').mockReturnValue(0);
+        const context = testContext();
+
+        const standardResolve = vi
+            .fn()
+            .mockRejectedValueOnce(new TypeError('temporary token endpoint disconnect'))
+            .mockResolvedValueOnce(token('recovered'));
+
+        server.use(
+            http.post(`${BASE_URL}/api/Op`, ({ request }) =>
+                HttpResponse.json({
+                    ok: true,
+                    message: request.headers.get('authorization') ?? '',
+                }),
+            ),
+            http.post(`${REGIONAL_URL}/api/Routed`, ({ request }) =>
+                HttpResponse.json({
+                    ok: true,
+                    message: request.headers.get('authorization') ?? '',
+                }),
+            ),
+        );
+
+        const standardAdapter = createKiotaAdapter({
+            baseUrl: BASE_URL,
+            credentials: { resolve: standardResolve },
+            context,
+            retry: { limit: 1, backoffLimitMs: 0 },
+        });
+        const standardRes = await standardAdapter.send<PingPayload>(
+            postJsonRequest('/api/Op'),
+            createPingPayloadFromDiscriminatorValue,
+            undefined,
+        );
+        expect(standardRes).toEqual({ ok: true, message: 'Bearer at-recovered' });
+        expect(standardResolve).toHaveBeenCalledTimes(2);
+
+        const routedResolve = vi
+            .fn()
+            .mockRejectedValueOnce(new TypeError('temporary token endpoint disconnect'))
+            .mockResolvedValueOnce(token('regional-recovered'));
+
+        const routedAdapter = createKiotaAdapter({
+            baseUrl: BASE_URL,
+            credentials: { resolve: routedResolve },
+            context,
+            retry: { limit: 1, backoffLimitMs: 0 },
+        });
+        const routedRes = await routedAdapter.send<PingPayload>(
+            postJsonRequest('/api/Routed', undefined, [new TokenRouteOption(() => REGIONAL_URL, [401])]),
+            createPingPayloadFromDiscriminatorValue,
+            undefined,
+        );
+        expect(routedRes).toEqual({ ok: true, message: 'Bearer at-regional-recovered' });
+        expect(routedResolve).toHaveBeenCalledTimes(2);
     });
 
     it('fails fast when credentials throw StaleCredentialsError or AuthenticationError', async () => {
@@ -541,47 +767,69 @@ describe('createKiotaAdapter', () => {
         expect(Date.now() - start).toBeLessThan(250);
     });
 
-    it('supports custom fetch and extra Kiota middlewares per attempt', async () => {
+    it('supports custom fetch and extra Kiota middleware factories without cross-wiring shared configs', async () => {
         const context = testContext();
         const credentials = makeCredentials(token('custom'));
-        const seenHeaders: string[] = [];
+        const seenHeadersA: string[] = [];
+        const seenHeadersB: string[] = [];
 
-        const customMiddleware: Middleware = {
+        const makeHeaderMiddleware: PlatformMiddlewareFactory = (): Middleware => ({
             next: undefined,
             async execute(url, init, options) {
                 const headers = init.headers as Record<string, string>;
                 headers['x-custom-middleware'] = 'applied';
                 return this.next!.execute(url, init, options);
             },
-        };
+        });
 
-        const customFetch = vi.fn((_url: string, init: RequestInit) => {
+        const fetchA = vi.fn((_url: string, init: RequestInit) => {
             const headers = init.headers as Record<string, string>;
-            seenHeaders.push(`${headers['authorization'] ?? ''}|${headers['x-custom-middleware'] ?? ''}`);
+            seenHeadersA.push(`${headers['authorization'] ?? ''}|${headers['x-custom-middleware'] ?? ''}`);
             return Promise.resolve(
-                new Response(JSON.stringify({ ok: true }), {
+                new Response(JSON.stringify({ ok: true, message: 'from-A' }), {
                     status: 200,
                     headers: { 'content-type': 'application/json' },
                 }),
             );
         });
 
-        const adapter = createKiotaAdapter({
+        const fetchB = vi.fn((_url: string, init: RequestInit) => {
+            const headers = init.headers as Record<string, string>;
+            seenHeadersB.push(`${headers['authorization'] ?? ''}|${headers['x-custom-middleware'] ?? ''}`);
+            return Promise.resolve(
+                new Response(JSON.stringify({ ok: true, message: 'from-B' }), {
+                    status: 200,
+                    headers: { 'content-type': 'application/json' },
+                }),
+            );
+        });
+
+        const sharedConfig = {
             baseUrl: BASE_URL,
             credentials,
             context,
-            fetch: customFetch,
-            middlewares: [customMiddleware],
-        });
+            middlewares: [makeHeaderMiddleware],
+        };
 
-        const res = await adapter.send<PingPayload>(
+        const adapterA = createKiotaAdapter({ ...sharedConfig, fetch: fetchA });
+        const adapterB = createKiotaAdapter({ ...sharedConfig, fetch: fetchB });
+
+        const resA = await adapterA.send<PingPayload>(
+            postJsonRequest('/api/Custom'),
+            createPingPayloadFromDiscriminatorValue,
+            undefined,
+        );
+        const resB = await adapterB.send<PingPayload>(
             postJsonRequest('/api/Custom'),
             createPingPayloadFromDiscriminatorValue,
             undefined,
         );
 
-        expect(res).toEqual({ ok: true });
-        expect(customFetch).toHaveBeenCalledOnce();
-        expect(seenHeaders).toEqual(['Bearer at-custom|applied']);
+        expect(resA).toEqual({ ok: true, message: 'from-A' });
+        expect(resB).toEqual({ ok: true, message: 'from-B' });
+        expect(fetchA).toHaveBeenCalledOnce();
+        expect(fetchB).toHaveBeenCalledOnce();
+        expect(seenHeadersA).toEqual(['Bearer at-custom|applied']);
+        expect(seenHeadersB).toEqual(['Bearer at-custom|applied']);
     });
 });

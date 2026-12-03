@@ -91,7 +91,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "id", n => { if (n.GetGuidValue() is { } v) Id = v; } },
                 { "message_code", n => { if (n.GetStringValue() is { } v) MessageCode = v; } },
                 { "name", n => { if (n.GetStringValue() is { } v) Name = v; } },
-                { "status", n => { if (n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.DatasetStatus>() is { } v) Status = v; } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.DatasetStatus>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "status_message", n => { if (n.GetStringValue() is { } v) StatusMessage = v; } },
                 { "total_size_bytes", n => { if (n.GetIntValue() is { } v) TotalSizeBytes = v; } },
                 { "updated_at", n => { UpdatedAt = n.GetDateTimeOffsetValue(); } },

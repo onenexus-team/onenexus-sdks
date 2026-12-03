@@ -1,11 +1,12 @@
 import type { Parsable, RequestConfiguration, RequestOption } from '@microsoft/kiota-abstractions';
-import type { FetchRequestAdapter, Middleware } from '@microsoft/kiota-http-fetchlibrary';
+import type { FetchRequestAdapter } from '@microsoft/kiota-http-fetchlibrary';
 
 import type { ClientContext, Credentials } from './credentials/credentials.js';
 import { SystemClock } from './credentials/credentials.js';
 import { createKiotaAdapter } from './http/kiota-adapter.js';
 import {
     type PlatformFetch,
+    type PlatformMiddlewareFactory,
     type PlatformRequestOptions,
     type PlatformRetryOptions,
     RequestSignalOption,
@@ -26,8 +27,12 @@ export interface ClientBaseConfig {
     readonly retry?: PlatformRetryOptions;
     /** Optional custom Fetch implementation forwarded to Kiota's `HttpClient`. */
     readonly fetch?: PlatformFetch;
-    /** Additional Kiota middlewares executed inside each HTTP attempt. */
-    readonly middlewares?: readonly Middleware[];
+    /**
+     * Factories producing additional Kiota middlewares executed inside each
+     * HTTP attempt. Invoked per client so shared configs never share
+     * middleware `.next` links across clients.
+     */
+    readonly middlewares?: readonly PlatformMiddlewareFactory[];
 }
 
 /** Extra per-operation Kiota configuration passed by service client facades. */

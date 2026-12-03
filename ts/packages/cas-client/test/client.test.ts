@@ -132,6 +132,7 @@ describe('CasClient', () => {
                     },
                 ],
                 before: USER_ID,
+                after: null,
             };
             let observedBody: unknown;
             server.use(
@@ -470,11 +471,25 @@ describe('CasClient', () => {
                 changeId,
                 description: 'Make Bob an owner of Acme?',
                 expiresAt: expiresAtIso,
+                passkeyRequest: { challenge: 'passkey-challenge-1', rpId: 'auth.onenexus.test' },
             };
             const expectedChange = {
                 changeId,
                 description: 'Make Bob an owner of Acme?',
                 expiresAt: new Date(expiresAtIso),
+                passkeyRequest: { challenge: 'passkey-challenge-1', rpId: 'auth.onenexus.test' },
+            };
+            const wireChangeNullPasskey = {
+                changeId,
+                description: 'Remove Bob as an owner of Acme?',
+                expiresAt: expiresAtIso,
+                passkeyRequest: null,
+            };
+            const expectedChangeNullPasskey = {
+                changeId,
+                description: 'Remove Bob as an owner of Acme?',
+                expiresAt: new Date(expiresAtIso),
+                passkeyRequest: null,
             };
             const observed: string[] = [];
             const handle = (operation: string, reply: () => Response) =>
@@ -484,21 +499,30 @@ describe('CasClient', () => {
                 });
             server.use(
                 handle('AddTenantOwner', () => HttpResponse.json(wireChange)),
-                handle('RemoveTenantOwner', () => HttpResponse.json(wireChange)),
+                handle('RemoveTenantOwner', () => HttpResponse.json(wireChangeNullPasskey)),
                 handle('SendChangeCode', () => new HttpResponse(null, { status: 204 })),
                 handle('ConfirmChange', () => new HttpResponse(null, { status: 204 })),
             );
 
             const cas = new CasClient({ baseUrl: BASE_URL, credentials: staticCreds() });
             expect(await cas.addTenantOwner({ userId })).toEqual(expectedChange);
-            expect(await cas.removeTenantOwner({ userId })).toEqual(expectedChange);
+            expect(await cas.removeTenantOwner({ userId })).toEqual(expectedChangeNullPasskey);
             await expect(cas.sendChangeCode({ changeId })).resolves.toBeUndefined();
-            await expect(cas.confirmChange({ changeId, code: '035790' })).resolves.toBeUndefined();
+            await expect(
+                cas.confirmChange({
+                    changeId,
+                    code: '035790',
+                    passkeyAnswer: {
+                        id: 'cred-1',
+                        response: { clientDataJSON: 'eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0=' },
+                    },
+                }),
+            ).resolves.toBeUndefined();
             expect(observed).toEqual([
                 `AddTenantOwner:{"userId":"${userId}"}`,
                 `RemoveTenantOwner:{"userId":"${userId}"}`,
                 `SendChangeCode:{"changeId":"${changeId}"}`,
-                `ConfirmChange:{"changeId":"${changeId}","code":"035790"}`,
+                `ConfirmChange:{"changeId":"${changeId}","code":"035790","passkeyAnswer":{"id":"cred-1","response":{"clientDataJSON":"eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0="}}}`,
             ]);
         });
 
@@ -559,7 +583,7 @@ describe('CasClient', () => {
             const publishRequest = {
                 name: 'ReadOnly',
                 description: 'Read-only access',
-                document: { additionalData: { Version: '2012-10-17' } },
+                document: { Version: '2012-10-17' },
             };
 
             const published = await cas.publishPolicy(publishRequest);
@@ -577,7 +601,7 @@ describe('CasClient', () => {
             expect(published.contentStateToken).toBe('state-1');
             expect(listed.items).toEqual([summary]);
             expect(fetched.policy.createdByUri).toBe('onenexus:user/user-1');
-            expect(fetched.policy.document.additionalData).toEqual({ Version: '2012-10-17' });
+            expect(fetched.policy.document).toEqual({ Version: '2012-10-17' });
             expect(updated.contentStateToken).toBe('state-2');
             expect(deleted.name).toBe('ReadOnly');
             expect(observedBodies).toEqual(
@@ -610,6 +634,47 @@ describe('CasClient', () => {
                     ],
                 ]),
             );
+        });
+
+        it('preserves explicit null contentStateToken on rejected publishPolicy and updatePolicy responses', async () => {
+            server.use(
+                http.post(`${BASE_URL}/api/PublishPolicy`, () =>
+                    HttpResponse.json({
+                        kind: 'TenantManaged',
+                        disposition: 'Rejected',
+                        reasonCode: 'invalid_document',
+                        diagnostics: ['Statement array is required.'],
+                        contentStateToken: null,
+                    }),
+                ),
+                http.post(`${BASE_URL}/api/UpdatePolicy`, () =>
+                    HttpResponse.json({
+                        kind: 'TenantManaged',
+                        disposition: 'Rejected',
+                        reasonCode: 'invalid_document',
+                        diagnostics: ['Statement array is required.'],
+                        contentStateToken: null,
+                    }),
+                ),
+            );
+
+            const cas = new CasClient({ baseUrl: BASE_URL, credentials: staticCreds() });
+            const published = await cas.publishPolicy({
+                name: 'Broken',
+                document: { Version: '2012-10-17' },
+            });
+            const updated = await cas.updatePolicy({
+                name: 'Broken',
+                document: { Version: '2012-10-17' },
+                expectedContentStateToken: 'state-1',
+            });
+
+            expect(published.disposition).toBe('Rejected');
+            expect(published.diagnostics).toEqual(['Statement array is required.']);
+            expect(published.contentStateToken).toBeNull();
+            expect(updated.disposition).toBe('Rejected');
+            expect(updated.diagnostics).toEqual(['Statement array is required.']);
+            expect(updated.contentStateToken).toBeNull();
         });
 
         it('binds role, relationship, and user-list methods to generated RPC operations', async () => {

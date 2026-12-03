@@ -43,7 +43,7 @@ namespace OneNexus.Sdk.Cas.Models
         {
             return new Dictionary<string, Action<IParseNode>>
             {
-                { "kind", n => { if (n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyKind>() is { } v) Kind = v; } },
+                { "kind", n => { Kind = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyKind>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Kind'."); } },
                 { "name", n => { if (n.GetStringValue() is { } v) Name = v; } },
             };
         }

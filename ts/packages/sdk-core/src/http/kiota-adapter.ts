@@ -8,13 +8,17 @@ import {
     KiotaClientFactory,
     type Middleware,
 } from '@microsoft/kiota-http-fetchlibrary';
-import {
-    JsonParseNodeFactory,
-    JsonSerializationWriterFactory,
-} from '@microsoft/kiota-serialization-json';
 
 import type { ClientContext, Credentials } from '../credentials/credentials.js';
-import type { PlatformFetch, PlatformRetryOptions } from './options.js';
+import {
+    PlatformJsonParseNodeFactory,
+    PlatformJsonSerializationWriterFactory,
+} from './json-serialization.js';
+import type {
+    PlatformFetch,
+    PlatformMiddlewareFactory,
+    PlatformRetryOptions,
+} from './options.js';
 import { ProblemDetailsMiddleware } from './problem-middleware.js';
 import { PlatformTransportMiddleware } from './transport-middleware.js';
 
@@ -32,11 +36,12 @@ export interface CreateKiotaAdapterOptions {
     /** Custom Fetch implementation passed to `KiotaClientFactory.create`. */
     readonly fetch?: PlatformFetch;
     /**
-     * Additional Kiota middlewares inserted after {@link PlatformTransportMiddleware}
-     * (so they execute once per HTTP attempt, after auth and URL routing are
-     * applied, and before Fetch runs).
+     * Factories producing additional Kiota middlewares inserted after
+     * {@link PlatformTransportMiddleware} (so they execute once per HTTP
+     * attempt, after auth and URL routing are applied, and before Fetch runs).
+     * Each adapter invokes the factories to build its own independent chain.
      */
-    readonly middlewares?: readonly Middleware[];
+    readonly middlewares?: readonly PlatformMiddlewareFactory[];
 }
 
 /**
@@ -45,6 +50,9 @@ export interface CreateKiotaAdapterOptions {
  * Problem Details middleware stack plus isolated JSON serialization registries.
  */
 export function createKiotaAdapter(config: CreateKiotaAdapterOptions): FetchRequestAdapter {
+    const customMiddlewares = (config.middlewares ?? []).map((createMiddleware) =>
+        createMiddleware(),
+    );
     const middlewares: Middleware[] = [
         new ProblemDetailsMiddleware(),
         new PlatformTransportMiddleware({
@@ -56,13 +64,13 @@ export function createKiotaAdapter(config: CreateKiotaAdapterOptions): FetchRequ
                 nonRetryableStatusCodes: config.nonRetryableStatusCodes,
             }),
         }),
-        ...(config.middlewares ?? []),
+        ...customMiddlewares,
     ];
 
     const httpClient = KiotaClientFactory.create(config.fetch, middlewares);
 
     const parseNodeFactory = new ParseNodeFactoryRegistry();
-    const jsonParseNodeFactory = new JsonParseNodeFactory();
+    const jsonParseNodeFactory = new PlatformJsonParseNodeFactory();
     parseNodeFactory.contentTypeAssociatedFactories.set(
         jsonParseNodeFactory.getValidContentType(),
         jsonParseNodeFactory,
@@ -73,7 +81,7 @@ export function createKiotaAdapter(config: CreateKiotaAdapterOptions): FetchRequ
     );
 
     const serializationWriterFactory = new SerializationWriterFactoryRegistry();
-    const jsonSerializationWriterFactory = new JsonSerializationWriterFactory();
+    const jsonSerializationWriterFactory = new PlatformJsonSerializationWriterFactory();
     serializationWriterFactory.contentTypeAssociatedFactories.set(
         jsonSerializationWriterFactory.getValidContentType(),
         jsonSerializationWriterFactory,

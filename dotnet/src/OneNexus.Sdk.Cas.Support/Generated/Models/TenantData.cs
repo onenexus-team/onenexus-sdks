@@ -48,7 +48,7 @@ namespace OneNexus.Sdk.Cas.Support.Models
             {
                 { "createdAt", n => { if (n.GetDateTimeOffsetValue() is { } v) CreatedAt = v; } },
                 { "displayName", n => { if (n.GetStringValue() is { } v) DisplayName = v; } },
-                { "status", n => { if (n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.TenantStatus>() is { } v) Status = v; } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.TenantStatus>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "tenantId", n => { if (n.GetGuidValue() is { } v) TenantId = v; } },
             };
         }

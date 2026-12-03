@@ -41,6 +41,7 @@ class UpdatePolicyResponse(Parsable):
                 setattr(instance, _f.name, _f.default)
             elif _f.default_factory is not MISSING:
                 setattr(instance, _f.name, _f.default_factory())
+        instance.content_state_token = None
         return instance
     
     def get_field_deserializers(self,) -> dict[str, Callable[[ParseNode], None]]:

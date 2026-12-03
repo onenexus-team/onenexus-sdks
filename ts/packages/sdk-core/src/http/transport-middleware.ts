@@ -16,6 +16,7 @@ const DEFAULT_RETRY_LIMIT = 2;
 const DEFAULT_RETRY_BACKOFF_LIMIT_MS = 5_000;
 const DEFAULT_RETRY_BASE_DELAY_MS = 300;
 const RETRYABLE_STATUS_CODES: ReadonlySet<number> = new Set([401, 408, 429, 500, 502, 503, 504]);
+const RETRY_AFTER_SECONDS_PATTERN = /^\d+(?:\.\d+)?$/;
 
 /** Configuration for {@link PlatformTransportMiddleware}. */
 export interface PlatformTransportMiddlewareOptions {
@@ -32,9 +33,10 @@ export interface PlatformTransportMiddlewareOptions {
 /**
  * Kiota middleware implementing the OneNexus HTTP transport contract:
  *
- * - Resolves {@link Credentials} on every attempt and injects the
- *   `Authorization` header (re-resolving on `401` after observing the server's
- *   `Date` header so skew-aware clocks and token refresh recover automatically).
+ * - Resolves {@link Credentials} inside the retry loop on every attempt and
+ *   injects the `Authorization` header (re-resolving on `401` after observing
+ *   the server's `Date` header so skew-aware clocks and token refresh recover
+ *   automatically, and retrying transient credential-resolution failures).
  * - Fails fast on {@link AuthenticationError} and {@link StaleCredentialsError}.
  * - Supports per-operation {@link TokenRouteOption} to resolve one token,
  *   rewrite the request origin (e.g. regional `AssumeS3Role`), pin that token
@@ -43,7 +45,9 @@ export interface PlatformTransportMiddlewareOptions {
  *   `requestInit.signal`) with a per-attempt timeout.
  * - Retries transient statuses (`401`, `408`, `429`, `500`, `502`, `503`, `504`)
  *   and non-abort network errors across all HTTP methods (including `POST`) with
- *   full-jitter exponential backoff.
+ *   full-jitter exponential backoff, honoring valid `Retry-After` headers
+ *   (delta-seconds or HTTP-date) when within `backoffLimitMs` and surfacing the
+ *   response directly when `Retry-After` exceeds `backoffLimitMs`.
  */
 export class PlatformTransportMiddleware implements Middleware {
     next: Middleware | undefined;
@@ -92,20 +96,45 @@ export class PlatformTransportMiddleware implements Middleware {
         let targetUrl = url;
         let pinnedToken: AccessToken | undefined;
 
-        if (tokenRoute !== undefined) {
-            const initialSignal = composeAttemptSignal(callerSignal, this.timeoutMs);
-            pinnedToken = await this.credentials.resolve(this.context, initialSignal);
-            targetUrl = rewriteOrigin(url, tokenRoute.selectOrigin(pinnedToken.accessToken));
-        }
-
         for (let attempt = 0; ; attempt += 1) {
             if (callerSignal?.aborted) {
                 throw toAbortError(callerSignal);
             }
 
             const attemptSignal = composeAttemptSignal(callerSignal, this.timeoutMs);
-            const token =
-                pinnedToken ?? (await this.credentials.resolve(this.context, attemptSignal));
+
+            let token: AccessToken;
+            let resolvedNewPinnedToken = false;
+            try {
+                if (tokenRoute !== undefined) {
+                    if (pinnedToken === undefined) {
+                        token = await this.credentials.resolve(this.context, attemptSignal);
+                        resolvedNewPinnedToken = true;
+                    } else {
+                        token = pinnedToken;
+                    }
+                } else {
+                    token = await this.credentials.resolve(this.context, attemptSignal);
+                }
+            } catch (error) {
+                if (
+                    attempt >= this.maxRetries ||
+                    isNonRetryableError(error, callerSignal, attemptSignal)
+                ) {
+                    throw error;
+                }
+                await sleepWithAbort(
+                    computeRetryDelayMs(attempt + 1, this.backoffLimitMs),
+                    callerSignal,
+                );
+                continue;
+            }
+
+            if (tokenRoute !== undefined && resolvedNewPinnedToken) {
+                targetUrl = rewriteOrigin(url, tokenRoute.selectOrigin(token.accessToken));
+                pinnedToken = token;
+            }
+
             const headers = withAuthorizationHeader(
                 requestInit.headers,
                 `${token.tokenType} ${token.accessToken}`,
@@ -143,11 +172,17 @@ export class PlatformTransportMiddleware implements Middleware {
                 RETRYABLE_STATUS_CODES.has(response.status) &&
                 !nonRetryable.has(response.status)
             ) {
-                void response.body?.cancel();
-                await sleepWithAbort(
-                    computeRetryDelayMs(attempt + 1, this.backoffLimitMs),
-                    callerSignal,
+                const retryAfterMs = parseRetryAfterMs(
+                    response.headers.get('retry-after'),
+                    this.context.clock.serverNow(),
                 );
+                if (retryAfterMs !== undefined && retryAfterMs > this.backoffLimitMs) {
+                    return response;
+                }
+                const delayMs =
+                    retryAfterMs ?? computeRetryDelayMs(attempt + 1, this.backoffLimitMs);
+                void response.body?.cancel();
+                await sleepWithAbort(delayMs, callerSignal);
                 continue;
             }
 
@@ -222,6 +257,21 @@ function observeServerDate(context: ClientContext, response: Response): void {
     if (serverDateHeader === null) return;
 
     context.clock.observeServerTime(new Date(serverDateHeader));
+}
+
+function parseRetryAfterMs(headerValue: string | null, nowMs: number): number | undefined {
+    if (headerValue === null) return undefined;
+    const trimmed = headerValue.trim();
+    if (trimmed.length === 0) return undefined;
+
+    if (RETRY_AFTER_SECONDS_PATTERN.test(trimmed)) {
+        const seconds = Number(trimmed);
+        return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1_000 : undefined;
+    }
+
+    const parsedDateMs = Date.parse(trimmed);
+    if (Number.isNaN(parsedDateMs)) return undefined;
+    return Math.max(0, parsedDateMs - nowMs);
 }
 
 function computeRetryDelayMs(attemptCount: number, backoffLimitMs: number): number {

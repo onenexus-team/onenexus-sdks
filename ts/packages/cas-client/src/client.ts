@@ -19,8 +19,8 @@ import type {
     AttachPolicyToRoleRequest,
     AttachPolicyToRoleResponse,
     AuthorizationRelationshipRemovedResponse,
-    ChangeConfirmationResponse,
-    ConfirmChangeRequest,
+    ChangeConfirmationResponse as GeneratedChangeConfirmationResponse,
+    ConfirmChangeRequest as GeneratedConfirmChangeRequest,
     CreateAuthorizationRoleRequest,
     CreateAuthorizationRoleResponse,
     CreateServiceClientRequest,
@@ -35,7 +35,7 @@ import type {
     DisableServiceClientRequest,
     DisableServiceClientResponse,
     GetPolicyRequest,
-    GetPolicyResponse,
+    GetPolicyResponse as GeneratedGetPolicyResponse,
     ListAuthorizationRolesRequest,
     ListAuthorizationRolesResponse,
     ListMyTenantsResponse,
@@ -50,7 +50,7 @@ import type {
     ListServiceClientsResponse,
     ListUsersRequest,
     ListUsersResponse,
-    PublishPolicyRequest,
+    PublishPolicyRequest as GeneratedPublishPolicyRequest,
     PublishPolicyResponse,
     RemoveRoleAssignmentRequest,
     RemoveServiceClientKeyRequest,
@@ -65,11 +65,21 @@ import type {
     UnsuspendUserResponse,
     UpdateAuthorizationRoleDescriptionRequest,
     UpdateAuthorizationRoleDescriptionResponse,
-    UpdatePolicyRequest,
+    UpdatePolicyRequest as GeneratedUpdatePolicyRequest,
     UpdatePolicyResponse,
     UpdateProfileRequest,
     UpdateProfileResponse,
 } from './generated/public-models.js';
+import {
+    type ChangeConfirmationResponse,
+    type ConfirmChangeRequest,
+    type GetPolicyResponse,
+    mapChangeConfirmationResponse,
+    mapGetPolicyResponse,
+    type PublishPolicyRequest,
+    toKiotaJsonElement,
+    type UpdatePolicyRequest,
+} from './json-models.js';
 import { resolveAssumeS3RoleBaseUrl } from './routing.js';
 
 const ASSUME_S3_ROLE_NON_RETRYABLE_STATUS_CODES = [401] as const;
@@ -298,14 +308,16 @@ export class CasClient extends ClientBase {
      *
      * @see POST /api/AddTenantOwner
      */
-    addTenantOwner = (
+    addTenantOwner = async (
         req: TenantOwnerChangeRequest,
         options?: CasRequestOptions,
     ): Promise<ChangeConfirmationResponse> =>
-        this.required<ChangeConfirmationResponse>(
-            this.api.api.addTenantOwner.post(
-                req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+        mapChangeConfirmationResponse(
+            await this.required<GeneratedChangeConfirmationResponse>(
+                this.api.api.addTenantOwner.post(
+                    req,
+                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                ),
             ),
         );
 
@@ -318,14 +330,16 @@ export class CasClient extends ClientBase {
      *
      * @see POST /api/RemoveTenantOwner
      */
-    removeTenantOwner = (
+    removeTenantOwner = async (
         req: TenantOwnerChangeRequest,
         options?: CasRequestOptions,
     ): Promise<ChangeConfirmationResponse> =>
-        this.required<ChangeConfirmationResponse>(
-            this.api.api.removeTenantOwner.post(
-                req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+        mapChangeConfirmationResponse(
+            await this.required<GeneratedChangeConfirmationResponse>(
+                this.api.api.removeTenantOwner.post(
+                    req,
+                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                ),
             ),
         );
 
@@ -355,11 +369,20 @@ export class CasClient extends ClientBase {
      *
      * @see POST /api/ConfirmChange
      */
-    confirmChange = (req: ConfirmChangeRequest, options?: CasRequestOptions): Promise<void> =>
-        this.api.api.confirmChange.post(
-            req,
+    confirmChange = (req: ConfirmChangeRequest, options?: CasRequestOptions): Promise<void> => {
+        const wireRequest: GeneratedConfirmChangeRequest = {
+            changeId: req.changeId,
+            ...(req.code !== undefined && { code: req.code }),
+            ...(req.passkeyAnswer !== undefined && {
+                passkeyAnswer:
+                    req.passkeyAnswer === null ? null : toKiotaJsonElement(req.passkeyAnswer),
+            }),
+        };
+        return this.api.api.confirmChange.post(
+            wireRequest,
             this.requestConfig(options, { headers: createIdempotencyHeaders() }),
         );
+    };
 
     // -- Tenant S3 -----------------------------------------------------------
 
@@ -723,13 +746,19 @@ export class CasClient extends ClientBase {
     publishPolicy = (
         req: PublishPolicyRequest,
         options?: CasRequestOptions,
-    ): Promise<PublishPolicyResponse> =>
-        this.required<PublishPolicyResponse>(
+    ): Promise<PublishPolicyResponse> => {
+        const wireRequest: GeneratedPublishPolicyRequest = {
+            name: req.name,
+            document: toKiotaJsonElement(req.document),
+            ...(req.description !== undefined && { description: req.description }),
+        };
+        return this.required<PublishPolicyResponse>(
             this.api.api.publishPolicy.post(
-                req,
+                wireRequest,
                 this.requestConfig(options, { headers: createIdempotencyHeaders() }),
             ),
         );
+    };
 
     /**
      * Lists one page of policies visible to the caller's tenant.
@@ -756,9 +785,14 @@ export class CasClient extends ClientBase {
      *
      * @see POST /api/GetPolicy
      */
-    getPolicy = (req: GetPolicyRequest, options?: CasRequestOptions): Promise<GetPolicyResponse> =>
-        this.required<GetPolicyResponse>(
-            this.api.api.getPolicy.post(req, this.requestConfig(options)),
+    getPolicy = async (
+        req: GetPolicyRequest,
+        options?: CasRequestOptions,
+    ): Promise<GetPolicyResponse> =>
+        mapGetPolicyResponse(
+            await this.required<GeneratedGetPolicyResponse>(
+                this.api.api.getPolicy.post(req, this.requestConfig(options)),
+            ),
         );
 
     /**
@@ -773,13 +807,20 @@ export class CasClient extends ClientBase {
     updatePolicy = (
         req: UpdatePolicyRequest,
         options?: CasRequestOptions,
-    ): Promise<UpdatePolicyResponse> =>
-        this.required<UpdatePolicyResponse>(
+    ): Promise<UpdatePolicyResponse> => {
+        const wireRequest: GeneratedUpdatePolicyRequest = {
+            name: req.name,
+            document: toKiotaJsonElement(req.document),
+            expectedContentStateToken: req.expectedContentStateToken,
+            ...(req.description !== undefined && { description: req.description }),
+        };
+        return this.required<UpdatePolicyResponse>(
             this.api.api.updatePolicy.post(
-                req,
+                wireRequest,
                 this.requestConfig(options, { headers: createIdempotencyHeaders() }),
             ),
         );
+    };
 
     /**
      * Deletes one unattached tenant-managed policy.

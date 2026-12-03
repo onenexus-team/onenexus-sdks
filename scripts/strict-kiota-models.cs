@@ -18,10 +18,12 @@
 //                 enum value exports), and marks internal Kiota files with
 //                 `// @ts-nocheck` so `exactOptionalPropertyTypes` stays strict.
 //   - csharp:     makes required non-nullable properties non-nullable in
-//                 `Models/*.cs` and updates `GetFieldDeserializers()` safely.
+//                 `Models/*.cs` and updates `GetFieldDeserializers()` safely
+//                 (throwing on unrecognized or null values for required enums).
 //   - python:     switches dataclasses with required fields to `kw_only=True`,
 //                 removes `Optional[...]` / `= None` on required fields, and
-//                 updates `create_from_discriminator_value` to initialize defaults.
+//                 updates `create_from_discriminator_value` to initialize defaults
+//                 and required nullable fields cleanly.
 //
 // Removal tracking:
 // Eliminate this tool once Microsoft Kiota natively supports non-nullable
@@ -718,7 +720,14 @@ internal static class CSharpProcessor
                     if (tightenedProps.Contains(csProp))
                     {
                         var rhs = dm.Groups[5].Value.Trim();
-                        lines[idx] = $"{dm.Groups[1].Value}if ({rhs} is {{ }} v) {csProp} = v{dm.Groups[6].Value}";
+                        if (rhs.Contains(".GetEnumValue<", StringComparison.Ordinal))
+                        {
+                            lines[idx] = $"{dm.Groups[1].Value}{csProp} = {rhs} ?? throw new global::System.InvalidOperationException(\"Unrecognized or null value for required enum property '{csProp}'.\"){dm.Groups[6].Value}";
+                        }
+                        else
+                        {
+                            lines[idx] = $"{dm.Groups[1].Value}if ({rhs} is {{ }} v) {csProp} = v{dm.Groups[6].Value}";
+                        }
                         modified = true;
                     }
                 }
@@ -891,6 +900,7 @@ internal static class PythonProcessor
 
         var hasRequiredField = false;
         var modified = false;
+        var requiredNullableFields = new List<string>();
 
         // Tighten field annotations inside the class body before the first method/decorator.
         for (var i = classLineIdx + 1; i < lines.Count; i++)
@@ -919,6 +929,10 @@ internal static class PythonProcessor
             }
 
             hasRequiredField = true;
+            if (constraint.IsNullable)
+            {
+                requiredNullableFields.Add(attrName);
+            }
             var newType = constraint.IsNullable ? typeExpr : StripPythonOptional(typeExpr);
             var newLine = $"{indent}{attrName}: {newType}";
             if (newLine != line)
@@ -955,13 +969,13 @@ internal static class PythonProcessor
 
         // Update `create_from_discriminator_value` so Kiota can allocate an instance
         // before running `get_field_deserializers()`, while initializing optional
-        // defaults and default_factory fields cleanly.
+        // defaults, default_factory fields, and required nullable fields cleanly.
         var returnNeedle = $"        return {className}()";
         var returnIdx = lines.FindIndex(l => l == returnNeedle);
         if (returnIdx >= 0)
         {
             lines.RemoveAt(returnIdx);
-            lines.InsertRange(returnIdx, new[]
+            var bodyLines = new List<string>
             {
                 $"        instance = {className}.__new__({className})",
                 $"        for _f in fields({className}):",
@@ -969,8 +983,13 @@ internal static class PythonProcessor
                 "                setattr(instance, _f.name, _f.default)",
                 "            elif _f.default_factory is not MISSING:",
                 "                setattr(instance, _f.name, _f.default_factory())",
-                "        return instance",
-            });
+            };
+            foreach (var nullableAttr in requiredNullableFields)
+            {
+                bodyLines.Add($"        instance.{nullableAttr} = None");
+            }
+            bodyLines.Add("        return instance");
+            lines.InsertRange(returnIdx, bodyLines);
         }
 
         var result = string.Join("\n", lines);

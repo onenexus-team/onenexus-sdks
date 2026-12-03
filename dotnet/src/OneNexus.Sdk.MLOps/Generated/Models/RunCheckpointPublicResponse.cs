@@ -106,7 +106,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "name", n => { if (n.GetStringValue() is { } v) Name = v; } },
                 { "size_bytes", n => { if (n.GetIntValue() is { } v) SizeBytes = v; } },
                 { "source_attempt", n => { SourceAttempt = n.GetIntValue(); } },
-                { "status", n => { if (n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunCheckpointStatus>() is { } v) Status = v; } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.RunCheckpointStatus>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "status_message", n => { if (n.GetStringValue() is { } v) StatusMessage = v; } },
                 { "step", n => { Step = n.GetIntValue(); } },
                 { "updated_at", n => { UpdatedAt = n.GetDateTimeOffsetValue(); } },

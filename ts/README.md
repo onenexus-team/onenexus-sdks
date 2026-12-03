@@ -101,31 +101,34 @@ flowchart LR
    `ClientBase.requestConfig` translates caller `{ signal }` into a Kiota
    `RequestSignalOption` so the middleware pipeline can enforce cancellation.
 2. Kiota's `FetchRequestAdapter` serializes the request body with its isolated
-   `JsonSerializationWriterFactory` and sends the request through the middleware
-   chain created by `createKiotaAdapter`.
+   `PlatformJsonSerializationWriterFactory` and sends the request through the
+   middleware chain created by `createKiotaAdapter`.
 3. `ProblemDetailsMiddleware` (outermost) delegates to the rest of the chain and
    inspects the final `Response`. For non-2xx responses with a Problem Details
    body it throws the matching `PlatformError` subclass (otherwise
    `HttpResponseError`).
 4. `PlatformTransportMiddleware` manages the retry loop for each logical call:
-   - resolves credentials with the client's `ClientContext` and injects
-     `Authorization: Bearer <token>` on every attempt (reusing any single-call
-     `TokenRouteOption` origin rewrite when present);
+   - resolves credentials with the client's `ClientContext` inside the retry
+     loop and injects `Authorization: Bearer <token>` on every attempt (reusing
+     any single-call `TokenRouteOption` origin rewrite when present);
    - composes the caller `AbortSignal` with a per-attempt timeout (`timeout`,
      default `10_000` ms) and forwards the request to the configured `fetch`;
    - records the server `Date` header in `context.clock` on every response
      (including `401` and errors), so subsequent credential expiry checks use
      observed server time;
    - retries retryable statuses (`401`, `408`, `429`, `500`, `502`, `503`, `504`)
-     and transient non-abort network errors across all HTTP methods (including
-     `POST`) using exponential backoff with full jitter (`baseDelay = 300 ms`,
-     capped at `retry.backoffLimitMs`, default `5_000 ms`, default `retry.limit`
-     = `2`), reusing the exact same idempotency header across retries;
+     and transient non-abort network errors (including transient credential
+     resolution errors) across all HTTP methods (including `POST`), honoring
+     `Retry-After` headers when within `retry.backoffLimitMs` (otherwise
+     surfacing the response without retrying) and falling back to exponential
+     backoff with full jitter (`baseDelay = 300 ms`, capped at
+     `retry.backoffLimitMs`, default `5_000 ms`, default `retry.limit` = `2`),
+     reusing the exact same idempotency header across retries;
    - fails fast on `StaleCredentialsError`, `AuthenticationError`, caller aborts,
      and attempt timeouts.
 5. On a 2xx response, Kiota's `FetchRequestAdapter` deserializes the JSON body
    into the typed response object (`Date` instances for OpenAPI `date-time`,
-   `undefined` for `204 No Content`).
+   explicit JSON `null` preserved, `undefined` for `204 No Content`).
 
 `AssumeS3Role` attaches a `TokenRouteOption` so `PlatformTransportMiddleware`
 resolves one token for both endpoint selection and authorization, routes
@@ -327,7 +330,7 @@ export class <Service>Client extends ClientBase {
 - `retry.limit?` (default `2`)
 - `retry.backoffLimitMs?` (default `5_000`)
 - `fetch?` (custom Fetch-compatible function, useful for tests or custom agents)
-- `middlewares?` (additional Kiota `Middleware` instances appended after the platform middleware pipeline)
+- `middlewares?` (array of `PlatformMiddlewareFactory` factories (`() => Middleware`) instantiated once per client and appended after the platform middleware pipeline so shared configs keep client pipelines isolated)
 
 `src/index.ts` re-exports the client class and strict public models (including
 companion enum runtime values and types):
@@ -422,25 +425,28 @@ unwrap required responses via `this.required(...)`.
 **Why `--serializer none --deserializer none` during Kiota generation?** Passing
 TypeScript package names to Kiota's `--serializer` CLI flag does not emit valid
 imports, and relying on Kiota's global default registries leaks state across
-clients. Instead, `createKiotaAdapter` registers `JsonParseNodeFactory` and
-`JsonSerializationWriterFactory` into fresh, per-client
+clients. Instead, `createKiotaAdapter` registers `PlatformJsonParseNodeFactory`
+and `PlatformJsonSerializationWriterFactory` into fresh, per-client
 `ParseNodeFactoryRegistry` and `SerializationWriterFactoryRegistry` instances so
-every client is completely isolated.
+every client is completely isolated while preserving explicit JSON `null`,
+quoted decimal integer values, and plain-object untyped payloads.
 
 **Why keep Kiota's default `--additional-data true`?** OpenAPI free-form object
 schemas (such as `JsonElement` in CAS policies) rely on Kiota's
-`AdditionalDataHolder` (`additionalData`) to round-trip arbitrary JSON keys.
-Passing `--additional-data false` drops those keys during serialization and
-deserialization.
+`AdditionalDataHolder` (`additionalData`) internally to round-trip arbitrary
+JSON keys; the public facades expose plain `Record<string, unknown>` payloads
+and translate at the client boundary.
 
 **What retry policy do clients use?** `PlatformTransportMiddleware` retries
 statuses `401`, `408`, `429`, `500`, `502`, `503`, and `504` (plus transient
 non-abort network errors) across all HTTP methods (including `POST`), with
-default limit `2`, exponential backoff (`300 ms * 2^(attempt - 1)`), full
-jitter, and a default per-retry delay cap of `5_000 ms`. Set `retry.limit` and
-`retry.backoffLimitMs` on the service-client constructor to tune this.
-`AssumeS3Role` attaches a `TokenRouteOption` that excludes `401` from retries
-and reuses the token chosen for routing throughout the call.
+default limit `2`, honoring `Retry-After` headers when within
+`retry.backoffLimitMs` (default `5_000 ms`) and otherwise using exponential
+backoff (`300 ms * 2^(attempt - 1)`) with full jitter capped at
+`retry.backoffLimitMs`. Set `retry.limit` and `retry.backoffLimitMs` on the
+service-client constructor to tune this. `AssumeS3Role` attaches a
+`TokenRouteOption` that excludes `401` from retries and reuses the token chosen
+for routing throughout the call.
 
 **Why the `"development"` export condition?** Lets `tsc`, `tsup`, and `vitest`
 read `@onenexus-team/sdk-core` (and future workspace packages) directly from source

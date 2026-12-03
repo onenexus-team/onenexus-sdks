@@ -14,9 +14,17 @@ export {
     UnauthenticatedError,
     UnavailableError,
 } from './errors.js';
+export {
+    PlatformJsonParseNode,
+    PlatformJsonParseNodeFactory,
+    PlatformJsonSerializationWriter,
+    PlatformJsonSerializationWriterFactory,
+    toUntypedNode,
+} from './json-serialization.js';
 export { createKiotaAdapter, type CreateKiotaAdapterOptions } from './kiota-adapter.js';
 export {
     type PlatformFetch,
+    type PlatformMiddlewareFactory,
     type PlatformRequestOptions,
     type PlatformRetryOptions,
     REQUEST_SIGNAL_OPTION_KEY,

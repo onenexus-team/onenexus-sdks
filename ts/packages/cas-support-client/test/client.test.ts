@@ -1,4 +1,3 @@
-import { createUntypedObject, createUntypedString } from '@microsoft/kiota-abstractions';
 import {
     AlreadyExistsError,
     InvalidArgumentError,
@@ -16,7 +15,10 @@ import { CasSupportClient } from '../src/client.js';
 import {
     TenantStatus,
     TenantStatusObject,
+    type CedarDiagnosticEntity,
+    type CedarDiagnosticValue,
     type CreateTenantRequest,
+    type EvaluateAuthorizationRequest,
     type ListTenantUsersResponse,
     type SearchUsersRequest,
     type SearchUsersResponse,
@@ -164,6 +166,7 @@ describe('CasSupportClient', () => {
                         },
                     ],
                     before: USER_ID,
+                    after: null,
                 };
                 let observedBody: unknown;
                 server.use(
@@ -218,6 +221,7 @@ describe('CasSupportClient', () => {
                     },
                 ],
                 before: USER_ID,
+                after: null,
             };
             let observedBody: unknown;
             let observedAuth: string | null = null;
@@ -362,6 +366,33 @@ describe('CasSupportClient', () => {
             expect(observed[1]?.body).toEqual({ accountId });
         });
 
+        it('reads decimal-string integer fields for describeAccount and resendInvitation', async () => {
+            const accountId = '0193fabc-1234-7def-abcd-1234567890ae';
+            server.use(
+                http.post(`${BASE_URL}/support-api/DescribeAccount`, () =>
+                    HttpResponse.json({
+                        accountId,
+                        displayName: 'Alice Nguyen',
+                        liveUserCount: '2',
+                    }),
+                ),
+                http.post(`${BASE_URL}/support-api/ResendInvitation`, () =>
+                    HttpResponse.json({
+                        userId: USER_ID,
+                        acceptInvitationExpiresAt: '2026-07-31T00:00:00Z',
+                        invitationSendCount: '3',
+                    }),
+                ),
+            );
+
+            const support = new CasSupportClient({ baseUrl: BASE_URL, credentials: staticCreds() });
+            const account = await support.describeAccount({ email: 'alice@acme.test' });
+            const invitation = await support.resendInvitation({ userId: USER_ID });
+
+            expect(account.liveUserCount).toBe(2);
+            expect(invitation.invitationSendCount).toBe(3);
+        });
+
         it('resendInvitation POSTs the user ID and returns invitation details', async () => {
             let observedBody: unknown;
             server.use(
@@ -418,8 +449,32 @@ describe('CasSupportClient', () => {
             expect(result.status).toBe('Active');
         });
 
-        it('binds authorization evaluation to the generated support operation', async () => {
+        it('evaluateAuthorization serializes plain JSON context and returns typed Cedar attributes and tags', async () => {
             let observedBody: unknown;
+            const wireEntities = [
+                {
+                    uid: { type: 'CAS::User', id: USER_ID },
+                    parents: [{ type: 'CAS::Role', id: 'role-reader' }],
+                    attributes: {
+                        department: { kind: 'string', value: 'ops' },
+                        isAdmin: { kind: 'boolean', value: false },
+                        level: { kind: 'long', value: 3 },
+                        manager: { kind: 'entity', value: { type: 'CAS::User', id: 'mgr-1' } },
+                        scopes: {
+                            kind: 'set',
+                            elements: [{ kind: 'string', value: 'read' }],
+                        },
+                        meta: {
+                            kind: 'record',
+                            fields: { region: { kind: 'string', value: 'ric1' } },
+                        },
+                        clientIp: { kind: 'extension', function: 'ip', value: '192.0.2.1' },
+                    },
+                    tags: {
+                        env: { kind: 'string', value: 'prod' },
+                    },
+                },
+            ];
             server.use(
                 http.post(`${BASE_URL}/support-api/EvaluateAuthorization`, async ({ request }) => {
                     observedBody = await request.json();
@@ -427,31 +482,50 @@ describe('CasSupportClient', () => {
                         allowed: true,
                         reasonCode: 'allowed',
                         authorizationGeneration: 'generation-1',
-                        cedarEntities: [],
+                        cedarEntities: wireEntities,
                     });
                 }),
             );
 
             const support = new CasSupportClient({ baseUrl: BASE_URL, credentials: staticCreds() });
-            const result = await support.evaluateAuthorization({
+            const req: EvaluateAuthorizationRequest = {
                 principal: 'onenexus:user/user-1',
                 action: 'onenexus:action/Read',
                 resource: 'onenexus:resource/document-1',
-                context: createUntypedObject({
-                    source: createUntypedString('sdk-test'),
-                }),
-            });
+                context: {
+                    source: 'sdk-test',
+                    nested: { flag: true, count: 2 },
+                },
+            };
+            const result = await support.evaluateAuthorization(req);
 
             expect(result.allowed).toBe(true);
             expect(observedBody).toEqual({
                 principal: 'onenexus:user/user-1',
                 action: 'onenexus:action/Read',
                 resource: 'onenexus:resource/document-1',
-                context: { source: 'sdk-test' },
+                context: {
+                    source: 'sdk-test',
+                    nested: { flag: true, count: 2 },
+                },
             });
+
+            const entity = result.cedarEntities[0];
+            expect(entity).toEqual(wireEntities[0]);
+            expect(entity?.attributes['department']).toEqual({ kind: 'string', value: 'ops' });
+            expect(entity?.tags['env']).toEqual({ kind: 'string', value: 'prod' });
+
+            const dept: CedarDiagnosticValue | undefined = entity?.attributes['department'];
+            expect(dept?.kind === 'string' ? dept.value : undefined).toBe('ops');
+            expectTypeOf<CedarDiagnosticEntity['attributes']>().toEqualTypeOf<
+                Record<string, CedarDiagnosticValue>
+            >();
+            expectTypeOf<CedarDiagnosticEntity['tags']>().toEqualTypeOf<
+                Record<string, CedarDiagnosticValue>
+            >();
         });
 
-        it('binds the retained Ceph S3 operations to the regenerated group', async () => {
+        it('binds the retained Ceph S3 operations and preserves explicit JSON nulls on nested objects', async () => {
             const observedBodies = new Map<string, unknown>();
 
             server.use(
@@ -487,7 +561,9 @@ describe('CasSupportClient', () => {
             const listed = await support.listS3Accounts();
 
             expect(account.rootUserId).toBe('root-user-1');
+            expect(account.account).toBeNull();
             expect(provisioned.account.id).toBe('account-1');
+            expect(provisioned.rootUser).toBeNull();
             expect(listed.items).toEqual([{ id: 'account-1', name: 'tenant-root' }]);
             expect(observedBodies).toEqual(
                 new Map([

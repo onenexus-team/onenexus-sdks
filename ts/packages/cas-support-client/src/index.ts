@@ -23,3 +23,22 @@ export {
 // maps. Strict required/non-nullable shapes are emitted by
 // `scripts/strict-kiota-models.cs --language typescript`.
 export * from './generated/public-models.js';
+
+// Override Kiota's AdditionalDataHolder/UntypedNode wrappers for authorization
+// diagnostics with typed Cedar attribute/tag maps and plain JSON context objects.
+export type {
+    CedarDiagnosticBooleanValue,
+    CedarDiagnosticEntity,
+    CedarDiagnosticEntityAttributes,
+    CedarDiagnosticEntityTags,
+    CedarDiagnosticEntityUidValue,
+    CedarDiagnosticExtensionValue,
+    CedarDiagnosticLongValue,
+    CedarDiagnosticRecordValue,
+    CedarDiagnosticSetValue,
+    CedarDiagnosticStringValue,
+    CedarDiagnosticValue,
+    EvaluateAuthorizationRequest,
+    EvaluateAuthorizationResponse,
+    JsonElement,
+} from './cedar-models.js';

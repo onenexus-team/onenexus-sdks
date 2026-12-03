@@ -49,7 +49,7 @@ namespace OneNexus.Sdk.MLOps.Models
         {
             return new Dictionary<string, Action<IParseNode>>
             {
-                { "domain", n => { if (n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.QuotaDomain>() is { } v) Domain = v; } },
+                { "domain", n => { Domain = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.QuotaDomain>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Domain'."); } },
                 { "expected_revision", n => { ExpectedRevision = n.GetIntValue(); } },
                 { "gpu_sku_id", n => { if (n.GetGuidValue() is { } v) GpuSkuId = v; } },
                 { "number", n => { if (n.GetIntValue() is { } v) Number = v; } },

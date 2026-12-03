@@ -63,7 +63,7 @@ namespace OneNexus.Sdk.Cas.Models
             {
                 { "contentStateToken", n => { ContentStateToken = n.GetStringValue(); } },
                 { "diagnostics", n => { if (n.GetCollectionOfPrimitiveValues<string>()?.AsList() is { } v) Diagnostics = v; } },
-                { "disposition", n => { if (n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyPublicationDisposition>() is { } v) Disposition = v; } },
+                { "disposition", n => { Disposition = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyPublicationDisposition>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Disposition'."); } },
                 { "kind", n => { Kind = n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.AuthorizationPolicyKind>(); } },
                 { "reasonCode", n => { if (n.GetStringValue() is { } v) ReasonCode = v; } },
             };

@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OneNexus.Sdk.Cas.Support;
+using OneNexus.Sdk.Cas.Support.Models;
 using OneNexus.Sdk.Core;
 using OneNexus.Sdk.Tests;
 
@@ -54,6 +55,31 @@ public sealed class CasSupportContractTests
         });
         await overrideSdk.CreateCasSupportClient(WireTests.Token()).ListTenantsAsync();
         Assert.AreEqual(new Uri(supportStaging, "/support-api/ListTenants"), seen);
+    }
+
+    [TestMethod]
+    public async Task RejectsUnrecognizedRequiredEnumValue()
+    {
+        using var http = new HttpClient(new TestHandler((_, _) =>
+            Task.FromResult(TestHandler.Json(
+                """
+                {
+                  "data": {
+                    "tenantId": "0193fabc-1234-7def-abcd-1234567890aa",
+                    "displayName": "Acme Inc",
+                    "status": "Maintenance",
+                    "createdAt": "2026-05-13T10:00:00Z"
+                  }
+                }
+                """))));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http });
+        CasSupportClient client = sdk.CreateCasSupportClient(WireTests.Token(), WireTests.Origin);
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            client.DescribeTenantAsync(new DescribeTenantRequest
+            {
+                TenantId = Guid.Parse("0193fabc-1234-7def-abcd-1234567890aa"),
+            }));
     }
 
     public static IEnumerable<object[]> Operations => WireTests.Operations("cas-support");

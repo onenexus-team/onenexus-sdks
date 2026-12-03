@@ -76,7 +76,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "coverage", n => { Coverage = n.GetStringValue(); } },
                 { "next_cursor", n => { NextCursor = n.GetStringValue(); } },
                 { "retention_days", n => { RetentionDays = n.GetIntValue(); } },
-                { "status", n => { if (n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.SupportRequestLineageResponse_status>() is { } v) Status = v; } },
+                { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.SupportRequestLineageResponse_status>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
             };
         }
         /// <summary>

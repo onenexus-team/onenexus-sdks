@@ -70,7 +70,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "huggingface_id", n => { HuggingfaceId = n.GetStringValue(); } },
                 { "model", n => { Model = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.TrainingResourceReference>(global::OneNexus.Sdk.MLOps.Models.TrainingResourceReference.CreateFromDiscriminatorValue); } },
                 { "model_version", n => { ModelVersion = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.TrainingResourceReference>(global::OneNexus.Sdk.MLOps.Models.TrainingResourceReference.CreateFromDiscriminatorValue); } },
-                { "source", n => { if (n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.TrainingModelSourceResponse_source>() is { } v) Source = v; } },
+                { "source", n => { Source = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.TrainingModelSourceResponse_source>() ?? throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Source'."); } },
             };
         }
         /// <summary>
