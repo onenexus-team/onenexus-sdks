@@ -49,4 +49,37 @@ describe('resolveAssumeS3RoleBaseUrl', () => {
             ),
         ).toThrow(/not trusted/);
     });
+
+    it('treats malformed or oversized three-segment tokens as opaque and stays on global endpoint', () => {
+        const globalBaseUrl = 'https://auth.onenexus.test';
+        const validPayload = Buffer.from(JSON.stringify({ iss: 'https://auth.ric1.onenexus.test' })).toString('base64url');
+        const hugePayload = Buffer.from(JSON.stringify({ iss: 'https://auth.ric1.onenexus.test', pad: 'x'.repeat(20_000) })).toString('base64url');
+
+        expect(resolveAssumeS3RoleBaseUrl(globalBaseUrl, 'opaque.~.value')).toBe(globalBaseUrl);
+        expect(resolveAssumeS3RoleBaseUrl(globalBaseUrl, 'a.b.c')).toBe(globalBaseUrl);
+        expect(resolveAssumeS3RoleBaseUrl(globalBaseUrl, `.${validPayload}.sig`)).toBe(globalBaseUrl);
+        expect(resolveAssumeS3RoleBaseUrl(globalBaseUrl, `hdr.${validPayload}.`)).toBe(globalBaseUrl);
+        expect(resolveAssumeS3RoleBaseUrl(globalBaseUrl, `hdr.${validPayload}=.sig`)).toBe(globalBaseUrl);
+        expect(resolveAssumeS3RoleBaseUrl(globalBaseUrl, `hdr.${hugePayload}.sig`)).toBe(globalBaseUrl);
+    });
+
+    it('enforces the 63-character DNS label limit on regional hostnames', () => {
+        const globalBaseUrl = 'https://auth.onenexus.test';
+        const region63 = 'a'.repeat(63);
+        const region64 = 'a'.repeat(64);
+
+        expect(
+            resolveAssumeS3RoleBaseUrl(
+                globalBaseUrl,
+                unsignedAccessToken(`https://auth.${region63}.onenexus.test`),
+            ),
+        ).toBe(`https://auth.${region63}.onenexus.test`);
+
+        expect(() =>
+            resolveAssumeS3RoleBaseUrl(
+                globalBaseUrl,
+                unsignedAccessToken(`https://auth.${region64}.onenexus.test`),
+            ),
+        ).toThrow(/not trusted/);
+    });
 });

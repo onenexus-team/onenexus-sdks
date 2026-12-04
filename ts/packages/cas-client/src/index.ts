@@ -5,12 +5,18 @@
  * the hand-written {@link CasClient} class which extends `ClientBase` and
  * shares its Kiota `FetchRequestAdapter` and middleware pipeline on every call.
  *
- * Credential primitives, the HTTP transport (`createKiotaAdapter`), and the
- * typed error hierarchy (`PlatformError` and subclasses) live in
- * `@onenexus-team/sdk-core`. Import from there directly when you need them.
+ * Credential primitives, the SDK root (`OneNexusSdk`), HTTP transport
+ * (`createKiotaAdapter`), and the typed error hierarchy (`PlatformError` and
+ * subclasses) live in `@onenexus-team/sdk-core`. Import from there directly
+ * when you need them.
  */
 
-export { CasClient, type CasClientConfig, type CasRequestOptions } from './client.js';
+export {
+    CasClient,
+    type CasClientConfig,
+    type CasMutationOptions,
+    type CasRequestOptions,
+} from './client.js';
 export { resolveAssumeS3RoleBaseUrl } from './routing.js';
 
 // Re-export the generated request/response model interfaces and enum value

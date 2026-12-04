@@ -2,37 +2,37 @@ import type { Parsable, RequestConfiguration, RequestOption } from '@microsoft/k
 import type { FetchRequestAdapter } from '@microsoft/kiota-http-fetchlibrary';
 
 import type { ClientContext, Credentials } from './credentials/credentials.js';
-import { SystemClock } from './credentials/credentials.js';
 import { createKiotaAdapter } from './http/kiota-adapter.js';
 import {
-    type PlatformFetch,
-    type PlatformMiddlewareFactory,
+    IDEMPOTENCY_KEY_HEADER,
+    type PlatformMutationOptions,
     type PlatformRequestOptions,
-    type PlatformRetryOptions,
     RequestSignalOption,
 } from './http/options.js';
+import { IDEMPOTENCY_KEY_PATTERN } from './internal.js';
+import { OneNexusSdk } from './sdk.js';
 
-const DEFAULT_REFRESH_LEEWAY_MS = 30_000;
-
-/** Shared construction fields for generated service clients. */
-export interface ClientBaseConfig {
-    readonly baseUrl: string;
+/** Construction options shared by OneNexus service clients. */
+export interface ServiceClientOptions {
+    /** Source of the `Authorization` token for every request. */
     readonly credentials: Credentials;
-    readonly context?: ClientContext;
-    /** Preemptive credential refresh window in milliseconds. Defaults to 30_000. */
-    readonly refreshLeewayMs?: number;
-    /** Per-attempt timeout in milliseconds. Defaults to 30_000. */
-    readonly timeout?: number;
-    /** Retry policy overrides. Defaults to 2 retries with 5_000 ms backoff cap. */
-    readonly retry?: PlatformRetryOptions;
-    /** Optional custom Fetch implementation forwarded to Kiota's `HttpClient`. */
-    readonly fetch?: PlatformFetch;
     /**
-     * Factories producing additional Kiota middlewares executed inside each
-     * HTTP attempt. Invoked per client so shared configs never share
-     * middleware `.next` links across clients.
+     * Shared SDK root providing fetch, clock, timeout, retries and endpoints.
+     * Defaults to a new `OneNexusSdk()` with default settings.
      */
-    readonly middlewares?: readonly PlatformMiddlewareFactory[];
+    readonly sdk?: OneNexusSdk;
+    /** Explicit service URL. Overrides the SDK catalog and the service default. */
+    readonly baseUrl?: string;
+}
+
+/** How a service client finds its endpoint when `baseUrl` is omitted. */
+export interface ServiceDescriptor {
+    /** Catalog key, e.g. `cas`. */
+    readonly name: string;
+    /** Catalog key tried when `name` is not configured. */
+    readonly fallbackName?: string;
+    /** Endpoint used when the catalog has neither name. */
+    readonly defaultEndpoint?: string;
 }
 
 /** Extra per-operation Kiota configuration passed by service client facades. */
@@ -42,12 +42,25 @@ export interface ServiceRequestExtras {
 }
 
 /**
+ * Return `key` when it is a valid idempotency key, or a new random one when
+ * `key` is omitted. Valid keys are 16–128 ASCII letters, digits, `_`, `.`, `-`.
+ */
+export function idempotencyKey(key?: string): string {
+    const value = key ?? globalThis.crypto.randomUUID();
+    if (!IDEMPOTENCY_KEY_PATTERN.test(value)) {
+        throw new TypeError(
+            'idempotencyKey must be 16–128 ASCII letters, digits, underscores, dots or hyphens.',
+        );
+    }
+    return value;
+}
+
+/**
  * Base class for generated OneNexus service clients.
  *
- * Owns the per-client context (including the skew-aware clock), builds the
- * shared Kiota {@link FetchRequestAdapter}, and provides helpers for building
- * per-call {@link RequestConfiguration} values and unwrapping required
- * responses.
+ * Resolves the endpoint and builds the Kiota {@link FetchRequestAdapter} from
+ * a shared {@link OneNexusSdk}, and provides helpers for per-call
+ * {@link RequestConfiguration} values and required responses.
  */
 export abstract class ClientBase {
     protected readonly baseUrl: string;
@@ -55,25 +68,24 @@ export abstract class ClientBase {
     protected readonly context: ClientContext;
     protected readonly adapter: FetchRequestAdapter;
 
-    protected constructor(config: ClientBaseConfig) {
-        this.baseUrl = config.baseUrl;
-        this.credentials = config.credentials;
-        this.context = {
-            ...(config.context ?? {
-                clock: new SystemClock(),
-                refreshLeewayMs: DEFAULT_REFRESH_LEEWAY_MS,
-            }),
-            refreshLeewayMs:
-                config.refreshLeewayMs ?? config.context?.refreshLeewayMs ?? DEFAULT_REFRESH_LEEWAY_MS,
-        };
+    protected constructor(options: ServiceClientOptions, service: ServiceDescriptor) {
+        const sdk = options.sdk ?? new OneNexusSdk();
+        this.baseUrl = sdk.resolveEndpoint(service.name, {
+            explicit: options.baseUrl,
+            fallbackServiceName: service.fallbackName,
+            defaultEndpoint: service.defaultEndpoint,
+        });
+        this.credentials = options.credentials;
+        this.context = sdk.context;
         this.adapter = createKiotaAdapter({
             baseUrl: this.baseUrl,
             credentials: this.credentials,
-            context: this.context,
-            ...(config.timeout !== undefined && { timeout: config.timeout }),
-            ...(config.retry !== undefined && { retry: config.retry }),
-            ...(config.fetch !== undefined && { fetch: config.fetch }),
-            ...(config.middlewares !== undefined && { middlewares: config.middlewares }),
+            context: sdk.context,
+            fetch: sdk.fetch,
+            timeoutMs: sdk.timeoutMs,
+            maxRetries: sdk.maxRetries,
+            maxRetryDelayMs: sdk.maxRetryDelayMs,
+            middlewares: sdk.middlewares,
         });
     }
 
@@ -99,6 +111,18 @@ export abstract class ClientBase {
             ...(hasHeaders && { headers: extra.headers }),
             ...(hasOptions && { options: requestOptions }),
         };
+    }
+
+    /**
+     * Request configuration for a mutating operation: the caller's (validated)
+     * idempotency key or a new one. Built once per call, so automatic retries
+     * resend the same key.
+     */
+    protected mutationConfig(options?: PlatformMutationOptions): RequestConfiguration<object> {
+        const key = options?.idempotencyKey ?? globalThis.crypto.randomUUID();
+        return this.requestConfig(options, {
+            headers: { [IDEMPOTENCY_KEY_HEADER]: key },
+        }) as RequestConfiguration<object>;
     }
 
     protected async required<TResponse extends Parsable>(

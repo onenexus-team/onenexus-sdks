@@ -1,6 +1,9 @@
 import {
     AlreadyExistsError,
     InvalidArgumentError,
+    OneNexusSdk,
+    ServiceCatalog,
+    SystemClock,
     TokenGrantCredentials,
     type AccessToken,
     type ClientContext,
@@ -210,7 +213,7 @@ describe('CasClient', () => {
                 const cas = new CasClient({
                     baseUrl: BASE_URL,
                     credentials: staticCreds(),
-                    retry: { limit: 1, backoffLimitMs: 0 },
+                    sdk: new OneNexusSdk({ maxRetries: 1, maxRetryDelayMs: 0 }),
                 });
                 const call = cas[method];
 
@@ -249,7 +252,7 @@ describe('CasClient', () => {
             const cas = new CasClient({
                 baseUrl: BASE_URL,
                 credentials: staticCreds(),
-                retry: { limit: 2, backoffLimitMs: 0 },
+                sdk: new OneNexusSdk({ maxRetries: 2, maxRetryDelayMs: 0 }),
             });
             const result = await cas.updateProfile({
                 updateMask: ['displayName'],
@@ -302,7 +305,7 @@ describe('CasClient', () => {
             const cas = new CasClient({
                 baseUrl: GLOBAL_AUTH_URL,
                 credentials,
-                retry: { limit: 2, backoffLimitMs: 0 },
+                sdk: new OneNexusSdk({ maxRetries: 2, maxRetryDelayMs: 0 }),
             });
             const result = await cas.assumeS3Role({ roleName: 'S3ObjectFullAccess' });
 
@@ -340,7 +343,7 @@ describe('CasClient', () => {
             const cas = new CasClient({
                 baseUrl: GLOBAL_AUTH_URL,
                 credentials,
-                retry: { limit: 2, backoffLimitMs: 0 },
+                sdk: new OneNexusSdk({ maxRetries: 2, maxRetryDelayMs: 0 }),
             });
 
             await expect(
@@ -364,7 +367,7 @@ describe('CasClient', () => {
             const cas = new CasClient({
                 baseUrl: BASE_URL,
                 credentials,
-                refreshLeewayMs: 120_000,
+                sdk: new OneNexusSdk({ context: { clock: new SystemClock(), refreshLeewayMs: 120_000 } }),
             });
 
             await expect(
@@ -478,7 +481,7 @@ describe('CasClient', () => {
             const cas = new CasClient({
                 baseUrl: BASE_URL,
                 credentials: staticCreds(),
-                retry: { limit: 1, backoffLimitMs: 0 },
+                sdk: new OneNexusSdk({ maxRetries: 1, maxRetryDelayMs: 0 }),
             });
 
             await expect(cas.removeUser(req)).resolves.toBeUndefined();
@@ -993,7 +996,7 @@ describe('CasClient', () => {
             const cas = new CasClient({
                 baseUrl: BASE_URL,
                 credentials: staticCreds(),
-                retry: { limit: 0 },
+                sdk: new OneNexusSdk({ maxRetries: 0 }),
             });
 
             const promise = cas.createUser({
@@ -1028,7 +1031,7 @@ describe('CasClient', () => {
             const cas = new CasClient({
                 baseUrl: BASE_URL,
                 credentials: staticCreds(),
-                retry: { limit: 0 },
+                sdk: new OneNexusSdk({ maxRetries: 0 }),
             });
 
             const promise = cas.createUser({
@@ -1185,6 +1188,69 @@ describe('CasClient', () => {
             expect(status).toBe('Active');
             expectTypeOf<CreateUserRequest['email']>().toEqualTypeOf<string>();
             expectTypeOf<CreateUserRequest['displayName']>().toEqualTypeOf<string>();
+        });
+    });
+
+    describe('OneNexusSdk, caller idempotencyKey, and listAllUsers paging', () => {
+        it('uses caller-supplied idempotencyKey across retries and rejects invalid keys before calling fetch', async () => {
+            const observedKeys: (string | null)[] = [];
+            server.use(
+                http.post(`${BASE_URL}/api/CreateUser`, ({ request }) => {
+                    observedKeys.push(request.headers.get('x-nx1-idempotency-key'));
+                    if (observedKeys.length === 1) {
+                        return HttpResponse.json({ code: 'unavailable' }, { status: 503 });
+                    }
+                    return HttpResponse.json(userResponse());
+                }),
+            );
+
+            const sdk = new OneNexusSdk({
+                endpoints: ServiceCatalog.create().with('cas', BASE_URL),
+                maxRetries: 1,
+                maxRetryDelayMs: 0,
+            });
+            const cas = new CasClient({ sdk, credentials: staticCreds() });
+
+            await expect(
+                cas.createUser({ email: 'a@b.c', displayName: 'A' }, { idempotencyKey: 'short' }),
+            ).rejects.toThrow(TypeError);
+            expect(observedKeys).toEqual([]);
+
+            const callerKey = 'caller_key_2026-12-04.01';
+            await cas.createUser({ email: 'a@b.c', displayName: 'A' }, { idempotencyKey: callerKey });
+            expect(observedKeys).toEqual([callerKey, callerKey]);
+        });
+
+        it('listAllUsers pages across cursors without mutating request and throws on repeated cursor', async () => {
+            const observedAfter: (string | null | undefined)[] = [];
+            server.use(
+                http.post(`${BASE_URL}/api/ListUsers`, async ({ request }) => {
+                    const body = (await request.json()) as { after?: string | null };
+                    observedAfter.push(body.after);
+                    if (!body.after) {
+                        return HttpResponse.json({
+                            items: [{ userId: '0193fabc-1234-7def-abcd-123456789001', email: 'a@b.c', displayName: 'A', status: 'Active' }],
+                            after: 'cursor-1',
+                            before: null,
+                        });
+                    }
+                    return HttpResponse.json({
+                        items: [{ userId: '0193fabc-1234-7def-abcd-123456789002', email: 'b@b.c', displayName: 'B', status: 'Active' }],
+                        after: null,
+                        before: 'cursor-1',
+                    });
+                }),
+            );
+
+            const cas = new CasClient({ baseUrl: BASE_URL, credentials: staticCreds() });
+            const req = { limit: 1, after: 'untouched' as string | null };
+            const users: string[] = [];
+            for await (const user of cas.listAllUsers(req)) {
+                users.push(user.userId);
+            }
+            expect(users).toEqual(['0193fabc-1234-7def-abcd-123456789001', '0193fabc-1234-7def-abcd-123456789002']);
+            expect(req.after).toBe('untouched');
+            expect(observedAfter).toEqual([null, 'cursor-1']);
         });
     });
 });

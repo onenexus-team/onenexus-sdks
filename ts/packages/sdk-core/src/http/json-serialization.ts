@@ -420,6 +420,9 @@ export class PlatformJsonSerializationWriter implements SerializationWriter {
             this.writeStringValue(key, value as unknown as string);
             return;
         }
+        if (!Number.isFinite(value)) {
+            throw new RangeError('JSON does not support non-finite numbers.');
+        }
         this.writeRawJson(key, `${value}`);
     };
 

@@ -18,7 +18,7 @@ Validate both source and installed logging packages with `bash scripts/check-typ
 
 | Package | Description |
 | --- | --- |
-| `@onenexus-team/sdk-core` | Credential primitives (`AccessToken`, `Credentials`, `ClientContext`), `ClientBase`, Kiota `FetchRequestAdapter` factory + platform middleware pipeline (`ProblemDetailsMiddleware`, `PlatformTransportMiddleware`), RFC 9457 error mapping. |
+| `@onenexus-team/sdk-core` | `OneNexusSdk`, `ServiceCatalog`, credential primitives (`AccessToken`, `Credentials`, `ClientContext`), `ClientBase`, paging helpers (`paginateByCursor`, `paginateByPageNumber`), Kiota `FetchRequestAdapter` factory + platform middleware pipeline (`ProblemDetailsMiddleware`, `PlatformTransportMiddleware`), RFC 9457 error mapping. |
 | `@onenexus-team/sdk-core/node` | Node-only subpath. Exports `WorkloadIdentityFileCredentials` (reads a runtime-mounted token file off disk). |
 | `@onenexus-team/cas-client` | Generated client for the Central Auth Service, built from `specs/cas/openapi.json` via Kiota (`1.39.0`) + strict public model post-generation. |
 | `@onenexus-team/cas-support-client` | Generated client for the Central Auth Service support API, built from `specs/cas-support/openapi.json` via Kiota (`1.39.0`) + strict public model post-generation. |
@@ -97,11 +97,11 @@ flowchart LR
 
 **Call flow for a single CAS RPC** (e.g. `cas.createUser(req)`):
 
-1. `CasClient.createUser` generates one `X-Nx1-Idempotency-Key` UUID per logical
-   call and invokes the Kiota-generated request builder
-   (`this.api.api.createUser.post(req, this.requestConfig(options, { headers }))`).
-   `ClientBase.requestConfig` translates caller `{ signal }` into a Kiota
-   `RequestSignalOption` so the middleware pipeline can enforce cancellation.
+1. `CasClient.createUser` attaches either the caller's `options.idempotencyKey`
+   or one freshly generated `X-Nx1-Idempotency-Key` UUID per logical call via
+   `this.mutationConfig(options)`. `ClientBase.requestConfig` translates caller
+   `{ signal }` into a Kiota `RequestSignalOption` so the middleware pipeline can
+   enforce cancellation.
 2. Kiota's `FetchRequestAdapter` serializes the request body with its isolated
    `PlatformJsonSerializationWriterFactory` and sends the request through the
    middleware chain created by `createKiotaAdapter`.
@@ -113,21 +113,26 @@ flowchart LR
    - resolves credentials with the client's `ClientContext` inside the retry
      loop and injects `Authorization: Bearer <token>` on every attempt (reusing
      any single-call `TokenRouteOption` origin rewrite when present);
-   - composes the caller `AbortSignal` with a per-attempt timeout (`timeout`,
-     default `10_000` ms) and forwards the request to the configured `fetch`;
+   - composes the caller `AbortSignal` with one logical total deadline
+     (`timeoutMs`, default `30_000` ms across credential resolution, HTTP
+     attempts, and retry waits) and forwards the signal to `fetch` and OIDC calls;
    - records the server `Date` header in `context.clock` on every response
-     (including `401` and errors), so subsequent credential expiry checks use
+     (including `401`, service errors, and rejected OIDC exchanges), so
+     subsequent credential expiry checks and `private_key_jwt` assertions use
      observed server time;
-   - retries retryable statuses (`401`, `408`, `429`, `500`, `502`, `503`, `504`)
-     and transient non-abort network errors (including transient credential
-     resolution errors) across all HTTP methods (including `POST`), honoring
-     `Retry-After` headers when within `retry.backoffLimitMs` (otherwise
-     surfacing the response without retrying) and falling back to exponential
-     backoff with full jitter (`baseDelay = 300 ms`, capped at
-     `retry.backoffLimitMs`, default `5_000 ms`, default `retry.limit` = `2`),
-     reusing the exact same idempotency header across retries;
-   - fails fast on `StaleCredentialsError`, `AuthenticationError`, caller aborts,
-     and attempt timeouts.
+   - on `401` (non-routed requests), re-resolves credentials and retries only if
+     the returned token value actually changed;
+   - retries `408`, `429`, `500`, `502`, `503`, `504` and transient non-abort
+     network errors on replayable requests (`GET`/`HEAD`/`OPTIONS` or requests
+     carrying `X-Nx1-Idempotency-Key`), honoring `Retry-After` headers when
+     within `maxRetryDelayMs` (otherwise returning the response) and falling back
+     to exponential backoff with full jitter
+     (`random * min(300 * 2^attempt, maxRetryDelayMs)`, default `maxRetryDelayMs`
+     = `5_000 ms`, default `maxRetries` = `2`), reusing the exact same
+     idempotency key across retries;
+   - fails fast on `StaleCredentialsError`, `AuthenticationError` (including
+     OAuth 400 `invalid_grant` / `invalid_client`), caller aborts, and logical
+     timeouts.
 5. On a 2xx response, Kiota's `FetchRequestAdapter` deserializes the JSON body
    into the typed response object (`Date` instances for OpenAPI `date-time`,
    explicit JSON `null` preserved, `undefined` for `204 No Content`).
@@ -136,8 +141,9 @@ flowchart LR
 resolves one token for both endpoint selection and authorization, routes
 regional tokens to their trusted CAS issuer, and excludes `401` from retries.
 The configured `baseUrl` for that operation must be the global `auth.<domain>`
-endpoint. Service calls accept an `AbortSignal`, but built-in credentials
-currently ignore it during token discovery and refresh.
+endpoint. Service calls and built-in credentials both honor the caller `AbortSignal`:
+aborting a caller's signal stops only that caller's wait without cancelling an
+in-flight single-flight token refresh shared by other callers.
 
 ## Adding a new service client
 
@@ -295,19 +301,20 @@ Hand-written facade class binding the generated Kiota request builders. See
 `packages/cas-client/src/client.ts` for the template. The shape:
 
 ```ts
-import { ClientBase, type ClientBaseConfig, type PlatformRequestOptions } from '@onenexus-team/sdk-core';
+import { ClientBase, type PlatformMutationOptions, type PlatformRequestOptions, type ServiceClientOptions } from '@onenexus-team/sdk-core';
 import { create<Service>GeneratedClient, type <Service>GeneratedClient } from './generated/<service>GeneratedClient.js';
 import type { SomethingRequest, SomethingResponse } from './generated/public-models.js';
 
-export type <Service>ClientConfig = ClientBaseConfig;
+export type <Service>ClientConfig = ServiceClientOptions;
 
 export type <Service>RequestOptions = PlatformRequestOptions;
+export type <Service>MutationOptions = PlatformMutationOptions;
 
 export class <Service>Client extends ClientBase {
     private readonly api: <Service>GeneratedClient;
 
     constructor(config: <Service>ClientConfig) {
-        super(config);
+        super(config, { name: '<service>', defaultEndpoint: 'https://<service>.onenexus.cloud' });
         this.api = create<Service>GeneratedClient(this.adapter);
     }
 
@@ -322,17 +329,15 @@ export class <Service>Client extends ClientBase {
 }
 ```
 
-`ClientBaseConfig` includes:
+`ServiceClientOptions` includes `credentials`, optional `sdk?: OneNexusSdk`, and optional `baseUrl?: string`. Shared transport and endpoint settings live on `OneNexusSdk`:
 
-- `baseUrl`
-- `credentials`
-- `context?` for sharing a `ClientContext`
-- `refreshLeewayMs?` for client-level preemptive credential refresh
-- `timeout?` (per-attempt timeout in milliseconds, default `10_000`)
-- `retry.limit?` (default `2`)
-- `retry.backoffLimitMs?` (default `5_000`)
-- `fetch?` (custom Fetch-compatible function, useful for tests or custom agents)
-- `middlewares?` (array of `PlatformMiddlewareFactory` factories (`() => Middleware`) instantiated once per client and appended after the platform middleware pipeline so shared configs keep client pipelines isolated)
+- `endpoints?` (`ServiceCatalog` mapping case-insensitive service names to base URLs)
+- `context?` for sharing a `ClientContext` (clock + `refreshLeewayMs`, default `30_000` ms)
+- `timeoutMs?` (logical total deadline in milliseconds covering OIDC, attempts, and retry waits; default `30_000`, `Infinity` disables)
+- `maxRetries?` (default `2`)
+- `maxRetryDelayMs?` (default `5_000`)
+- `fetch?` (custom Fetch-compatible function used by both service calls and OIDC requests)
+- `middlewares?` (array of `PlatformMiddlewareFactory` factories instantiated once per client)
 
 `src/index.ts` re-exports the client class and strict public models (including
 companion enum runtime values and types):
@@ -342,17 +347,13 @@ export { <Service>Client, type <Service>ClientConfig, type <Service>RequestOptio
 export * from './generated/public-models.js';
 ```
 
-For operations with a required `X-Nx1-Idempotency-Key` header, create one key per
-wrapper invocation and pass it through `this.requestConfig(...)`:
+For operations with a required `X-Nx1-Idempotency-Key` header, accept
+`PlatformMutationOptions` and pass `this.mutationConfig(options)` (which accepts
+an optional caller-supplied `idempotencyKey` or generates one UUID per call):
 
 ```ts
 this.required<CreateUserResponse>(
-    this.api.api.createUser.post(
-        req,
-        this.requestConfig(options, {
-            headers: { 'X-Nx1-Idempotency-Key': globalThis.crypto.randomUUID() },
-        }),
-    ),
+    this.api.api.createUser.post(req, this.mutationConfig(options)),
 );
 ```
 

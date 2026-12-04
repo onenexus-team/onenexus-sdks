@@ -152,4 +152,28 @@ describe('parseHttpError', () => {
         await expect(parseResponseError(response)).resolves.toBeUndefined();
         await expect(response.text()).resolves.toBe('<html>bad gateway</html>');
     });
+
+    it('does not crash on Object.prototype keys like toString or __proto__ as code', async () => {
+        for (const code of ['toString', '__proto__', 'constructor']) {
+            const error = makeHttpError({ code, status: 400, detail: 'weird code' }, { status: 400 });
+            const parsed = await parseHttpError(error);
+            expect(parsed).toBeInstanceOf(PlatformError);
+            expect((parsed as PlatformError).code).toBe(code);
+        }
+    });
+
+    it('handles uppercase Content-Type, 502/504 unavailable fallback, and malformed field types', async () => {
+        const error502 = makeHttpError(
+            { title: 'Bad Gateway', status: 'not-a-number', errors: 'invalid' },
+            { status: 502, contentType: 'APPLICATION/PROBLEM+JSON; charset=UTF-8' },
+        );
+        const parsed502 = await parseHttpError(error502);
+        expect(parsed502).toBeInstanceOf(UnavailableError);
+        expect((parsed502 as UnavailableError).status).toBe(502);
+        expect((parsed502 as UnavailableError).fieldErrors).toBeUndefined();
+
+        const error504 = makeHttpError({ title: 'Gateway Timeout' }, { status: 504 });
+        const parsed504 = await parseHttpError(error504);
+        expect(parsed504).toBeInstanceOf(UnavailableError);
+    });
 });

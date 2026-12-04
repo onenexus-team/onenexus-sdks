@@ -2,6 +2,8 @@ import {
     AlreadyExistsError,
     InvalidArgumentError,
     NotFoundError,
+    OneNexusSdk,
+    ServiceCatalog,
     TokenGrantCredentials,
     type AccessToken,
     type ClientContext,
@@ -313,7 +315,7 @@ describe('CasSupportClient', () => {
                 const support = new CasSupportClient({
                     baseUrl: BASE_URL,
                     credentials: staticCreds(),
-                    retry: { limit: 1, backoffLimitMs: 0 },
+                    sdk: new OneNexusSdk({ maxRetries: 1, maxRetryDelayMs: 0 }),
                 });
                 const call = support[method];
 
@@ -352,7 +354,7 @@ describe('CasSupportClient', () => {
             const support = new CasSupportClient({
                 baseUrl: BASE_URL,
                 credentials: staticCreds(),
-                retry: { limit: 1, backoffLimitMs: 0 },
+                sdk: new OneNexusSdk({ maxRetries: 1, maxRetryDelayMs: 0 }),
             });
 
             await expect(support.removeTenantUser(req)).resolves.toBeUndefined();
@@ -672,7 +674,7 @@ describe('CasSupportClient', () => {
             const support = new CasSupportClient({
                 baseUrl: BASE_URL,
                 credentials: staticCreds(),
-                retry: { limit: 0 },
+                sdk: new OneNexusSdk({ maxRetries: 0 }),
             });
 
             const promise = support.createTenant({
@@ -708,7 +710,7 @@ describe('CasSupportClient', () => {
             const support = new CasSupportClient({
                 baseUrl: BASE_URL,
                 credentials: staticCreds(),
-                retry: { limit: 0 },
+                sdk: new OneNexusSdk({ maxRetries: 0 }),
             });
 
             const promise = support.createTenant({
@@ -895,6 +897,57 @@ describe('CasSupportClient', () => {
             expect(status).toBe('Suspended');
             expectTypeOf<CreateTenantRequest['displayName']>().toEqualTypeOf<string>();
             expectTypeOf<CreateTenantRequest['rootEmail']>().toEqualTypeOf<string>();
+        });
+    });
+
+    describe('ServiceCatalog fallback, caller idempotencyKey, and listAllTenants paging', () => {
+        it('resolves endpoint from cas catalog fallback and sends caller idempotencyKey', async () => {
+            const observedKeys: (string | null)[] = [];
+            server.use(
+                http.post(`${BASE_URL}/support-api/ProvisionS3DefaultAccount`, ({ request }) => {
+                    observedKeys.push(request.headers.get('x-nx1-idempotency-key'));
+                    return HttpResponse.json({
+                        accountId: 'RGW00000000000000001',
+                        rootUserId: 'root-user',
+                        created: true,
+                    });
+                }),
+            );
+
+            const sdk = new OneNexusSdk({
+                endpoints: ServiceCatalog.create().with('cas', BASE_URL),
+            });
+            const support = new CasSupportClient({ sdk, credentials: staticCreds() });
+            const key = 'support-provision-key-001';
+            await support.provisionS3DefaultAccount({ idempotencyKey: key });
+            expect(observedKeys).toEqual([key]);
+        });
+
+        it('listAllTenants iterates multiple pages', async () => {
+            server.use(
+                http.post(`${BASE_URL}/support-api/ListTenants`, async ({ request }) => {
+                    const body = (await request.json()) as { after?: string | null };
+                    if (!body.after) {
+                        return HttpResponse.json({
+                            items: [{ tenantId: '0193fabc-1234-7def-abcd-123456789001', displayName: 'T1', status: 'Active' }],
+                            after: 'next-1',
+                            before: null,
+                        });
+                    }
+                    return HttpResponse.json({
+                        items: [{ tenantId: '0193fabc-1234-7def-abcd-123456789002', displayName: 'T2', status: 'Active' }],
+                        after: null,
+                        before: 'next-1',
+                    });
+                }),
+            );
+
+            const support = new CasSupportClient({ baseUrl: BASE_URL, credentials: staticCreds() });
+            const ids: string[] = [];
+            for await (const tenant of support.listAllTenants({ limit: 1 })) {
+                ids.push(tenant.tenantId);
+            }
+            expect(ids).toEqual(['0193fabc-1234-7def-abcd-123456789001', '0193fabc-1234-7def-abcd-123456789002']);
         });
     });
 });

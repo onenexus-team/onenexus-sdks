@@ -8,14 +8,16 @@
  * call.
  *
  * This is a distinct API surface from `@onenexus-team/cas-client` (the regular CAS
- * `/api/*` RPCs). Credential primitives, the HTTP transport (`createKiotaAdapter`),
- * and the typed error hierarchy (`PlatformError` and subclasses) live in
- * `@onenexus-team/sdk-core`. Import from there directly when you need them.
+ * `/api/*` RPCs). Credential primitives, the SDK root (`OneNexusSdk`), HTTP
+ * transport (`createKiotaAdapter`), and the typed error hierarchy
+ * (`PlatformError` and subclasses) live in `@onenexus-team/sdk-core`. Import
+ * from there directly when you need them.
  */
 
 export {
     CasSupportClient,
     type CasSupportClientConfig,
+    type CasSupportMutationOptions,
     type CasSupportRequestOptions,
 } from './client.js';
 

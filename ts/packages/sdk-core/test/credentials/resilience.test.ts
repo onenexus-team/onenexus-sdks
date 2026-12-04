@@ -1,0 +1,367 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import {
+    type AccessToken,
+    AuthenticationError,
+    type ClientContext,
+    SystemClock,
+} from '../../src/credentials/credentials.js';
+import {
+    isUnauthorizedError,
+    TokenCache,
+    toTokenGrant,
+} from '../../src/credentials/internal/oidc-bridge.js';
+import { TokenGrantCredentials } from '../../src/credentials/token-credentials.js';
+import { PlatformTransportMiddleware } from '../../src/http/transport-middleware.js';
+import { WorkloadIdentityFileCredentials } from '../../src/node/workload-identity-file.js';
+import { OneNexusSdk } from '../../src/sdk.js';
+
+type CachedEntry = { token: AccessToken; lifetimeMs: number };
+
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+function makeContext(nowMs = 1_700_000_000_000, refreshLeewayMs = 30_000): ClientContext {
+    return { clock: new SystemClock(() => nowMs), refreshLeewayMs };
+}
+
+function makeEntry(accessToken: string, nowMs: number, lifetimeMs = 600_000): CachedEntry {
+    return {
+        token: { accessToken, tokenType: 'Bearer', expiresAt: new Date(nowMs + lifetimeMs) },
+        lifetimeMs,
+    };
+}
+
+describe('TokenCache single-flight resilience', () => {
+    it('lets one caller abort without cancelling the shared refresh for other callers', async () => {
+        const cache = new TokenCache();
+        const ctx = makeContext();
+        const gate = deferred<CachedEntry>();
+        let calls = 0;
+
+        const controller = new AbortController();
+        const caller1 = cache.resolve(ctx, 30_000, controller.signal, () => {
+            calls += 1;
+            return gate.promise;
+        });
+        const caller2 = cache.resolve(ctx, 30_000, undefined, () => {
+            calls += 1;
+            return gate.promise;
+        });
+
+        controller.abort(new DOMException('caller 1 cancelled', 'AbortError'));
+        await expect(caller1).rejects.toThrow(/caller 1 cancelled/);
+
+        const entry = makeEntry('shared-fresh', ctx.clock.serverNow());
+        gate.resolve(entry);
+
+        await expect(caller2).resolves.toEqual(entry.token);
+        expect(calls).toBe(1);
+    });
+
+    it('does not trigger an unhandledRejection when an abandoned refresh fails, and recovers next call', async () => {
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown) => {
+            unhandled.push(reason);
+        };
+        process.on('unhandledRejection', onUnhandled);
+        try {
+            const cache = new TokenCache();
+            const ctx = makeContext();
+            const gate = deferred<CachedEntry>();
+            let calls = 0;
+
+            const controller = new AbortController();
+            const caller1 = cache.resolve(ctx, 30_000, controller.signal, () => {
+                calls += 1;
+                return gate.promise;
+            });
+
+            controller.abort(new DOMException('cancelled', 'AbortError'));
+            await expect(caller1).rejects.toThrow(/cancelled/);
+
+            gate.reject(new Error('upstream down'));
+            await new Promise((r) => setTimeout(r, 20));
+            expect(unhandled).toEqual([]);
+
+            const recovered = makeEntry('recovered', ctx.clock.serverNow());
+            const result = await cache.resolve(ctx, 30_000, undefined, () => {
+                calls += 1;
+                return Promise.resolve(recovered);
+            });
+            expect(result).toEqual(recovered.token);
+            expect(calls).toBe(2);
+        } finally {
+            process.off('unhandledRejection', onUnhandled);
+        }
+    });
+
+    it('caps effective refresh leeway at lifetime / 2 for short-lived tokens', async () => {
+        let nowMs = 1_700_000_000_000;
+        const ctx: ClientContext = { clock: new SystemClock(() => nowMs), refreshLeewayMs: 30_000 };
+        const cache = new TokenCache();
+        let refreshes = 0;
+
+        const mint = () => {
+            refreshes += 1;
+            return Promise.resolve(makeEntry(`tok-${refreshes}`, nowMs, 20_000));
+        };
+
+        expect((await cache.resolve(ctx, 30_000, undefined, mint)).accessToken).toBe('tok-1');
+
+        // At +5s, 15s remain (> min(30s, 20s/2) = 10s) -> cached token stays fresh.
+        nowMs += 5_000;
+        const stillFresh = await cache.resolve(ctx, 30_000, undefined, () =>
+            Promise.reject(new Error('should not refresh yet')),
+        );
+        expect(stillFresh.accessToken).toBe('tok-1');
+        expect(refreshes).toBe(1);
+
+        // At +11s, 9s remain (<= 10s) -> refreshes.
+        nowMs += 6_000;
+        expect((await cache.resolve(ctx, 30_000, undefined, mint)).accessToken).toBe('tok-2');
+        expect(refreshes).toBe(2);
+    });
+});
+
+describe('toTokenGrant strict validation', () => {
+    const clock = new SystemClock(() => 1_700_000_000_000);
+
+    it('distinguishes omitted vs explicit null fields and enforces exact case-sensitive names', () => {
+        const prior = { refreshToken: 'rt-1', idToken: 'id-1', scopes: ['openid', 'cas'] };
+
+        const carried = toTokenGrant({ access_token: 'at-1' }, clock, prior);
+        expect(carried).toMatchObject({
+            token: { accessToken: 'at-1', tokenType: 'Bearer' },
+            lifetimeMs: 3_600_000,
+            refreshToken: 'rt-1',
+            idToken: 'id-1',
+            scopes: ['openid', 'cas'],
+        });
+
+        const cleared = toTokenGrant(
+            {
+                access_token: 'at-2',
+                token_type: 'bearer',
+                expires_in: 120,
+                refresh_token: null,
+                id_token: null,
+                scope: null,
+            },
+            clock,
+            prior,
+        );
+        expect(cleared.refreshToken).toBeUndefined();
+        expect(cleared.idToken).toBeUndefined();
+        expect(cleared.scopes).toEqual([]);
+        expect(cleared.lifetimeMs).toBe(120_000);
+
+        const invalidCases: Array<[Record<string, unknown>, RegExp]> = [
+            [{ access_token: 'at', expires_in: null }, /expires_in/],
+            [{ access_token: 'at', expires_in: Number.NaN }, /expires_in/],
+            [{ access_token: 'at', expires_in: 0 }, /expires_in/],
+            [{ access_token: 'at', expires_in: '3600' }, /expires_in/],
+            [{ access_token: 'at', token_type: null }, /token_type/],
+            [{ access_token: 'at', token_type: 'DPoP' }, /token_type/],
+            [{ access_token: '   ' }, /access_token/],
+            [{ ACCESS_TOKEN: 'at' }, /access_token/],
+        ];
+        for (const [payload, pattern] of invalidCases) {
+            expect(() => toTokenGrant(payload, clock)).toThrow(pattern);
+        }
+    });
+
+    it('classifies OAuth 400 invalid_grant / invalid_client as unauthorized', () => {
+        expect(isUnauthorizedError({ status: 400, error: 'invalid_grant' })).toBe(true);
+        expect(isUnauthorizedError({ status: 400, error: 'INVALID_CLIENT' })).toBe(true);
+        expect(isUnauthorizedError({ status: 500, error: 'server_error' })).toBe(false);
+    });
+});
+
+describe('OIDC discovery recovery, OAuth 400 fail-fast, and Date skew correction', () => {
+    const tempDirs: string[] = [];
+
+    afterEach(async () => {
+        await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+    });
+
+    it('recovers after a failed discovery and corrects clock skew from a rejected exchange Date header', async () => {
+        const keyPair = await crypto.subtle.generateKey(
+            { name: 'ECDSA', namedCurve: 'P-256' },
+            true,
+            ['sign', 'verify'],
+        );
+        let discoveryAttempts = 0;
+        let tokenAttempts = 0;
+        const assertionIats: number[] = [];
+
+        const localNowMs = Date.parse('2026-01-01T00:00:00Z');
+        const serverNowMs = Date.parse('2026-01-01T00:10:00Z');
+        const context = makeContext(localNowMs);
+
+        const sdk = new OneNexusSdk({
+            context,
+            fetch: (url, init) => {
+                if (url.endsWith('/.well-known/openid-configuration')) {
+                    discoveryAttempts += 1;
+                    if (discoveryAttempts === 1) {
+                        return Promise.resolve(new Response('down', { status: 503 }));
+                    }
+                    return Promise.resolve(
+                        Response.json({
+                            issuer: 'https://auth.acme.test',
+                            token_endpoint: 'https://auth.acme.test/oauth/token',
+                        }),
+                    );
+                }
+                tokenAttempts += 1;
+                const rawBody =
+                    typeof init.body === 'string'
+                        ? init.body
+                        : init.body instanceof URLSearchParams
+                          ? init.body.toString()
+                          : '';
+                const assertion = new URLSearchParams(rawBody).get('client_assertion') ?? '';
+                const payload = JSON.parse(
+                    Buffer.from(assertion.split('.')[1] ?? '', 'base64url').toString('utf8'),
+                ) as { iat: number };
+                assertionIats.push(payload.iat);
+
+                if (tokenAttempts === 1) {
+                    return Promise.resolve(
+                        Response.json(
+                            { error: 'invalid_client', error_description: 'clock skewed' },
+                            {
+                                status: 400,
+                                headers: { Date: new Date(serverNowMs).toUTCString() },
+                            },
+                        ),
+                    );
+                }
+                return Promise.resolve(
+                    Response.json(
+                        { access_token: 'at-ok', token_type: 'Bearer', expires_in: 300 },
+                        { status: 200, headers: { Date: new Date(serverNowMs).toUTCString() } },
+                    ),
+                );
+            },
+        });
+
+        const creds = sdk.createPrivateKeyJwtCredentials({
+            issuer: 'https://auth.acme.test',
+            clientId: 'client-1',
+            signingKey: keyPair.privateKey,
+            signingKeyId: 'kid-1',
+        });
+
+        await expect(creds.resolve(context)).rejects.toThrow();
+        expect(discoveryAttempts).toBe(1);
+
+        await expect(creds.resolve(context)).rejects.toBeInstanceOf(AuthenticationError);
+        expect(discoveryAttempts).toBe(2);
+        expect(assertionIats[0]).toBe(Math.floor(localNowMs / 1_000));
+
+        const tok = await creds.resolve(context);
+        expect(tok.accessToken).toBe('at-ok');
+        expect(discoveryAttempts).toBe(2);
+        expect(assertionIats[1]).toBe(Math.floor(serverNowMs / 1_000));
+    });
+
+    it('does not retry OAuth 400 invalid_grant in PlatformTransportMiddleware', async () => {
+        let tokenCalls = 0;
+        const sdk = new OneNexusSdk({
+            fetch: () => {
+                tokenCalls += 1;
+                return Promise.resolve(
+                    Response.json(
+                        { error: 'invalid_grant', error_description: 'revoked' },
+                        { status: 400 },
+                    ),
+                );
+            },
+        });
+
+        const creds = new TokenGrantCredentials({
+            sdk,
+            clientId: 'client-1',
+            refreshToken: 'rt-revoked',
+            serverMetadata: {
+                issuer: 'https://auth.acme.test',
+                token_endpoint: 'https://auth.acme.test/oauth/token',
+            },
+            token: { accessToken: 'expired', tokenType: 'Bearer', expiresAt: new Date(0) },
+        });
+
+        const mw = new PlatformTransportMiddleware({
+            credentials: creds,
+            context: sdk.context,
+            maxRetries: 2,
+            sleep: () => Promise.resolve(),
+        });
+        mw.next = { next: undefined, execute: () => Promise.resolve(new Response('ok', { status: 200 })) };
+
+        await expect(mw.execute('https://api.acme.test/op', { method: 'GET' })).rejects.toBeInstanceOf(
+            AuthenticationError,
+        );
+        expect(tokenCalls).toBe(1);
+    });
+
+    it('WorkloadIdentityFileCredentials rejects empty token file, mismatched issuer, and bad token_endpoint', async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'nx-wi-'));
+        tempDirs.push(dir);
+        const emptyPath = join(dir, 'empty');
+        await writeFile(emptyPath, '   \n');
+        const validPath = join(dir, 'token');
+        await writeFile(validPath, 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ3b3JrbG9hZCJ9.sig');
+
+        const ctx = makeContext();
+
+        const emptyCreds = new WorkloadIdentityFileCredentials({
+            tokenPath: emptyPath,
+            serverMetadata: {
+                issuer: 'https://auth.acme.test',
+                token_endpoint: 'https://auth.acme.test/oauth/token',
+            },
+        });
+        await expect(emptyCreds.resolve(ctx)).rejects.toThrow(/empty/i);
+
+        let discoveryCalls = 0;
+        const mismatchSdk = new OneNexusSdk({
+            fetch: () => {
+                discoveryCalls += 1;
+                return Promise.resolve(
+                    Response.json(
+                        discoveryCalls === 1
+                            ? {
+                                  issuer: 'https://evil.other.test',
+                                  token_endpoint: 'https://evil.other.test/oauth/token',
+                              }
+                            : {
+                                  issuer: 'https://auth.acme.test',
+                                  token_endpoint: 'http://insecure.acme.test/oauth/token',
+                              },
+                    ),
+                );
+            },
+        });
+        const wiCreds = new WorkloadIdentityFileCredentials({
+            sdk: mismatchSdk,
+            issuer: 'https://auth.acme.test',
+            tokenPath: validPath,
+        });
+        await expect(wiCreds.resolve(ctx)).rejects.toThrow(/issuer does not match/i);
+        await expect(wiCreds.resolve(ctx)).rejects.toThrow(/HTTPS URL/);
+        expect(discoveryCalls).toBe(2);
+    });
+});

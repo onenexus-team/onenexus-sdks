@@ -33,28 +33,36 @@ export interface Clock {
 }
 
 /**
- * Default clock backed by `Date.now()` plus the latest observed server delta.
+ * Default clock backed by a local time source (default `Date.now`) plus the
+ * latest observed server delta.
  */
 export class SystemClock implements Clock {
     private serverDeltaMs = 0;
+    private readonly now: () => number;
+
+    /** @param now Local time source in epoch milliseconds; override in tests. */
+    constructor(now: () => number = Date.now) {
+        this.now = now;
+    }
 
     serverNow(): number {
-        return Date.now() + this.serverDeltaMs;
+        return this.now() + this.serverDeltaMs;
     }
 
     observeServerTime(serverDate: Date): void {
         const serverTimeMs = serverDate.getTime();
         if (Number.isNaN(serverTimeMs)) return;
 
-        this.serverDeltaMs = serverTimeMs - Date.now();
+        this.serverDeltaMs = serverTimeMs - this.now();
     }
 }
 
 /**
- * Per-client ambient state supplied to credential resolution.
+ * Ambient state supplied to credential resolution.
  *
- * The transport owns this context, records observed server time into its clock,
- * and passes it to credentials on every resolve.
+ * {@link OneNexusSdk} owns one context shared by every client it builds; the
+ * transport records observed server time into its clock and passes it to
+ * credentials on every resolve.
  */
 export interface ClientContext {
     readonly clock: Clock;
@@ -93,10 +101,8 @@ export class AuthenticationError extends Error {
 }
 
 /**
- * A source of `AccessToken`. Active implementations cache and single-flight
- * concurrent refreshes. Built-in implementations currently ignore `signal`
- * during token discovery and refresh; service-request cancellation does not
- * cancel token acquisition.
+ * A source of `AccessToken`. Built-in implementations cache the token and share
+ * one refresh between concurrent callers.
  */
 export interface Credentials {
     /**
@@ -104,9 +110,9 @@ export interface Credentials {
      * call, using the supplied client context for expiry decisions.
      *
      * Implementations should refresh when the cached token is near expiry and
-     * single-flight concurrent calls during refresh. The optional `AbortSignal`
-     * is available to custom implementations; built-in credentials do not yet
-     * use it to cancel token acquisition.
+     * share one refresh between concurrent callers. Aborting `signal` stops
+     * only this caller's wait: built-in credentials let the shared refresh
+     * finish (bounded by the SDK timeout) so other callers still get its token.
      *
      * @throws StaleCredentialsError when a held token is expired and this
      * credential cannot refresh it itself.

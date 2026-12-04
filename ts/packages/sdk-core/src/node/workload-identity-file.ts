@@ -1,14 +1,19 @@
 import { readFile } from 'node:fs/promises';
 
-import type { TokenEndpointResponse, ServerMetadata } from 'openid-client';
+import type { ServerMetadata } from 'openid-client';
 
 import type { AccessToken, ClientContext, Credentials } from '../credentials/credentials.js';
 import { AuthenticationError } from '../credentials/credentials.js';
 import {
-    isNearExpiry,
     isUnauthorizedError,
-    toAccessToken,
+    oidcFetch,
+    type OidcTokenGrant,
+    RetryableLazy,
+    toTokenGrant,
+    TokenCache,
 } from '../credentials/internal/oidc-bridge.js';
+import { deadlineSignal, discardBody } from '../internal.js';
+import { OneNexusSdk, validateEndpoint } from '../sdk.js';
 
 /**
  * The custom OAuth grant type CAS recognises for the workload-identity file
@@ -42,7 +47,8 @@ export const DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH = '/var/run/secrets/onenexus/t
  * access token.
  */
 export interface WorkloadIdentityFileCredentialsConfig {
-    readonly issuer: string;
+    /** OIDC issuer. Defaults to the SDK's `cas` endpoint, else `https://auth.onenexus.cloud`. */
+    readonly issuer?: string;
     /**
      * Path to the runtime-mounted identity token. Defaults to
      * {@link DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH}. Override in tests or for
@@ -58,6 +64,8 @@ export interface WorkloadIdentityFileCredentialsConfig {
     readonly scopes?: readonly string[];
     /** Pre-resolved server metadata. When supplied, skips OIDC discovery. */
     readonly serverMetadata?: ServerMetadata;
+    /** SDK whose fetch, timeout and endpoints OIDC calls use. Defaults to a new `OneNexusSdk()`. */
+    readonly sdk?: OneNexusSdk;
 }
 
 /**
@@ -79,69 +87,55 @@ export interface WorkloadIdentityFileCredentialsConfig {
  */
 export class WorkloadIdentityFileCredentials implements Credentials {
     private readonly config: WorkloadIdentityFileCredentialsConfig;
-    private metadataPromise: Promise<ServerMetadata> | undefined;
-    private cached: AccessToken | undefined;
-    private refreshInFlight: Promise<AccessToken> | undefined;
+    private readonly sdk: OneNexusSdk;
+    private readonly cache = new TokenCache();
+    private readonly tokenEndpoint = new RetryableLazy<string>();
 
-    constructor(config: WorkloadIdentityFileCredentialsConfig) {
+    constructor(config: WorkloadIdentityFileCredentialsConfig = {}) {
         this.config = config;
+        this.sdk = config.sdk ?? new OneNexusSdk();
     }
 
-    async resolve(context: ClientContext, signal?: AbortSignal): Promise<AccessToken> {
-        if (this.cached && !isNearExpiry(this.cached, context.clock, context.refreshLeewayMs)) {
-            return this.cached;
-        }
-        if (this.refreshInFlight) {
-            return this.refreshInFlight;
-        }
-
-        const refresh = this.refresh(context, signal).then(
-            (token) => {
-                this.cached = token;
-                return token;
-            },
-            (error: unknown) => {
-                this.refreshInFlight = undefined;
-                throw error;
-            },
+    resolve(context: ClientContext, signal?: AbortSignal): Promise<AccessToken> {
+        return this.cache.resolve(context, context.refreshLeewayMs, signal, () =>
+            this.refresh(context),
         );
-        this.refreshInFlight = refresh;
-        try {
-            return await refresh;
-        } finally {
-            this.refreshInFlight = undefined;
-        }
     }
 
-    private getMetadata(): Promise<ServerMetadata> {
-        this.metadataPromise ??= this.resolveMetadata();
-        return this.metadataPromise;
+    private async discoverTokenEndpoint(fetch: ReturnType<typeof oidcFetch>): Promise<string> {
+        let metadata: Partial<ServerMetadata> | undefined = this.config.serverMetadata;
+        if (metadata === undefined) {
+            const issuer = this.sdk.resolveIssuer(this.config.issuer);
+            const response = await fetch(
+                `${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`,
+                { method: 'GET', headers: { Accept: 'application/json' }, redirect: 'manual', body: undefined },
+            );
+            if (!response.ok) {
+                discardBody(response);
+                throw Object.assign(new Error('Workload identity OIDC discovery failed.'), {
+                    response: { status: response.status },
+                });
+            }
+            metadata = (await response.json()) as Partial<ServerMetadata>;
+            if (typeof metadata.issuer !== 'string' || !sameUrl(metadata.issuer, issuer)) {
+                throw new Error('Workload identity OIDC discovery issuer does not match the configured issuer.');
+            }
+        }
+        const tokenEndpoint = metadata.token_endpoint;
+        if (typeof tokenEndpoint !== 'string') {
+            throw new Error('Workload identity OIDC metadata is missing token_endpoint.');
+        }
+        return validateEndpoint(tokenEndpoint, 'token_endpoint');
     }
 
-    private async resolveMetadata(): Promise<ServerMetadata> {
-        if (this.config.serverMetadata) {
-            return this.config.serverMetadata;
-        }
-        const response = await fetch(
-            `${this.config.issuer.replace(/\/$/, '')}/.well-known/openid-configuration`,
-            {
-                headers: { Accept: 'application/json' },
-            },
-        );
-        if (!response.ok) {
-            throw Object.assign(new Error('Workload identity OIDC discovery failed.'), {
-                response: { status: response.status },
-            });
-        }
-        return (await response.json()) as ServerMetadata;
-    }
-
-    private async refresh(context: ClientContext, _signal?: AbortSignal): Promise<AccessToken> {
+    private async refresh(context: ClientContext): Promise<OidcTokenGrant> {
         const tokenPath = this.config.tokenPath ?? DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH;
         // Read on every refresh — the runtime rotates the projection in place.
         const identityToken = (await readFile(tokenPath, 'utf-8')).trim();
+        if (identityToken.length === 0) {
+            throw new Error(`Workload identity token file '${tokenPath}' is empty.`);
+        }
 
-        const metadata = await this.getMetadata();
         const parameters: Record<string, string> = {
             grant_type: WORKLOAD_IDENTITY_GRANT_TYPE,
             subject_token: identityToken,
@@ -153,12 +147,11 @@ export class WorkloadIdentityFileCredentials implements Credentials {
             parameters['scope'] = this.config.scopes.join(' ');
         }
 
+        const fetch = oidcFetch(this.sdk.fetch, context.clock, deadlineSignal(this.sdk.timeoutMs));
         try {
-            const tokenEndpoint = metadata.token_endpoint;
-            if (tokenEndpoint === undefined) {
-                throw new Error('Workload identity OIDC metadata is missing token_endpoint.');
-            }
-
+            const tokenEndpoint = await this.tokenEndpoint.get(() =>
+                this.discoverTokenEndpoint(fetch),
+            );
             const response = await fetch(tokenEndpoint, {
                 method: 'POST',
                 body: new URLSearchParams(parameters),
@@ -166,14 +159,19 @@ export class WorkloadIdentityFileCredentials implements Credentials {
                     Accept: 'application/json',
                     'Content-Type': 'application/x-www-form-urlencoded',
                 },
+                redirect: 'manual',
             });
             if (!response.ok) {
                 throw Object.assign(new Error('Workload identity token request failed.'), {
                     response: { status: response.status },
+                    error: await readOAuthError(response),
                 });
             }
-            const payload = (await response.json()) as TokenEndpointResponse;
-            return toAccessToken(payload, context.clock);
+            const payload: unknown = await response.json();
+            if (payload === null || typeof payload !== 'object') {
+                throw new Error('Workload identity token response is not a JSON object.');
+            }
+            return toTokenGrant(payload, context.clock);
         } catch (error) {
             if (isUnauthorizedError(error)) {
                 throw new AuthenticationError(
@@ -183,5 +181,29 @@ export class WorkloadIdentityFileCredentials implements Credentials {
             }
             throw error;
         }
+    }
+}
+
+/** The OAuth `error` code of a JSON error body, if any; otherwise discards the body. */
+async function readOAuthError(response: Response): Promise<string | undefined> {
+    const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+    if (!contentType.includes('json')) {
+        discardBody(response);
+        return undefined;
+    }
+    try {
+        const body: unknown = await response.json();
+        const error = (body as { readonly error?: unknown } | null)?.error;
+        return typeof error === 'string' ? error : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function sameUrl(left: string, right: string): boolean {
+    try {
+        return new URL(left).href === new URL(right).href;
+    } catch {
+        return false;
     }
 }

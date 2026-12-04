@@ -17,7 +17,7 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { ClientBase, type ClientBaseConfig } from '../../src/client-base.js';
+import { ClientBase, type ServiceClientOptions } from '../../src/client-base.js';
 import type { AccessToken, ClientContext, Credentials } from '../../src/credentials/credentials.js';
 import { AuthenticationError, StaleCredentialsError } from '../../src/credentials/credentials.js';
 import {
@@ -359,7 +359,7 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials,
             context,
-            retry: { limit: 1 },
+            maxRetries: 1,
         });
 
         await expect(
@@ -392,7 +392,8 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials,
             context,
-            retry: { limit: 2, backoffLimitMs: 400 },
+            maxRetries: 2,
+            maxRetryDelayMs: 400,
         });
 
         await expect(
@@ -437,7 +438,8 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials,
             context,
-            retry: { limit: 2, backoffLimitMs: 5_000 },
+            maxRetries: 2,
+            maxRetryDelayMs: 5_000,
         });
 
         await expect(
@@ -542,7 +544,8 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials: { resolve: standardResolve },
             context,
-            retry: { limit: 1, backoffLimitMs: 0 },
+            maxRetries: 1,
+            maxRetryDelayMs: 0,
         });
         const standardRes = await standardAdapter.send<PingPayload>(
             postJsonRequest('/api/Op'),
@@ -561,7 +564,8 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials: { resolve: routedResolve },
             context,
-            retry: { limit: 1, backoffLimitMs: 0 },
+            maxRetries: 1,
+            maxRetryDelayMs: 0,
         });
         const routedRes = await routedAdapter.send<PingPayload>(
             postJsonRequest('/api/Routed', undefined, [new TokenRouteOption(() => REGIONAL_URL, [401])]),
@@ -650,7 +654,7 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials,
             context,
-            retry: { limit: 0 },
+            maxRetries: 0,
         });
 
         await expect(
@@ -733,7 +737,8 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials,
             context,
-            retry: { limit: 2, backoffLimitMs: 0 },
+            maxRetries: 2,
+            maxRetryDelayMs: 0,
         });
 
         const routeOption = new TokenRouteOption(() => REGIONAL_URL, [401]);
@@ -780,7 +785,8 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials,
             context,
-            retry: { limit: 2, backoffLimitMs: 5_000 },
+            maxRetries: 2,
+            maxRetryDelayMs: 5_000,
         });
 
         // In-flight abort
@@ -940,8 +946,8 @@ describe('PlatformJsonSerializationWriter & PlatformJsonParseNode', () => {
 
     it('ClientBase.required rejects both undefined and top-level JSON null responses', async () => {
         class TestClient extends ClientBase {
-            constructor(config: ClientBaseConfig) {
-                super(config);
+            constructor(config: ServiceClientOptions) {
+                super(config, { name: 'test' });
             }
 
             check<T extends Parsable>(value: T | null | undefined): Promise<T> {

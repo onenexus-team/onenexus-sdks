@@ -1,7 +1,11 @@
 import {
+    CAS_SERVICE_NAME,
     ClientBase,
-    type ClientBaseConfig,
+    DEFAULT_CAS_ENDPOINT,
+    paginateByCursor,
+    type PlatformMutationOptions,
     type PlatformRequestOptions,
+    type ServiceClientOptions,
     TokenRouteOption,
 } from '@onenexus-team/sdk-core';
 
@@ -18,7 +22,10 @@ import type {
     AssumeS3RoleResponse,
     AttachPolicyToRoleRequest,
     AttachPolicyToRoleResponse,
+    AuthorizationPolicyAttachment,
+    AuthorizationPolicySummary,
     AuthorizationRelationshipRemovedResponse,
+    AuthorizationRoleAssignment,
     ChangeConfirmationResponse as GeneratedChangeConfirmationResponse,
     ConfirmChangeRequest as GeneratedConfirmChangeRequest,
     ConnectTenantDirectoryRequest,
@@ -33,6 +40,7 @@ import type {
     DeletePolicyRequest,
     DeletePolicyResponse,
     DetachPolicyFromRoleRequest,
+    DirectoryLink,
     DirectoryLinkRequest,
     DisableServiceClientRequest,
     DisableServiceClientResponse,
@@ -66,6 +74,7 @@ import type {
     SuspendUserRequest,
     SuspendUserResponse,
     TenantOwnerChangeRequest,
+    TenantUserSummary,
     UnsuspendUserRequest,
     UnsuspendUserResponse,
     UpdateAuthorizationRoleDescriptionRequest,
@@ -89,9 +98,31 @@ import { resolveAssumeS3RoleBaseUrl } from './routing.js';
 
 const ASSUME_S3_ROLE_NON_RETRYABLE_STATUS_CODES = [401] as const;
 
-const createIdempotencyHeaders = (): Record<string, string> => ({
-    'X-Nx1-Idempotency-Key': globalThis.crypto.randomUUID(),
-});
+interface CursorRequest {
+    after?: string | null | undefined;
+    before?: string | null | undefined;
+}
+
+interface CursorPage<TItem> {
+    readonly items?: readonly TItem[] | null | undefined;
+    readonly after?: string | null | undefined;
+}
+
+function paginateAfter<TRequest extends CursorRequest, TItem>(
+    req: TRequest,
+    readPage: (pageReq: TRequest) => Promise<CursorPage<TItem>>,
+): AsyncIterableIterator<TItem> {
+    return paginateByCursor({
+        request: req,
+        setCursor: (copy, cursor) => {
+            copy.after = cursor ?? null;
+            copy.before = null;
+        },
+        readPage,
+        items: (page) => page.items,
+        nextCursor: (page) => page.after,
+    });
+}
 
 /**
  * Construction-time configuration for {@link CasClient}.
@@ -100,21 +131,14 @@ const createIdempotencyHeaders = (): Record<string, string> => ({
  * appends `/api/...` paths against it at request time. `credentials` provides
  * `Authorization` headers for every request. `issuer` for the
  * underlying credential is configured separately, on the credential itself.
- *
- * Retry settings (`retry.limit`, `retry.backoffLimitMs`), credential refresh
- * leeway (`refreshLeewayMs`), and optional custom `fetch` / Kiota `middlewares`
- * are inherited from {@link ClientBaseConfig}.
  */
-export type CasClientConfig = ClientBaseConfig;
+export type CasClientConfig = ServiceClientOptions;
 
-/**
- * Per-call options accepted by every {@link CasClient} method.
- *
- * Today the only field is `signal` for cancellation; the type is named and
- * exported so future per-call overrides (custom headers, request-id, etc.)
- * can be added without changing every method signature.
- */
+/** Per-call options accepted by every {@link CasClient} method. */
 export type CasRequestOptions = PlatformRequestOptions;
+
+/** Per-call options accepted by mutating {@link CasClient} methods. */
+export type CasMutationOptions = PlatformMutationOptions;
 
 /**
  * Typed client for the Central Auth Service Customer API `/api/*` RPC surface.
@@ -122,46 +146,21 @@ export type CasRequestOptions = PlatformRequestOptions;
  * This is the customer-facing user surface (`CreateUser`, `RemoveUser`, `ListMyTenants`).
  * Tenant-management and support operations live in a separate spec and are
  * served by `@onenexus-team/cas-support-client` (`/support-api/*`).
- *
- * Each method is a thin binding around a Kiota-generated request builder: the
- * client inherits {@link ClientBase}'s Kiota `FetchRequestAdapter`,
- * credentials, retry/clock-skew middleware, and client context. Construction is
- * cheap; instantiate one per CAS deployment (typically once per process), or
- * per logical caller when an application needs to talk to CAS under multiple
- * identities (e.g. an admin background job alongside a user-acting BFF
- * request).
- *
- * Method names follow the OpenAPI operation IDs. These wrappers keep the public
- * surface flat while hiding internal Kiota transport options from consumers.
- *
- * @example
- * ```ts
- * import { CasClient } from '@onenexus-team/cas-client';
- * import { TokenGrantCredentials } from '@onenexus-team/sdk-core';
- *
- * const cas = new CasClient({
- *     baseUrl: 'https://auth.acme.com',
- *     credentials: new TokenGrantCredentials({
- *         token: {
- *             accessToken: '...',
- *             tokenType: 'Bearer',
- *             expiresAt: new Date(Date.now() + 60 * 60 * 1000),
- *         },
- *     }),
- * });
- *
- * const user = await cas.createUser({
- *     email: 'a@b.c',
- *     displayName: 'A B',
- * });
- * ```
  */
 export class CasClient extends ClientBase {
+    /** Service catalog key used to resolve the CAS endpoint when `baseUrl` is omitted. */
+    static readonly serviceName = CAS_SERVICE_NAME;
+    /** Default CAS endpoint used when no override or catalog entry is configured. */
+    static readonly defaultEndpoint = DEFAULT_CAS_ENDPOINT;
+
     private readonly api: CasGeneratedClient;
     private readonly assumeS3RoleRouteOption: TokenRouteOption;
 
     constructor(config: CasClientConfig) {
-        super(config);
+        super(config, {
+            name: CasClient.serviceName,
+            defaultEndpoint: CasClient.defaultEndpoint,
+        });
         this.api = createCasGeneratedClient(this.adapter);
         this.assumeS3RoleRouteOption = new TokenRouteOption(
             (accessToken) => resolveAssumeS3RoleBaseUrl(this.baseUrl, accessToken),
@@ -181,12 +180,12 @@ export class CasClient extends ClientBase {
      */
     updateProfile = (
         req: UpdateProfileRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<UpdateProfileResponse> =>
         this.required<UpdateProfileResponse>(
             this.api.account.profile.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -216,12 +215,12 @@ export class CasClient extends ClientBase {
      */
     createUser = (
         req: CreateUserRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<CreateUserResponse> =>
         this.required<CreateUserResponse>(
             this.api.api.createUser.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -255,12 +254,12 @@ export class CasClient extends ClientBase {
      */
     suspendUser = (
         req: SuspendUserRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<SuspendUserResponse> =>
         this.required<SuspendUserResponse>(
             this.api.api.suspendUser.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -275,12 +274,12 @@ export class CasClient extends ClientBase {
      */
     unsuspendUser = (
         req: UnsuspendUserRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<UnsuspendUserResponse> =>
         this.required<UnsuspendUserResponse>(
             this.api.api.unsuspendUser.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -295,10 +294,10 @@ export class CasClient extends ClientBase {
      *
      * @see POST /api/RemoveUser
      */
-    removeUser = (req: RemoveUserRequest, options?: CasRequestOptions): Promise<void> =>
+    removeUser = (req: RemoveUserRequest, options?: CasMutationOptions): Promise<void> =>
         this.api.api.removeUser.post(
             req,
-            this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            this.mutationConfig(options),
         );
 
     // -- Owner changes ---------------------------------------------------------
@@ -315,13 +314,13 @@ export class CasClient extends ClientBase {
      */
     addTenantOwner = async (
         req: TenantOwnerChangeRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<ChangeConfirmationResponse> =>
         mapChangeConfirmationResponse(
             await this.required<GeneratedChangeConfirmationResponse>(
                 this.api.api.addTenantOwner.post(
                     req,
-                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                    this.mutationConfig(options),
                 ),
             ),
         );
@@ -337,13 +336,13 @@ export class CasClient extends ClientBase {
      */
     removeTenantOwner = async (
         req: TenantOwnerChangeRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<ChangeConfirmationResponse> =>
         mapChangeConfirmationResponse(
             await this.required<GeneratedChangeConfirmationResponse>(
                 this.api.api.removeTenantOwner.post(
                     req,
-                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                    this.mutationConfig(options),
                 ),
             ),
         );
@@ -357,10 +356,10 @@ export class CasClient extends ClientBase {
      *
      * @see POST /api/SendChangeCode
      */
-    sendChangeCode = (req: SendChangeCodeRequest, options?: CasRequestOptions): Promise<void> =>
+    sendChangeCode = (req: SendChangeCodeRequest, options?: CasMutationOptions): Promise<void> =>
         this.api.api.sendChangeCode.post(
             req,
-            this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            this.mutationConfig(options),
         );
 
     /**
@@ -375,7 +374,7 @@ export class CasClient extends ClientBase {
      *
      * @see POST /api/ConfirmChange
      */
-    confirmChange = (req: ConfirmChangeRequest, options?: CasRequestOptions): Promise<void> => {
+    confirmChange = (req: ConfirmChangeRequest, options?: CasMutationOptions): Promise<void> => {
         const wireRequest: GeneratedConfirmChangeRequest = {
             changeId: req.changeId,
             ...(req.code !== undefined && { code: req.code }),
@@ -386,7 +385,7 @@ export class CasClient extends ClientBase {
         };
         return this.api.api.confirmChange.post(
             wireRequest,
-            this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            this.mutationConfig(options),
         );
     };
 
@@ -407,13 +406,13 @@ export class CasClient extends ClientBase {
      */
     connectTenantDirectory = async (
         req: ConnectTenantDirectoryRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<ChangeConfirmationResponse> =>
         mapChangeConfirmationResponse(
             await this.required<GeneratedChangeConfirmationResponse>(
                 this.api.api.connectTenantDirectory.post(
                     req,
-                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                    this.mutationConfig(options),
                 ),
             ),
         );
@@ -429,13 +428,13 @@ export class CasClient extends ClientBase {
      */
     setSignInRule = async (
         req: SetSignInRuleRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<ChangeConfirmationResponse> =>
         mapChangeConfirmationResponse(
             await this.required<GeneratedChangeConfirmationResponse>(
                 this.api.api.setSignInRule.post(
                     req,
-                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                    this.mutationConfig(options),
                 ),
             ),
         );
@@ -469,13 +468,13 @@ export class CasClient extends ClientBase {
      */
     approveDirectoryLink = async (
         req: DirectoryLinkRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<ChangeConfirmationResponse> =>
         mapChangeConfirmationResponse(
             await this.required<GeneratedChangeConfirmationResponse>(
                 this.api.api.approveDirectoryLink.post(
                     req,
-                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                    this.mutationConfig(options),
                 ),
             ),
         );
@@ -490,13 +489,13 @@ export class CasClient extends ClientBase {
      */
     rejectDirectoryLink = async (
         req: DirectoryLinkRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<ChangeConfirmationResponse> =>
         mapChangeConfirmationResponse(
             await this.required<GeneratedChangeConfirmationResponse>(
                 this.api.api.rejectDirectoryLink.post(
                     req,
-                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                    this.mutationConfig(options),
                 ),
             ),
         );
@@ -512,13 +511,13 @@ export class CasClient extends ClientBase {
      */
     clearDirectoryPin = async (
         req: DirectoryLinkRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<ChangeConfirmationResponse> =>
         mapChangeConfirmationResponse(
             await this.required<GeneratedChangeConfirmationResponse>(
                 this.api.api.clearDirectoryPin.post(
                     req,
-                    this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                    this.mutationConfig(options),
                 ),
             ),
         );
@@ -586,12 +585,12 @@ export class CasClient extends ClientBase {
      */
     createServiceClient = (
         req: CreateServiceClientRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<CreateServiceClientResponse> =>
         this.required<CreateServiceClientResponse>(
             this.api.api.createServiceClient.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -605,12 +604,12 @@ export class CasClient extends ClientBase {
      */
     addServiceClientKey = (
         req: AddServiceClientKeyRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<AddServiceClientKeyResponse> =>
         this.required<AddServiceClientKeyResponse>(
             this.api.api.addServiceClientKey.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -623,12 +622,12 @@ export class CasClient extends ClientBase {
      */
     removeServiceClientKey = (
         req: RemoveServiceClientKeyRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<RemoveServiceClientKeyResponse> =>
         this.required<RemoveServiceClientKeyResponse>(
             this.api.api.removeServiceClientKey.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -642,12 +641,12 @@ export class CasClient extends ClientBase {
      */
     disableServiceClient = (
         req: DisableServiceClientRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<DisableServiceClientResponse> =>
         this.required<DisableServiceClientResponse>(
             this.api.api.disableServiceClient.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -661,11 +660,11 @@ export class CasClient extends ClientBase {
      */
     resendUserInvitation = (
         req: ResendUserInvitationRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<void> =>
         this.api.api.resendUserInvitation.post(
             req,
-            this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            this.mutationConfig(options),
         );
 
     // -- Authorization roles -----------------------------------------------
@@ -680,12 +679,12 @@ export class CasClient extends ClientBase {
      */
     createRole = (
         req: CreateAuthorizationRoleRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<CreateAuthorizationRoleResponse> =>
         this.required<CreateAuthorizationRoleResponse>(
             this.api.api.createRole.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -698,12 +697,12 @@ export class CasClient extends ClientBase {
      */
     updateRoleDescription = (
         req: UpdateAuthorizationRoleDescriptionRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<UpdateAuthorizationRoleDescriptionResponse> =>
         this.required<UpdateAuthorizationRoleDescriptionResponse>(
             this.api.api.updateRoleDescription.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -735,12 +734,12 @@ export class CasClient extends ClientBase {
      */
     deleteRole = (
         req: DeleteAuthorizationRoleRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<DeleteAuthorizationRoleResponse> =>
         this.required<DeleteAuthorizationRoleResponse>(
             this.api.api.deleteRole.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -756,12 +755,12 @@ export class CasClient extends ClientBase {
      */
     assignRole = (
         req: AssignRoleRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<AssignRoleResponse> =>
         this.required<AssignRoleResponse>(
             this.api.api.assignRole.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -776,12 +775,12 @@ export class CasClient extends ClientBase {
      */
     removeRoleAssignment = (
         req: RemoveRoleAssignmentRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<AuthorizationRelationshipRemovedResponse> =>
         this.required<AuthorizationRelationshipRemovedResponse>(
             this.api.api.removeRoleAssignment.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -811,12 +810,12 @@ export class CasClient extends ClientBase {
      */
     attachPolicyToRole = (
         req: AttachPolicyToRoleRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<AttachPolicyToRoleResponse> =>
         this.required<AttachPolicyToRoleResponse>(
             this.api.api.attachPolicyToRole.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -830,12 +829,12 @@ export class CasClient extends ClientBase {
      */
     detachPolicyFromRole = (
         req: DetachPolicyFromRoleRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<AuthorizationRelationshipRemovedResponse> =>
         this.required<AuthorizationRelationshipRemovedResponse>(
             this.api.api.detachPolicyFromRole.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -884,7 +883,7 @@ export class CasClient extends ClientBase {
      */
     publishPolicy = (
         req: PublishPolicyRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<PublishPolicyResponse> => {
         const wireRequest: GeneratedPublishPolicyRequest = {
             name: req.name,
@@ -894,7 +893,7 @@ export class CasClient extends ClientBase {
         return this.required<PublishPolicyResponse>(
             this.api.api.publishPolicy.post(
                 wireRequest,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
     };
@@ -945,7 +944,7 @@ export class CasClient extends ClientBase {
      */
     updatePolicy = (
         req: UpdatePolicyRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<UpdatePolicyResponse> => {
         const wireRequest: GeneratedUpdatePolicyRequest = {
             name: req.name,
@@ -956,7 +955,7 @@ export class CasClient extends ClientBase {
         return this.required<UpdatePolicyResponse>(
             this.api.api.updatePolicy.post(
                 wireRequest,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
     };
@@ -972,12 +971,56 @@ export class CasClient extends ClientBase {
      */
     deletePolicy = (
         req: DeletePolicyRequest,
-        options?: CasRequestOptions,
+        options?: CasMutationOptions,
     ): Promise<DeletePolicyResponse> =>
         this.required<DeletePolicyResponse>(
             this.api.api.deletePolicy.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
+
+    // -- Auto-paging iterators ------------------------------------------------
+
+    /** Iterate every user matching `req` across all pages. */
+    listAllUsers = (
+        req: ListUsersRequest = {},
+        options?: CasRequestOptions,
+    ): AsyncIterableIterator<TenantUserSummary> =>
+        paginateAfter(req, (pageReq) => this.listUsers(pageReq, options));
+
+    /** Iterate every directory link matching `req` across all pages. */
+    listAllDirectoryLinks = (
+        req: ListDirectoryLinksRequest = {},
+        options?: CasRequestOptions,
+    ): AsyncIterableIterator<DirectoryLink> =>
+        paginateAfter(req, (pageReq) => this.listDirectoryLinks(pageReq, options));
+
+    /** Iterate every role assignment matching `req` across all pages. */
+    listAllRoleAssignments = (
+        req: ListRoleAssignmentsRequest = {},
+        options?: CasRequestOptions,
+    ): AsyncIterableIterator<AuthorizationRoleAssignment> =>
+        paginateAfter(req, (pageReq) => this.listRoleAssignments(pageReq, options));
+
+    /** Iterate every role attachment for a policy across all pages. */
+    listAllPolicyAttachments = (
+        req: ListPolicyAttachmentsRequest,
+        options?: CasRequestOptions,
+    ): AsyncIterableIterator<AuthorizationPolicyAttachment> =>
+        paginateAfter(req, (pageReq) => this.listPolicyAttachments(pageReq, options));
+
+    /** Iterate every policy attached to a role across all pages. */
+    listAllRolePolicies = (
+        req: ListRolePoliciesRequest,
+        options?: CasRequestOptions,
+    ): AsyncIterableIterator<AuthorizationPolicyAttachment> =>
+        paginateAfter(req, (pageReq) => this.listRolePolicies(pageReq, options));
+
+    /** Iterate every authorization policy across all pages. */
+    listAllPolicies = (
+        req: ListPoliciesRequest = {},
+        options?: CasRequestOptions,
+    ): AsyncIterableIterator<AuthorizationPolicySummary> =>
+        paginateAfter(req, (pageReq) => this.listPolicies(pageReq, options));
 }
