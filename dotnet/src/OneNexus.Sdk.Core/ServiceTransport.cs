@@ -1,7 +1,7 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -16,6 +16,9 @@ namespace OneNexus.Sdk.Core;
 
 internal static class ServiceTransport
 {
+    private static readonly SearchValues<char> IdempotencyKeyChars =
+        SearchValues.Create("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-.");
+
     internal static HttpClientRequestAdapter CreateAdapter(OneNexusSdk sdk, Uri baseUrl, IAccessTokenCredential? credentials)
     {
         ArgumentNullException.ThrowIfNull(sdk);
@@ -37,7 +40,7 @@ internal static class ServiceTransport
     internal static Action<RequestConfiguration<DefaultQueryParameters>> WithIdempotencyKey(string? idempotencyKey)
     {
         var key = idempotencyKey ?? Guid.NewGuid().ToString("D");
-        if (key.Length is < 16 or > 128 || !key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.'))
+        if (key.Length is < 16 or > 128 || key.AsSpan().ContainsAnyExcept(IdempotencyKeyChars))
         {
             throw new ArgumentException("Expected 16–128 ASCII letters, digits, underscores, dots or hyphens.", nameof(idempotencyKey));
         }
@@ -56,6 +59,10 @@ internal static class ServiceTransport
 
     internal sealed class RequestPolicy : IRequestOption
     {
+        internal static RequestPolicy Anonymous { get; } = new RequestPolicy { UseClientCredentials = false };
+        internal static RequestPolicy NoRetries { get; } = new RequestPolicy { AllowRetries = false };
+        internal static RequestPolicy AnonymousNoRetries { get; } = new RequestPolicy { UseClientCredentials = false, AllowRetries = false };
+
         internal bool UseClientCredentials { get; init; } = true;
         internal bool AllowRetries { get; init; } = true;
     }
@@ -69,18 +76,29 @@ internal static class ServiceTransport
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             _sdk.ThrowIfDisposed();
-            using CancellationTokenSource? timeoutCts = _sdk.CreateTimeoutTokenSource(cancellationToken);
-            CancellationToken effectiveCt = timeoutCts?.Token ?? cancellationToken;
-            HttpResponseMessage response = await base.SendAsync(request, effectiveCt).ConfigureAwait(false);
+            using OneNexusSdk.TimeoutScope? timeout = _sdk.CreateTimeoutScope(cancellationToken);
+            CancellationToken effectiveCt = timeout?.Token ?? cancellationToken;
             try
             {
-                await PlatformException.ThrowIfFailedAsync(response, effectiveCt).ConfigureAwait(false);
-                return response;
+                HttpResponseMessage response = await base.SendAsync(request, effectiveCt).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode)
+                {
+                    return response;
+                }
+                try
+                {
+                    await PlatformException.ThrowIfFailedAsync(response, effectiveCt).ConfigureAwait(false);
+                    return response;
+                }
+                catch
+                {
+                    response.Dispose();
+                    throw;
+                }
             }
-            catch
+            catch (OperationCanceledException ex) when (timeout?.IsTimedOut == true)
             {
-                response.Dispose();
-                throw;
+                throw _sdk.CreateTimeoutException(ex);
             }
         }
     }
@@ -129,7 +147,14 @@ internal static class ServiceTransport
                 }
                 catch (HttpRequestException ex) when (attempt < maxRetries && ex.StatusCode is null)
                 {
-                    await Task.Delay(Backoff(attempt), cancellationToken).ConfigureAwait(false);
+                    await Task.Delay(Backoff(attempt), _sdk.Context.Clock, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+                // Only retry TaskCanceledException(TimeoutException) on SDK-owned SocketsHttpHandler where HttpClient.Timeout is
+                // infinite, so this can only come from ConnectTimeout before request transmission — never a caller HttpClient.Timeout.
+                catch (TaskCanceledException ex) when (attempt < maxRetries && _sdk.OwnsHttpClient && !cancellationToken.IsCancellationRequested && ex.InnerException is TimeoutException)
+                {
+                    await Task.Delay(Backoff(attempt), _sdk.Context.Clock, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
 
@@ -176,7 +201,7 @@ internal static class ServiceTransport
                 response.Dispose();
                 if (delay > TimeSpan.Zero)
                 {
-                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                    await Task.Delay(delay, _sdk.Context.Clock, cancellationToken).ConfigureAwait(false);
                 }
             }
         }
@@ -188,23 +213,32 @@ internal static class ServiceTransport
         private static HttpRequestMessage CreateAttempt(HttpRequestMessage template, Uri uri, byte[]? body, AccessToken? token)
         {
             var message = new HttpRequestMessage(template.Method, uri);
-            foreach (KeyValuePair<string, IEnumerable<string>> header in template.Headers)
-            {
-                message.Headers.TryAddWithoutValidation(header.Key, header.Value);
-            }
+            CopyHeaders(template.Headers, message.Headers);
             if (token is not null)
             {
-                message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Value);
+                message.Headers.Authorization = token.AuthorizationHeader;
             }
             if (body is not null && template.Content is not null)
             {
                 message.Content = new ByteArrayContent(body);
-                foreach (KeyValuePair<string, IEnumerable<string>> header in template.Content.Headers)
-                {
-                    message.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                }
+                CopyHeaders(template.Content.Headers, message.Content.Headers);
             }
             return message;
+        }
+
+        private static void CopyHeaders(HttpHeaders source, HttpHeaders destination)
+        {
+            foreach (KeyValuePair<string, HeaderStringValues> header in source.NonValidated)
+            {
+                if (header.Value.Count == 1)
+                {
+                    destination.TryAddWithoutValidation(header.Key, header.Value.ToString());
+                }
+                else
+                {
+                    destination.TryAddWithoutValidation(header.Key, header.Value);
+                }
+            }
         }
 
         private TimeSpan Backoff(int attempt)

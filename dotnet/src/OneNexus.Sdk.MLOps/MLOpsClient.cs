@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using Microsoft.Kiota.Abstractions;
 using OneNexus.Sdk.Core;
 
@@ -27,7 +26,7 @@ public sealed partial class MLOpsClient
     private static void AddIdempotencyKey(RequestConfiguration<DefaultQueryParameters> config, string? idempotencyKey)
     {
         var key = idempotencyKey ?? Guid.NewGuid().ToString("D");
-        if (key.Length is < 1 or > 255 || key.Any(c => c is < '!' or > '~'))
+        if (key.Length is < 1 or > 255 || key.AsSpan().ContainsAnyExceptInRange('!', '~'))
         {
             throw new ArgumentException("MLOps expects 1 to 255 visible ASCII characters.", nameof(idempotencyKey));
         }
@@ -35,19 +34,19 @@ public sealed partial class MLOpsClient
     }
 
     private static void UseAnonymous(RequestConfiguration<DefaultQueryParameters> config) =>
-        config.Options.Add(new ServiceTransport.RequestPolicy { UseClientCredentials = false });
+        config.Options.Add(ServiceTransport.RequestPolicy.Anonymous);
 
     private static void DisableRetries(RequestConfiguration<DefaultQueryParameters> config) =>
-        config.Options.Add(new ServiceTransport.RequestPolicy { AllowRetries = false });
+        config.Options.Add(ServiceTransport.RequestPolicy.NoRetries);
 
     private static void UsePlatformKey(RequestConfiguration<DefaultQueryParameters> config, string platformApiKey, bool retry)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(platformApiKey);
-        if (platformApiKey.Any(c => c is < '!' or > '~'))
+        if (platformApiKey.AsSpan().ContainsAnyExceptInRange('!', '~'))
         {
             throw new ArgumentException("A bearer API key must contain only visible ASCII characters.", nameof(platformApiKey));
         }
         config.Headers.Add("Authorization", "Bearer " + platformApiKey);
-        config.Options.Add(new ServiceTransport.RequestPolicy { UseClientCredentials = false, AllowRetries = retry });
+        config.Options.Add(retry ? ServiceTransport.RequestPolicy.Anonymous : ServiceTransport.RequestPolicy.AnonymousNoRetries);
     }
 }

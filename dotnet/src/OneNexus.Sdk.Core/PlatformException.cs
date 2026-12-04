@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -91,12 +92,17 @@ public sealed class PlatformException : HttpRequestException
 
     // CAS sends {"field": ["message", ...]}; MLOps sends [{"field": ..., "code": ..., "message": ...}, ...].
     // Entries in any other shape are skipped so the rest of the problem still reaches the caller.
-    private static Dictionary<string, string[]> ReadFieldErrors(JsonElement? errors)
+    private static IReadOnlyDictionary<string, string[]> ReadFieldErrors(JsonElement? errors)
     {
-        var messages = new List<KeyValuePair<string, string>>();
-        if (errors is { ValueKind: JsonValueKind.Object } byField)
+        if (errors is null || errors.Value.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
         {
-            foreach (JsonProperty field in byField.EnumerateObject())
+            return ReadOnlyDictionary<string, string[]>.Empty;
+        }
+
+        var messages = new List<KeyValuePair<string, string>>();
+        if (errors.Value.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty field in errors.Value.EnumerateObject())
             {
                 if (field.Value.ValueKind == JsonValueKind.Array)
                 {
@@ -108,9 +114,9 @@ public sealed class PlatformException : HttpRequestException
                 }
             }
         }
-        else if (errors is { ValueKind: JsonValueKind.Array } list)
+        else
         {
-            foreach (JsonElement error in list.EnumerateArray())
+            foreach (JsonElement error in errors.Value.EnumerateArray())
             {
                 if (error.ValueKind == JsonValueKind.Object && error.TryGetProperty("message", out JsonElement message) && IsString(message))
                 {
@@ -118,6 +124,10 @@ public sealed class PlatformException : HttpRequestException
                     messages.Add(Message(field, message));
                 }
             }
+        }
+        if (messages.Count == 0)
+        {
+            return ReadOnlyDictionary<string, string[]>.Empty;
         }
         return messages.GroupBy(message => message.Key, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Select(message => message.Value).ToArray(), StringComparer.Ordinal);

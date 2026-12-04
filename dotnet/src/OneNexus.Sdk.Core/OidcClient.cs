@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Security.Authentication;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -40,14 +41,15 @@ internal sealed class OidcClient
 {
     private readonly OneNexusSdk _sdk;
     private readonly OidcOptions _options;
-    private Uri? _tokenEndpoint;
+    private volatile Uri? _tokenEndpoint;
 
     internal OidcClient(OneNexusSdk sdk, OidcOptions options)
     {
         ArgumentNullException.ThrowIfNull(sdk);
+        ArgumentNullException.ThrowIfNull(options);
         sdk.ThrowIfDisposed();
         _sdk = sdk;
-        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _options = options;
         Issuer = sdk.ResolveCasIssuer(options.Issuer);
         _tokenEndpoint = options.TokenEndpoint is null ? null : ValidateEndpoint(options.TokenEndpoint);
     }
@@ -79,73 +81,84 @@ internal sealed class OidcClient
 
     internal async Task<TokenGrant> ExchangeAsync(Dictionary<string, string> form, ClientContext context, TokenGrant? prior = null)
     {
-        using CancellationTokenSource? timeoutCts = _sdk.CreateTimeoutTokenSource(CancellationToken.None);
-        CancellationToken cancellationToken = timeoutCts?.Token ?? CancellationToken.None;
-        _tokenEndpoint ??= await DiscoverEndpointAsync(cancellationToken).ConfigureAwait(false);
-        if (_options.ClientId is not null)
+        using OneNexusSdk.TimeoutScope? timeout = _sdk.CreateTimeoutScope(CancellationToken.None);
+        CancellationToken cancellationToken = timeout?.Token ?? CancellationToken.None;
+        try
         {
-            form.Add("client_id", _options.ClientId);
-        }
-
-        if (prior is null)
-        {
-            if (_options.Audience is not null)
+            Uri tokenEndpoint = _tokenEndpoint ?? await DiscoverEndpointAsync(cancellationToken).ConfigureAwait(false);
+            _tokenEndpoint = tokenEndpoint;
+            if (_options.ClientId is not null)
             {
-                form.Add("audience", _options.Audience);
+                form.Add("client_id", _options.ClientId);
             }
-            if (_options.Scope is not null)
-            {
-                form.Add("scope", _options.Scope);
-            }
-        }
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, _tokenEndpoint)
-        {
-            Content = new FormUrlEncodedContent(form),
-        };
-        using HttpResponseMessage response = await _sdk.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (response.Headers.Date is DateTimeOffset serverTime)
-        {
-            context.Observe(serverTime);
-        }
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-        {
-            throw new AuthenticationException("CAS rejected the token grant.");
-        }
-        if (response.StatusCode == HttpStatusCode.BadRequest)
-        {
-            using JsonDocument? error = await TryReadErrorAsync(response, cancellationToken).ConfigureAwait(false);
-            if (error?.RootElement.ValueKind == JsonValueKind.Object && error.RootElement.TryGetProperty("error", out JsonElement code)
-                && code.ValueKind == JsonValueKind.String && code.GetString() is "invalid_grant" or "invalid_client")
+            if (prior is null)
+            {
+                if (_options.Audience is not null)
+                {
+                    form.Add("audience", _options.Audience);
+                }
+                if (_options.Scope is not null)
+                {
+                    form.Add("scope", _options.Scope);
+                }
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, tokenEndpoint)
+            {
+                Content = new FormUrlEncodedContent(form),
+            };
+            using HttpResponseMessage response = await _sdk.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (response.Headers.Date is DateTimeOffset serverTime)
+            {
+                context.Observe(serverTime);
+            }
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
                 throw new AuthenticationException("CAS rejected the token grant.");
             }
-        }
+            if (response.StatusCode == HttpStatusCode.BadRequest)
+            {
+                ErrorResponse? error = await TryReadErrorAsync(response, cancellationToken).ConfigureAwait(false);
+                if (error?.Error is "invalid_grant" or "invalid_client")
+                {
+                    throw new AuthenticationException("CAS rejected the token grant.");
+                }
+            }
 
-        response.EnsureSuccessStatusCode();
-        JsonElement json = await response.Content.ReadFromJsonAsync(SdkJsonContext.Default.JsonElement, cancellationToken).ConfigureAwait(false);
-        var value = json.GetProperty("access_token").GetString();
-        if (string.IsNullOrWhiteSpace(value) || (json.TryGetProperty("token_type", out JsonElement type)
-            && !string.Equals(type.GetString(), "Bearer", StringComparison.OrdinalIgnoreCase)))
-        {
-            throw new JsonException("CAS did not return a bearer access token.");
-        }
+            response.EnsureSuccessStatusCode();
+            TokenResponse payload = await response.Content.ReadFromJsonAsync(OidcJsonContext.Default.TokenResponse, cancellationToken).ConfigureAwait(false)
+                ?? throw new JsonException("CAS did not return a bearer access token.");
+            if (string.IsNullOrWhiteSpace(payload.AccessToken) || (payload.HasTokenType
+                && !string.Equals(payload.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new JsonException("CAS did not return a bearer access token.");
+            }
 
-        var seconds = json.TryGetProperty("expires_in", out JsonElement expiry) ? expiry.GetInt64() : 3600;
-        DateTimeOffset now = context.UtcNow;
-        if (seconds <= 0 || seconds > (DateTimeOffset.MaxValue - now).TotalSeconds)
-        {
-            throw new JsonException("Invalid token lifetime.");
-        }
+            if (payload.HasExpiresIn && payload.ExpiresIn is null)
+            {
+                throw new JsonException("Invalid token lifetime.");
+            }
+            var seconds = payload.HasExpiresIn ? payload.ExpiresIn!.Value : 3600;
+            DateTimeOffset now = context.UtcNow;
+            if (seconds <= 0 || seconds > (DateTimeOffset.MaxValue - now).TotalSeconds)
+            {
+                throw new JsonException("Invalid token lifetime.");
+            }
 
-        return new TokenGrant(new AccessToken(value, now.AddSeconds(seconds)) { Lifetime = TimeSpan.FromSeconds(seconds) })
+            return new TokenGrant(new AccessToken(payload.AccessToken, now.AddSeconds(seconds)) { Lifetime = TimeSpan.FromSeconds(seconds) })
+            {
+                RefreshToken = payload.HasRefreshToken ? payload.RefreshToken : prior?.RefreshToken,
+                IdToken = payload.HasIdToken ? payload.IdToken : prior?.IdToken,
+                Scopes = payload.HasScope
+                    ? payload.Scope?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? []
+                    : prior?.Scopes ?? [],
+            };
+        }
+        catch (OperationCanceledException ex) when (timeout?.IsTimedOut == true)
         {
-            RefreshToken = json.TryGetProperty("refresh_token", out JsonElement refresh) ? refresh.GetString() : prior?.RefreshToken,
-            IdToken = json.TryGetProperty("id_token", out JsonElement id) ? id.GetString() : prior?.IdToken,
-            Scopes = json.TryGetProperty("scope", out JsonElement scope)
-                ? scope.GetString()?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? []
-                : prior?.Scopes ?? [],
-        };
+            throw _sdk.CreateTimeoutException(ex);
+        }
     }
 
     private async Task<Uri> DiscoverEndpointAsync(CancellationToken cancellationToken)
@@ -154,24 +167,97 @@ internal sealed class OidcClient
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         using HttpResponseMessage response = await _sdk.SendAsync(request, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        JsonElement metadata = await response.Content.ReadFromJsonAsync(SdkJsonContext.Default.JsonElement, cancellationToken).ConfigureAwait(false);
-        if (metadata.GetProperty("issuer").GetString() != Issuer.OriginalString)
+        DiscoveryMetadata metadata = await response.Content.ReadFromJsonAsync(OidcJsonContext.Default.DiscoveryMetadata, cancellationToken).ConfigureAwait(false)
+            ?? throw new JsonException("Missing discovery metadata.");
+        if (string.IsNullOrEmpty(metadata.Issuer))
+        {
+            throw new JsonException("Missing discovery issuer.");
+        }
+        if (!string.Equals(metadata.Issuer, Issuer.OriginalString, StringComparison.Ordinal))
         {
             throw new AuthenticationException("The discovery issuer does not match the configured issuer.");
         }
+        if (string.IsNullOrWhiteSpace(metadata.TokenEndpoint) || !Uri.TryCreate(metadata.TokenEndpoint, UriKind.Absolute, out Uri? tokenEndpoint))
+        {
+            throw new JsonException("Missing or invalid token endpoint.");
+        }
 
-        return ValidateEndpoint(new Uri(metadata.GetProperty("token_endpoint").GetString() ?? throw new JsonException("Missing token endpoint.")));
+        return ValidateEndpoint(tokenEndpoint);
     }
 
-    private static async Task<JsonDocument?> TryReadErrorAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    private static async Task<ErrorResponse?> TryReadErrorAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
-        try
-        {
-            return await response.Content.ReadFromJsonAsync(SdkJsonContext.Default.JsonDocument, cancellationToken).ConfigureAwait(false);
-        }
-        catch (JsonException)
+        if (response.Content.Headers.ContentType?.MediaType is string mediaType &&
+            !mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase) &&
+            !mediaType.Equals("application/problem+json", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
+
+        try
+        {
+            return await response.Content.ReadFromJsonAsync(OidcJsonContext.Default.ErrorResponse, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    internal sealed class TokenResponse
+    {
+        private string? _tokenType;
+        private long? _expiresIn;
+        private string? _refreshToken;
+        private string? _idToken;
+        private string? _scope;
+
+        [JsonPropertyName("access_token")]
+        public string? AccessToken { get; set; }
+
+        [JsonPropertyName("token_type")]
+        public string? TokenType { get => _tokenType; set { _tokenType = value; HasTokenType = true; } }
+
+        [JsonPropertyName("expires_in")]
+        public long? ExpiresIn { get => _expiresIn; set { _expiresIn = value; HasExpiresIn = true; } }
+
+        [JsonPropertyName("refresh_token")]
+        public string? RefreshToken { get => _refreshToken; set { _refreshToken = value; HasRefreshToken = true; } }
+
+        [JsonPropertyName("id_token")]
+        public string? IdToken { get => _idToken; set { _idToken = value; HasIdToken = true; } }
+
+        [JsonPropertyName("scope")]
+        public string? Scope { get => _scope; set { _scope = value; HasScope = true; } }
+
+        [JsonIgnore]
+        public bool HasTokenType { get; private set; }
+
+        [JsonIgnore]
+        public bool HasExpiresIn { get; private set; }
+
+        [JsonIgnore]
+        public bool HasRefreshToken { get; private set; }
+
+        [JsonIgnore]
+        public bool HasIdToken { get; private set; }
+
+        [JsonIgnore]
+        public bool HasScope { get; private set; }
+    }
+
+    internal sealed class DiscoveryMetadata
+    {
+        [JsonPropertyName("issuer")]
+        public string? Issuer { get; init; }
+
+        [JsonPropertyName("token_endpoint")]
+        public string? TokenEndpoint { get; init; }
+    }
+
+    internal sealed class ErrorResponse
+    {
+        [JsonPropertyName("error")]
+        public string? Error { get; init; }
     }
 }

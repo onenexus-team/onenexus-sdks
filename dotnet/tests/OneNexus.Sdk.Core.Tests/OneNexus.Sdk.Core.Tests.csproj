@@ -14,6 +14,7 @@
     <PackageReference Include="OneNexus.Sdk.Core" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../Shared/ManualTimeProvider.cs" Link="Shared/ManualTimeProvider.cs" />
     <Compile Include="../Shared/TestHandler.cs" Link="Shared/TestHandler.cs" />
   </ItemGroup>
 </Project>

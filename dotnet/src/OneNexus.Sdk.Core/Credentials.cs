@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,6 +9,8 @@ namespace OneNexus.Sdk.Core;
 /// <summary>A bearer token and its absolute expiry time.</summary>
 public sealed class AccessToken
 {
+    private AuthenticationHeaderValue? _authorizationHeader;
+
     /// <summary>Creates a token obtained from CAS.</summary>
     public AccessToken(string value, DateTimeOffset expiresAt)
     {
@@ -23,13 +26,31 @@ public sealed class AccessToken
     public DateTimeOffset ExpiresAt { get; }
 
     internal TimeSpan? Lifetime { get; init; }
+
+    internal AuthenticationHeaderValue AuthorizationHeader
+    {
+        get
+        {
+            AuthenticationHeaderValue? header = Volatile.Read(ref _authorizationHeader);
+            if (header is null)
+            {
+                header = new AuthenticationHeaderValue("Bearer", Value);
+                Volatile.Write(ref _authorizationHeader, header);
+            }
+            return header;
+        }
+    }
 }
 
 /// <summary>A grant returned by CAS or an external login flow.</summary>
 public sealed class TokenGrant
 {
     /// <summary>Creates a grant with an access token and optional login metadata.</summary>
-    public TokenGrant(AccessToken accessToken) => AccessToken = accessToken ?? throw new ArgumentNullException(nameof(accessToken));
+    public TokenGrant(AccessToken accessToken)
+    {
+        ArgumentNullException.ThrowIfNull(accessToken);
+        AccessToken = accessToken;
+    }
 
     /// <summary>The current access token.</summary>
     public AccessToken AccessToken { get; }
@@ -71,6 +92,8 @@ public sealed class ClientContext
     /// <summary>Current time corrected by the most recent service Date header.</summary>
     public DateTimeOffset UtcNow => _clock.GetUtcNow().AddTicks(Interlocked.Read(ref _offsetTicks));
 
+    internal TimeProvider Clock => _clock;
+
     internal void Observe(DateTimeOffset serverTime) => Interlocked.Exchange(ref _offsetTicks, (serverTime - _clock.GetUtcNow()).Ticks);
 }
 
@@ -101,6 +124,7 @@ public abstract class CachedCredentials : IAccessTokenCredential
             return ValueTask.FromResult(cached);
         }
 
+        TaskCompletionSource? gate = null;
         Task<AccessToken> refresh;
         lock (_refreshGate)
         {
@@ -112,10 +136,35 @@ public abstract class CachedCredentials : IAccessTokenCredential
                     return ValueTask.FromResult(refreshed);
                 }
 
-                _refresh = RefreshAndStoreAsync(context);
+                gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task<AccessToken> started = RefreshAndStoreAsync(context, gate.Task);
+                _refresh = started;
+                _ = started.ContinueWith(
+                    static (task, state) =>
+                    {
+                        // Waiters cancel independently via WaitAsync; mark observed so an abandoned failed refresh never raises UnobservedTaskException.
+                        if (task.IsFaulted)
+                        {
+                            _ = task.Exception;
+                        }
+                        var self = (CachedCredentials)state!;
+                        lock (self._refreshGate)
+                        {
+                            if (ReferenceEquals(self._refresh, task))
+                            {
+                                self._refresh = null;
+                            }
+                        }
+                    },
+                    this,
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
             }
             refresh = _refresh;
         }
+
+        gate?.TrySetResult();
 
         // Cancel only this wait. Other callers can still use the grant being acquired.
         return new ValueTask<AccessToken>(refresh.WaitAsync(cancellationToken));
@@ -137,8 +186,9 @@ public abstract class CachedCredentials : IAccessTokenCredential
         return token.ExpiresAt - context.UtcNow > leeway ? token : null;
     }
 
-    private async Task<AccessToken> RefreshAndStoreAsync(ClientContext context)
+    private async Task<AccessToken> RefreshAndStoreAsync(ClientContext context, Task start)
     {
+        await start.ConfigureAwait(false);
         TokenGrant grant = await RefreshAsync(context).ConfigureAwait(false);
         Volatile.Write(ref _grant, grant);
         return grant.AccessToken;
