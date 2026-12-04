@@ -17,7 +17,7 @@ import {
     deadlineSignal,
     discardBody,
     getResponseSignal,
-    isAbortError,
+    isResponseAbortError,
 } from '../internal.js';
 import { OneNexusSdk, validateEndpoint } from '../sdk.js';
 
@@ -199,20 +199,18 @@ export class WorkloadIdentityFileCredentials implements Credentials {
 
 /** The OAuth `error` code of a JSON error body, if any; otherwise discards the body. */
 async function readOAuthError(response: Response): Promise<string | undefined> {
-    const signal = getResponseSignal(response);
-    if (signal?.aborted) throw abortReason(signal);
     const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
     if (!contentType.includes('json')) {
         discardBody(response);
         return undefined;
     }
+    const signal = getResponseSignal(response);
     try {
         const body: unknown = await response.json();
         const error = (body as { readonly error?: unknown } | null)?.error;
         return typeof error === 'string' ? error : undefined;
     } catch (error) {
-        if (signal?.aborted) throw abortReason(signal);
-        if (isAbortError(error)) throw error;
+        if (isResponseAbortError(error, signal)) throw error;
         return undefined;
     }
 }

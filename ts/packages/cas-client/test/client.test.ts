@@ -1,6 +1,8 @@
 import {
     AlreadyExistsError,
+    HttpResponseError,
     InvalidArgumentError,
+    parseHttpError,
     OneNexusSdk,
     ServiceCatalog,
     SystemClock,
@@ -1314,6 +1316,38 @@ describe('CasClient', () => {
 
             await expect(cas.listMyTenants({ signal: controller.signal })).rejects.toBe(reason);
             expect(bodyCancelled).toBe(true);
+        });
+
+        it('listMyTenants keeps a completed 502 HttpResponseError stable in parseHttpError after abort', async () => {
+            const controller = new AbortController();
+            const sdk = new OneNexusSdk({
+                endpoints: ServiceCatalog.create().with('cas', BASE_URL),
+                timeoutMs: 80,
+                maxRetries: 0,
+                fetch: () =>
+                    Promise.resolve(
+                        new Response('<html>bad gateway</html>', {
+                            status: 502,
+                            headers: { 'content-type': 'text/html' },
+                        }),
+                    ),
+            });
+            const cas = new CasClient({ sdk, credentials: staticCreds() });
+
+            let caught: unknown;
+            try {
+                await cas.listMyTenants({ signal: controller.signal });
+            } catch (error) {
+                caught = error;
+            }
+
+            expect(caught).toBeInstanceOf(HttpResponseError);
+            const httpErr = caught as HttpResponseError;
+            expect(await httpErr.response.text()).toBe('<html>bad gateway</html>');
+            expect(await parseHttpError(httpErr)).toBe(httpErr);
+
+            controller.abort();
+            expect(await parseHttpError(httpErr)).toBe(httpErr);
         });
     });
 });

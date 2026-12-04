@@ -6,7 +6,7 @@
  * from it. Both are always present and consistent.
  */
 
-import { abortReason, getResponseSignal, isAbortError } from '../internal.js';
+import { getResponseSignal, isResponseAbortError } from '../internal.js';
 
 /**
  * Initialiser for {@link PlatformError}. Mirrors the RFC 9457 member names
@@ -161,9 +161,6 @@ function parseFieldErrors(
  * reads from `response.clone()`.
  */
 export async function parseResponseError(response: Response): Promise<PlatformError | undefined> {
-    const signal = getResponseSignal(response);
-    if (signal?.aborted) throw abortReason(signal);
-
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
     const isProblemJson =
         contentType.includes('application/problem+json') ||
@@ -171,12 +168,12 @@ export async function parseResponseError(response: Response): Promise<PlatformEr
 
     if (!isProblemJson) return undefined;
 
+    const signal = getResponseSignal(response);
     let body: unknown;
     try {
         body = await response.clone().json();
     } catch (error) {
-        if (signal?.aborted) throw abortReason(signal);
-        if (isAbortError(error)) throw error;
+        if (isResponseAbortError(error, signal)) throw error;
         return undefined;
     }
 

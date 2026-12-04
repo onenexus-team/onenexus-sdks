@@ -9,7 +9,7 @@ import {
     type Credentials,
     SystemClock,
 } from '../../src/credentials/credentials.js';
-import { HttpResponseError } from '../../src/http/errors.js';
+import { HttpResponseError, parseHttpError } from '../../src/http/errors.js';
 import { PlatformJsonSerializationWriter } from '../../src/http/json-serialization.js';
 import { IDEMPOTENCY_KEY_HEADER } from '../../src/http/options.js';
 import { ProblemDetailsMiddleware } from '../../src/http/problem-middleware.js';
@@ -450,6 +450,59 @@ describe('PlatformTransportMiddleware resilience', () => {
             }),
         ).rejects.toBe(reason);
         expect(bodyCancelled).toBe(true);
+    });
+
+    it('keeps a completed HttpResponseError stable in parseHttpError after abort or deadline expiry', async () => {
+        for (const scenario of [
+            {
+                contentType: 'text/html',
+                body: '<html>bad gateway</html>',
+                readBody: true,
+            },
+            {
+                contentType: 'application/json',
+                body: '{"ok":false}',
+                readBody: true,
+            },
+            {
+                contentType: 'application/json',
+                body: 'not valid json',
+                readBody: false,
+            },
+        ]) {
+            const controller = new AbortController();
+            const problemMw = new ProblemDetailsMiddleware();
+            problemMw.next = makeMiddleware(
+                () =>
+                    Promise.resolve(
+                        new Response(scenario.body, {
+                            status: 502,
+                            headers: { 'content-type': scenario.contentType },
+                        }),
+                    ),
+                { timeoutMs: 30, maxRetries: 0 },
+            );
+
+            let caught: unknown;
+            try {
+                await problemMw.execute('https://api.acme.test/op', {
+                    method: 'POST',
+                    signal: controller.signal,
+                });
+            } catch (error) {
+                caught = error;
+            }
+
+            expect(caught).toBeInstanceOf(HttpResponseError);
+            const httpErr = caught as HttpResponseError;
+            if (scenario.readBody) {
+                expect(await httpErr.response.text()).toBe(scenario.body);
+            }
+            expect(await parseHttpError(httpErr)).toBe(httpErr);
+
+            controller.abort(new Error('late abort'));
+            expect(await parseHttpError(httpErr)).toBe(httpErr);
+        }
     });
 
     it('PlatformJsonSerializationWriter rejects NaN and Infinity scalars and nested untyped numbers', () => {

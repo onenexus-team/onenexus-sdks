@@ -53,6 +53,11 @@ export function isAbortError(error: unknown): boolean {
     return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
 }
 
+/** Whether `error` represents an abort/deadline on `signal` (including custom `Error` reasons). */
+export function isResponseAbortError(error: unknown, signal: AbortSignal | undefined): boolean {
+    return isAbortError(error) || (signal?.aborted === true && error === signal.reason);
+}
+
 /** Return the active request/deadline signal bound to `response`, if any. */
 export function getResponseSignal(response: Response): AbortSignal | undefined {
     return responseSignals.get(response);
