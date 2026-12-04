@@ -346,19 +346,6 @@ export interface ConfirmChangeRequest extends Parsable {
     passkeyAnswer?: JsonElement | null;
 }
 /**
- * Request body for `POST /api/ConnectTenantDirectory`.
- */
-export interface ConnectTenantDirectoryRequest extends Parsable {
-    /**
-     * How `ConnectTenantDirectory` connects the directory.
-     */
-    intent: DirectoryIntent;
-    /**
-     * `google` or `microsoft`. For DirectoryIntent.Require, the connected directory's.
-     */
-    provider: string;
-}
-/**
  * Creates a new instance of the appropriate class based on discriminator value
  * @param parseNode The parse node to use to read the discriminator value and create the object
  * @returns {AddServiceClientKeyRequest}
@@ -549,15 +536,6 @@ export function createConfirmChangeRequestFromDiscriminatorValue(parseNode: Pars
 /**
  * Creates a new instance of the appropriate class based on discriminator value
  * @param parseNode The parse node to use to read the discriminator value and create the object
- * @returns {ConnectTenantDirectoryRequest}
- */
-// @ts-ignore
-export function createConnectTenantDirectoryRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
-    return deserializeIntoConnectTenantDirectoryRequest;
-}
-/**
- * Creates a new instance of the appropriate class based on discriminator value
- * @param parseNode The parse node to use to read the discriminator value and create the object
  * @returns {CreateAuthorizationRoleRequest}
  */
 // @ts-ignore
@@ -734,6 +712,15 @@ export function createGetPolicyResponseFromDiscriminatorValue(parseNode: ParseNo
 // @ts-ignore
 export function createJsonElementFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
     return deserializeIntoJsonElement;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {LeaveOrganizationRequest}
+ */
+// @ts-ignore
+export function createLeaveOrganizationRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoLeaveOrganizationRequest;
 }
 /**
  * Creates a new instance of the appropriate class based on discriminator value
@@ -1039,15 +1026,6 @@ export interface CreateServiceClientResponse extends Parsable {
 /**
  * Creates a new instance of the appropriate class based on discriminator value
  * @param parseNode The parse node to use to read the discriminator value and create the object
- * @returns {SetSignInRuleRequest}
- */
-// @ts-ignore
-export function createSetSignInRuleRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
-    return deserializeIntoSetSignInRuleRequest;
-}
-/**
- * Creates a new instance of the appropriate class based on discriminator value
- * @param parseNode The parse node to use to read the discriminator value and create the object
  * @returns {SuspendUserRequest}
  */
 // @ts-ignore
@@ -1071,6 +1049,15 @@ export function createSuspendUserResponseFromDiscriminatorValue(parseNode: Parse
 // @ts-ignore
 export function createTenantDirectoryFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
     return deserializeIntoTenantDirectory;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {TenantOrganization}
+ */
+// @ts-ignore
+export function createTenantOrganizationFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoTenantOrganization;
 }
 /**
  * Creates a new instance of the appropriate class based on discriminator value
@@ -1498,18 +1485,6 @@ export function deserializeIntoConfirmChangeRequest(confirmChangeRequest: Partia
 }
 /**
  * The deserialization information for the current model
- * @param ConnectTenantDirectoryRequest The instance to deserialize into.
- * @returns {Record<string, (node: ParseNode) => void>}
- */
-// @ts-ignore
-export function deserializeIntoConnectTenantDirectoryRequest(connectTenantDirectoryRequest: Partial<ConnectTenantDirectoryRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
-    return {
-        "intent": n => { connectTenantDirectoryRequest.intent = n.getEnumValue<DirectoryIntent>(DirectoryIntentObject); },
-        "provider": n => { connectTenantDirectoryRequest.provider = n.getStringValue(); },
-    }
-}
-/**
- * The deserialization information for the current model
  * @param CreateAuthorizationRoleRequest The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -1744,6 +1719,17 @@ export function deserializeIntoJsonElement(jsonElement: Partial<JsonElement> | u
 }
 /**
  * The deserialization information for the current model
+ * @param LeaveOrganizationRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoLeaveOrganizationRequest(leaveOrganizationRequest: Partial<LeaveOrganizationRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "organizationId": n => { leaveOrganizationRequest.organizationId = n.getGuidValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
  * @param ListAuthorizationRolesRequest The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -1787,9 +1773,9 @@ export function deserializeIntoListDirectoryLinksResponse(listDirectoryLinksResp
     return {
         "after": n => { listDirectoryLinksResponse.after = n.getStringValue(); },
         "before": n => { listDirectoryLinksResponse.before = n.getStringValue(); },
-        "directory": n => { listDirectoryLinksResponse.directory = n.getObjectValue<TenantDirectory>(createTenantDirectoryFromDiscriminatorValue); },
         "items": n => { listDirectoryLinksResponse.items = n.getCollectionOfObjectValues<DirectoryLink>(createDirectoryLinkFromDiscriminatorValue); },
-        "signInRule": n => { listDirectoryLinksResponse.signInRule = n.getEnumValue<SignInPolicy>(SignInPolicyObject); },
+        "organization": n => { listDirectoryLinksResponse.organization = n.getObjectValue<TenantOrganization>(createTenantOrganizationFromDiscriminatorValue); },
+        "ownersManagedElsewhere": n => { listDirectoryLinksResponse.ownersManagedElsewhere = n.getBooleanValue(); },
     }
 }
 /**
@@ -2142,17 +2128,6 @@ export function deserializeIntoServiceClientKey(serviceClientKey: Partial<Servic
 }
 /**
  * The deserialization information for the current model
- * @param SetSignInRuleRequest The instance to deserialize into.
- * @returns {Record<string, (node: ParseNode) => void>}
- */
-// @ts-ignore
-export function deserializeIntoSetSignInRuleRequest(setSignInRuleRequest: Partial<SetSignInRuleRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
-    return {
-        "rule": n => { setSignInRuleRequest.rule = n.getEnumValue<SignInPolicy>(SignInPolicyObject); },
-    }
-}
-/**
- * The deserialization information for the current model
  * @param SuspendUserRequest The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -2189,6 +2164,19 @@ export function deserializeIntoTenantDirectory(tenantDirectory: Partial<TenantDi
 }
 /**
  * The deserialization information for the current model
+ * @param TenantOrganization The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoTenantOrganization(tenantOrganization: Partial<TenantOrganization> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "directory": n => { tenantOrganization.directory = n.getObjectValue<TenantDirectory>(createTenantDirectoryFromDiscriminatorValue); },
+        "id": n => { tenantOrganization.id = n.getGuidValue(); },
+        "name": n => { tenantOrganization.name = n.getStringValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
  * @param TenantOwnerChangeRequest The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -2211,6 +2199,7 @@ export function deserializeIntoTenantUserSummary(tenantUserSummary: Partial<Tena
         "email": n => { tenantUserSummary.email = n.getStringValue(); },
         "emailConfirmed": n => { tenantUserSummary.emailConfirmed = n.getBooleanValue(); },
         "kind": n => { tenantUserSummary.kind = n.getEnumValue<UserKind>(UserKindObject); },
+        "managedDomain": n => { tenantUserSummary.managedDomain = n.getStringValue(); },
         "status": n => { tenantUserSummary.status = n.getEnumValue<UserLifecycleState>(UserLifecycleStateObject); },
         "userId": n => { tenantUserSummary.userId = n.getGuidValue(); },
         "userUri": n => { tenantUserSummary.userUri = n.getStringValue(); },
@@ -2373,7 +2362,6 @@ export interface DetachPolicyFromRoleRequest extends Parsable {
      */
     roleUri: string;
 }
-export type DirectoryIntent = (typeof DirectoryIntentObject)[keyof typeof DirectoryIntentObject];
 /**
  * A user's directory identity in the tenant.
  */
@@ -2477,6 +2465,15 @@ export interface GetPolicyResponse extends Parsable {
 export interface JsonElement extends AdditionalDataHolder, Parsable {
 }
 /**
+ * Request body for `POST /api/LeaveOrganization`: the organization theowner saw the tenant under, so the change acts only on that one.
+ */
+export interface LeaveOrganizationRequest extends Parsable {
+    /**
+     * The organizationId property
+     */
+    organizationId: Guid;
+}
+/**
  * Request body for `POST /api/ListRoles`.
  */
 export interface ListAuthorizationRolesRequest extends Parsable {
@@ -2524,17 +2521,17 @@ export interface ListDirectoryLinksResponse extends Parsable {
      */
     before?: string | null;
     /**
-     * The directory property
-     */
-    directory?: TenantDirectory | null;
-    /**
      * The tenant's live users with their directory identities, ordered by user id.
      */
     items: DirectoryLink[];
     /**
-     * The tenant's sign-in rule (federated-sign-in.md, "The company's rule is enforced at the tenant's door").
+     * The organization property
      */
-    signInRule: SignInPolicy;
+    organization?: TenantOrganization | null;
+    /**
+     * Whether every active owner of the tenant is managed through a domainheld by an organization other than the tenant's own, or, for a tenantunder none, managed at all: if those directories stop letting them in,no owner can act.
+     */
+    ownersManagedElsewhere: boolean;
 }
 /**
  * Request body for `POST /api/ListMyTenants`.
@@ -3174,18 +3171,6 @@ export function serializeConfirmChangeRequest(writer: SerializationWriter, confi
 }
 /**
  * Serializes information the current object
- * @param ConnectTenantDirectoryRequest The instance to serialize from.
- * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
- * @param writer Serialization writer to use to serialize this model
- */
-// @ts-ignore
-export function serializeConnectTenantDirectoryRequest(writer: SerializationWriter, connectTenantDirectoryRequest: Partial<ConnectTenantDirectoryRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
-    if (!connectTenantDirectoryRequest || isSerializingDerivedType) { return; }
-    writer.writeEnumValue<DirectoryIntent>("intent", connectTenantDirectoryRequest.intent);
-    writer.writeStringValue("provider", connectTenantDirectoryRequest.provider);
-}
-/**
- * Serializes information the current object
  * @param CreateAuthorizationRoleRequest The instance to serialize from.
  * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
  * @param writer Serialization writer to use to serialize this model
@@ -3422,6 +3407,17 @@ export function serializeJsonElement(writer: SerializationWriter, jsonElement: P
 /**
  * Serializes information the current object
  * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param LeaveOrganizationRequest The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeLeaveOrganizationRequest(writer: SerializationWriter, leaveOrganizationRequest: Partial<LeaveOrganizationRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!leaveOrganizationRequest || isSerializingDerivedType) { return; }
+    writer.writeGuidValue("organizationId", leaveOrganizationRequest.organizationId);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
  * @param ListAuthorizationRolesRequest The instance to serialize from.
  * @param writer Serialization writer to use to serialize this model
  */
@@ -3465,9 +3461,9 @@ export function serializeListDirectoryLinksResponse(writer: SerializationWriter,
     if (!listDirectoryLinksResponse || isSerializingDerivedType) { return; }
     writer.writeStringValue("after", listDirectoryLinksResponse.after);
     writer.writeStringValue("before", listDirectoryLinksResponse.before);
-    writer.writeObjectValue<TenantDirectory>("directory", listDirectoryLinksResponse.directory, serializeTenantDirectory);
     writer.writeCollectionOfObjectValues<DirectoryLink>("items", listDirectoryLinksResponse.items, serializeDirectoryLink);
-    writer.writeEnumValue<SignInPolicy>("signInRule", listDirectoryLinksResponse.signInRule);
+    writer.writeObjectValue<TenantOrganization>("organization", listDirectoryLinksResponse.organization, serializeTenantOrganization);
+    writer.writeBooleanValue("ownersManagedElsewhere", listDirectoryLinksResponse.ownersManagedElsewhere);
 }
 /**
  * Serializes information the current object
@@ -3821,17 +3817,6 @@ export function serializeServiceClientKey(writer: SerializationWriter, serviceCl
 /**
  * Serializes information the current object
  * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
- * @param SetSignInRuleRequest The instance to serialize from.
- * @param writer Serialization writer to use to serialize this model
- */
-// @ts-ignore
-export function serializeSetSignInRuleRequest(writer: SerializationWriter, setSignInRuleRequest: Partial<SetSignInRuleRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
-    if (!setSignInRuleRequest || isSerializingDerivedType) { return; }
-    writer.writeEnumValue<SignInPolicy>("rule", setSignInRuleRequest.rule);
-}
-/**
- * Serializes information the current object
- * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
  * @param SuspendUserRequest The instance to serialize from.
  * @param writer Serialization writer to use to serialize this model
  */
@@ -3868,6 +3853,19 @@ export function serializeTenantDirectory(writer: SerializationWriter, tenantDire
 /**
  * Serializes information the current object
  * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param TenantOrganization The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeTenantOrganization(writer: SerializationWriter, tenantOrganization: Partial<TenantOrganization> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!tenantOrganization || isSerializingDerivedType) { return; }
+    writer.writeObjectValue<TenantDirectory>("directory", tenantOrganization.directory, serializeTenantDirectory);
+    writer.writeGuidValue("id", tenantOrganization.id);
+    writer.writeStringValue("name", tenantOrganization.name);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
  * @param TenantOwnerChangeRequest The instance to serialize from.
  * @param writer Serialization writer to use to serialize this model
  */
@@ -3890,6 +3888,7 @@ export function serializeTenantUserSummary(writer: SerializationWriter, tenantUs
     writer.writeStringValue("email", tenantUserSummary.email);
     writer.writeBooleanValue("emailConfirmed", tenantUserSummary.emailConfirmed);
     writer.writeEnumValue<UserKind>("kind", tenantUserSummary.kind);
+    writer.writeStringValue("managedDomain", tenantUserSummary.managedDomain);
     writer.writeEnumValue<UserLifecycleState>("status", tenantUserSummary.status);
     writer.writeGuidValue("userId", tenantUserSummary.userId);
     writer.writeStringValue("userUri", tenantUserSummary.userUri);
@@ -4091,16 +4090,6 @@ export interface ServiceClientKey extends Parsable {
     publicJwk: string;
 }
 /**
- * Request body for `POST /api/SetSignInRule`.
- */
-export interface SetSignInRuleRequest extends Parsable {
-    /**
-     * Only `Any`: a directory is required through`ConnectTenantDirectory`, whose sign-in proves the owner can pass it.
-     */
-    rule: SignInPolicy;
-}
-export type SignInPolicy = (typeof SignInPolicyObject)[keyof typeof SignInPolicyObject];
-/**
  * Request body for `POST /api/SuspendUser`.
  */
 export interface SuspendUserRequest extends Parsable {
@@ -4123,7 +4112,7 @@ export interface SuspendUserResponse extends Parsable {
     userId: Guid;
 }
 /**
- * A tenant's connected directory.
+ * An organization's connected directory.
  */
 export interface TenantDirectory extends Parsable {
     /**
@@ -4138,6 +4127,23 @@ export interface TenantDirectory extends Parsable {
      * `google` or `microsoft`.
      */
     provider: string;
+}
+/**
+ * The organization a tenant is under.
+ */
+export interface TenantOrganization extends Parsable {
+    /**
+     * The organization's directory, which the tenant's door requires.
+     */
+    directory: TenantDirectory;
+    /**
+     * The id property
+     */
+    id: Guid;
+    /**
+     * The name property
+     */
+    name: string;
 }
 /**
  * Request body for `POST /api/AddTenantOwner` and `POST /api/RemoveTenantOwner`.
@@ -4172,6 +4178,10 @@ export interface TenantUserSummary extends Parsable {
      * Whether this is the tenant root user or an ordinary member.
      */
     kind: UserKind;
+    /**
+     * The managed domain whose directory decides whether the user's accountgets in, such as `acme.com`; `null` when the account is notmanaged. It names the domain, never the organization that holds it.
+     */
+    managedDomain?: string | null;
     /**
      * The user's lifecycle state. Only `Active` users can sign in orbe authorized.
      */
@@ -4371,7 +4381,7 @@ export const AuthorizationAssigneeKindObject = {
     ServiceClient: "ServiceClient",
 } as const;
 /**
- * The catalogue that owns the newly published policy.
+ * The catalogue that owns this policy.
  */
 export const AuthorizationPolicyKindObject = {
     TenantManaged: "TenantManaged",
@@ -4395,28 +4405,12 @@ export const AuthorizationPolicyPublicationDispositionObject = {
     Unavailable: "Unavailable",
 } as const;
 /**
- * How `ConnectTenantDirectory` connects the directory.
- */
-export const DirectoryIntentObject = {
-    Connect: "Connect",
-    ConnectAndRequire: "ConnectAndRequire",
-    Require: "Require",
-    Replace: "Replace",
-} as const;
-/**
  * Whether the client can obtain new access tokens.
  */
 export const OidcApplicationLifecycleStateObject = {
     Active: "Active",
     Disabled: "Disabled",
     Deleted: "Deleted",
-} as const;
-/**
- * The tenant's sign-in rule (federated-sign-in.md, "The company's rule is enforced at the tenant's door").
- */
-export const SignInPolicyObject = {
-    Any: "Any",
-    Directory: "Directory",
 } as const;
 /**
  * Distinguishes a tenant's owners from its ordinary members. Only thetenant's owner page changes it.
@@ -4426,7 +4420,7 @@ export const UserKindObject = {
     Member: "Member",
 } as const;
 /**
- * The member's lifecycle state after the operation.
+ * Explicit lifecycle state of a OneNexusUser, replacing thead hoc "no marker at all means pending" inference that the old`Invitation*` columns required.
  */
 export const UserLifecycleStateObject = {
     PendingActivation: "PendingActivation",

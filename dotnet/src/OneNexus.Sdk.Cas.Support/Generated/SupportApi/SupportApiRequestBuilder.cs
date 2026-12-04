@@ -2,21 +2,31 @@
 #pragma warning disable CS0618
 using Microsoft.Kiota.Abstractions.Extensions;
 using Microsoft.Kiota.Abstractions;
+using OneNexus.Sdk.Cas.Support.SupportApi.AddOrganizationAdmin;
 using OneNexus.Sdk.Cas.Support.SupportApi.AddTenantUser;
+using OneNexus.Sdk.Cas.Support.SupportApi.ClearManagedIdentity;
+using OneNexus.Sdk.Cas.Support.SupportApi.ClearOrganizationPin;
+using OneNexus.Sdk.Cas.Support.SupportApi.CreateOrganization;
 using OneNexus.Sdk.Cas.Support.SupportApi.CreateTenant;
 using OneNexus.Sdk.Cas.Support.SupportApi.DeleteAccount;
 using OneNexus.Sdk.Cas.Support.SupportApi.DescribeAccount;
 using OneNexus.Sdk.Cas.Support.SupportApi.DescribeTenant;
+using OneNexus.Sdk.Cas.Support.SupportApi.DisconnectOrganizationDirectory;
 using OneNexus.Sdk.Cas.Support.SupportApi.EvaluateAuthorization;
 using OneNexus.Sdk.Cas.Support.SupportApi.GetS3DefaultAccount;
+using OneNexus.Sdk.Cas.Support.SupportApi.ListOrganizations;
 using OneNexus.Sdk.Cas.Support.SupportApi.ListS3Accounts;
 using OneNexus.Sdk.Cas.Support.SupportApi.ListTenantUsers;
 using OneNexus.Sdk.Cas.Support.SupportApi.ListTenants;
+using OneNexus.Sdk.Cas.Support.SupportApi.MoveOrganizationDomain;
 using OneNexus.Sdk.Cas.Support.SupportApi.ProvisionS3DefaultAccount;
+using OneNexus.Sdk.Cas.Support.SupportApi.RecoverOrganization;
+using OneNexus.Sdk.Cas.Support.SupportApi.RemoveOrganization;
 using OneNexus.Sdk.Cas.Support.SupportApi.RemoveTenantUser;
 using OneNexus.Sdk.Cas.Support.SupportApi.ResendInvitation;
 using OneNexus.Sdk.Cas.Support.SupportApi.ResetTenantSignInPolicy;
 using OneNexus.Sdk.Cas.Support.SupportApi.SearchUsers;
+using OneNexus.Sdk.Cas.Support.SupportApi.StopOrganizationDomain;
 using OneNexus.Sdk.Cas.Support.SupportApi.SuspendTenant;
 using OneNexus.Sdk.Cas.Support.SupportApi.SuspendTenantUser;
 using OneNexus.Sdk.Cas.Support.SupportApi.UnsuspendTenant;
@@ -33,10 +43,30 @@ namespace OneNexus.Sdk.Cas.Support.SupportApi
     [global::System.CodeDom.Compiler.GeneratedCode("Kiota", "1.0.0")]
     public partial class SupportApiRequestBuilder : BaseRequestBuilder
     {
+        /// <summary>The AddOrganizationAdmin property</summary>
+        public global::OneNexus.Sdk.Cas.Support.SupportApi.AddOrganizationAdmin.AddOrganizationAdminRequestBuilder AddOrganizationAdmin
+        {
+            get => new global::OneNexus.Sdk.Cas.Support.SupportApi.AddOrganizationAdmin.AddOrganizationAdminRequestBuilder(PathParameters, RequestAdapter);
+        }
         /// <summary>The AddTenantUser property</summary>
         public global::OneNexus.Sdk.Cas.Support.SupportApi.AddTenantUser.AddTenantUserRequestBuilder AddTenantUser
         {
             get => new global::OneNexus.Sdk.Cas.Support.SupportApi.AddTenantUser.AddTenantUserRequestBuilder(PathParameters, RequestAdapter);
+        }
+        /// <summary>The ClearManagedIdentity property</summary>
+        public global::OneNexus.Sdk.Cas.Support.SupportApi.ClearManagedIdentity.ClearManagedIdentityRequestBuilder ClearManagedIdentity
+        {
+            get => new global::OneNexus.Sdk.Cas.Support.SupportApi.ClearManagedIdentity.ClearManagedIdentityRequestBuilder(PathParameters, RequestAdapter);
+        }
+        /// <summary>The ClearOrganizationPin property</summary>
+        public global::OneNexus.Sdk.Cas.Support.SupportApi.ClearOrganizationPin.ClearOrganizationPinRequestBuilder ClearOrganizationPin
+        {
+            get => new global::OneNexus.Sdk.Cas.Support.SupportApi.ClearOrganizationPin.ClearOrganizationPinRequestBuilder(PathParameters, RequestAdapter);
+        }
+        /// <summary>The CreateOrganization property</summary>
+        public global::OneNexus.Sdk.Cas.Support.SupportApi.CreateOrganization.CreateOrganizationRequestBuilder CreateOrganization
+        {
+            get => new global::OneNexus.Sdk.Cas.Support.SupportApi.CreateOrganization.CreateOrganizationRequestBuilder(PathParameters, RequestAdapter);
         }
         /// <summary>The CreateTenant property</summary>
         public global::OneNexus.Sdk.Cas.Support.SupportApi.CreateTenant.CreateTenantRequestBuilder CreateTenant
@@ -58,6 +88,11 @@ namespace OneNexus.Sdk.Cas.Support.SupportApi
         {
             get => new global::OneNexus.Sdk.Cas.Support.SupportApi.DescribeTenant.DescribeTenantRequestBuilder(PathParameters, RequestAdapter);
         }
+        /// <summary>The DisconnectOrganizationDirectory property</summary>
+        public global::OneNexus.Sdk.Cas.Support.SupportApi.DisconnectOrganizationDirectory.DisconnectOrganizationDirectoryRequestBuilder DisconnectOrganizationDirectory
+        {
+            get => new global::OneNexus.Sdk.Cas.Support.SupportApi.DisconnectOrganizationDirectory.DisconnectOrganizationDirectoryRequestBuilder(PathParameters, RequestAdapter);
+        }
         /// <summary>The EvaluateAuthorization property</summary>
         public global::OneNexus.Sdk.Cas.Support.SupportApi.EvaluateAuthorization.EvaluateAuthorizationRequestBuilder EvaluateAuthorization
         {
@@ -67,6 +102,11 @@ namespace OneNexus.Sdk.Cas.Support.SupportApi
         public global::OneNexus.Sdk.Cas.Support.SupportApi.GetS3DefaultAccount.GetS3DefaultAccountRequestBuilder GetS3DefaultAccount
         {
             get => new global::OneNexus.Sdk.Cas.Support.SupportApi.GetS3DefaultAccount.GetS3DefaultAccountRequestBuilder(PathParameters, RequestAdapter);
+        }
+        /// <summary>The ListOrganizations property</summary>
+        public global::OneNexus.Sdk.Cas.Support.SupportApi.ListOrganizations.ListOrganizationsRequestBuilder ListOrganizations
+        {
+            get => new global::OneNexus.Sdk.Cas.Support.SupportApi.ListOrganizations.ListOrganizationsRequestBuilder(PathParameters, RequestAdapter);
         }
         /// <summary>The ListS3Accounts property</summary>
         public global::OneNexus.Sdk.Cas.Support.SupportApi.ListS3Accounts.ListS3AccountsRequestBuilder ListS3Accounts
@@ -83,10 +123,25 @@ namespace OneNexus.Sdk.Cas.Support.SupportApi
         {
             get => new global::OneNexus.Sdk.Cas.Support.SupportApi.ListTenantUsers.ListTenantUsersRequestBuilder(PathParameters, RequestAdapter);
         }
+        /// <summary>The MoveOrganizationDomain property</summary>
+        public global::OneNexus.Sdk.Cas.Support.SupportApi.MoveOrganizationDomain.MoveOrganizationDomainRequestBuilder MoveOrganizationDomain
+        {
+            get => new global::OneNexus.Sdk.Cas.Support.SupportApi.MoveOrganizationDomain.MoveOrganizationDomainRequestBuilder(PathParameters, RequestAdapter);
+        }
         /// <summary>The ProvisionS3DefaultAccount property</summary>
         public global::OneNexus.Sdk.Cas.Support.SupportApi.ProvisionS3DefaultAccount.ProvisionS3DefaultAccountRequestBuilder ProvisionS3DefaultAccount
         {
             get => new global::OneNexus.Sdk.Cas.Support.SupportApi.ProvisionS3DefaultAccount.ProvisionS3DefaultAccountRequestBuilder(PathParameters, RequestAdapter);
+        }
+        /// <summary>The RecoverOrganization property</summary>
+        public global::OneNexus.Sdk.Cas.Support.SupportApi.RecoverOrganization.RecoverOrganizationRequestBuilder RecoverOrganization
+        {
+            get => new global::OneNexus.Sdk.Cas.Support.SupportApi.RecoverOrganization.RecoverOrganizationRequestBuilder(PathParameters, RequestAdapter);
+        }
+        /// <summary>The RemoveOrganization property</summary>
+        public global::OneNexus.Sdk.Cas.Support.SupportApi.RemoveOrganization.RemoveOrganizationRequestBuilder RemoveOrganization
+        {
+            get => new global::OneNexus.Sdk.Cas.Support.SupportApi.RemoveOrganization.RemoveOrganizationRequestBuilder(PathParameters, RequestAdapter);
         }
         /// <summary>The RemoveTenantUser property</summary>
         public global::OneNexus.Sdk.Cas.Support.SupportApi.RemoveTenantUser.RemoveTenantUserRequestBuilder RemoveTenantUser
@@ -107,6 +162,11 @@ namespace OneNexus.Sdk.Cas.Support.SupportApi
         public global::OneNexus.Sdk.Cas.Support.SupportApi.SearchUsers.SearchUsersRequestBuilder SearchUsers
         {
             get => new global::OneNexus.Sdk.Cas.Support.SupportApi.SearchUsers.SearchUsersRequestBuilder(PathParameters, RequestAdapter);
+        }
+        /// <summary>The StopOrganizationDomain property</summary>
+        public global::OneNexus.Sdk.Cas.Support.SupportApi.StopOrganizationDomain.StopOrganizationDomainRequestBuilder StopOrganizationDomain
+        {
+            get => new global::OneNexus.Sdk.Cas.Support.SupportApi.StopOrganizationDomain.StopOrganizationDomainRequestBuilder(PathParameters, RequestAdapter);
         }
         /// <summary>The SuspendTenant property</summary>
         public global::OneNexus.Sdk.Cas.Support.SupportApi.SuspendTenant.SuspendTenantRequestBuilder SuspendTenant

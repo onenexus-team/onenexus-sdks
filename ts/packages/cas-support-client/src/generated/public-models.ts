@@ -5,8 +5,11 @@
 // `./models/index.js` (already tightened in place) so internal Kiota
 // serializers, deserializers, and discriminator factories remain private.
 
-import { TenantStatusObject, type TenantStatus as TenantStatusType, UserKindObject, type UserKind as UserKindType, UserLifecycleStateObject, type UserLifecycleState as UserLifecycleStateType } from './models/index.js';
+import { OrganizationRoleKindObject, type OrganizationRoleKind as OrganizationRoleKindType, TenantStatusObject, type TenantStatus as TenantStatusType, UserKindObject, type UserKind as UserKindType, UserLifecycleStateObject, type UserLifecycleState as UserLifecycleStateType } from './models/index.js';
 
+export { OrganizationRoleKindObject };
+export const OrganizationRoleKind = OrganizationRoleKindObject;
+export type OrganizationRoleKind = OrganizationRoleKindType;
 export { TenantStatusObject };
 export const TenantStatus = TenantStatusObject;
 export type TenantStatus = TenantStatusType;
@@ -18,11 +21,16 @@ export const UserLifecycleState = UserLifecycleStateObject;
 export type UserLifecycleState = UserLifecycleStateType;
 
 export type {
+    AddOrganizationAdminRequest,
     AddTenantUserRequest,
     CedarDiagnosticEntity,
     CedarDiagnosticEntityUid,
     CedarDiagnosticEntity_attributes,
     CedarDiagnosticEntity_tags,
+    ClearManagedIdentityRequest,
+    ClearOrganizationPinRequest,
+    CreateOrganizationRequest,
+    CreateOrganizationResponse,
     CreateTenantRequest,
     CreateTenantResponse,
     CreateUserResponse,
@@ -31,17 +39,23 @@ export type {
     DescribeAccountResponse,
     DescribeTenantRequest,
     DescribeTenantResponse,
+    DisconnectOrganizationDirectoryRequest,
     EmptyS3Request,
     EvaluateAuthorizationRequest,
     EvaluateAuthorizationResponse,
+    ListOrganizationsRequest,
+    ListOrganizationsResponse,
     ListS3AccountsResponse,
     ListTenantUsersRequest,
     ListTenantUsersResponse,
     ListTenantsRequest,
     ListTenantsResponse,
+    MoveOrganizationDomainRequest,
     PlatformUserSummary,
     ProblemDetails,
     ProvisionS3DefaultAccountResponse,
+    RecoverOrganizationRequest,
+    RemoveOrganizationRequest,
     RemoveTenantUserRequest,
     ResendInvitationRequest,
     ResendInvitationResponse,
@@ -52,6 +66,9 @@ export type {
     S3RootUser,
     SearchUsersRequest,
     SearchUsersResponse,
+    StopOrganizationDomainRequest,
+    SupportOrganization,
+    SupportOrganizationRole,
     SuspendTenantRequest,
     SuspendTenantResponse,
     SuspendTenantUserRequest,

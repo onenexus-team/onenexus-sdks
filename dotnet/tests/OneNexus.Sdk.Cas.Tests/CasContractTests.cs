@@ -50,7 +50,7 @@ public sealed class CasContractTests
         Assert.AreEqual("next", (string?)bodies[1]["after"]);
     }
 
-    // A page keeps the response's other required fields, such as ListDirectoryLinks' signInRule.
+    // A page keeps the response's other required fields, such as ListDirectoryLinks' ownersManagedElsewhere.
     private static string Page(string path, int items, string? after)
     {
         JsonObject page = JsonNode.Parse(WireTests.MinimalResponseJson("cas", path))!.AsObject();

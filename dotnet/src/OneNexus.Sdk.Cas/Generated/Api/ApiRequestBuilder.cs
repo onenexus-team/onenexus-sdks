@@ -10,7 +10,6 @@ using OneNexus.Sdk.Cas.Api.AssumeS3Role;
 using OneNexus.Sdk.Cas.Api.AttachPolicyToRole;
 using OneNexus.Sdk.Cas.Api.ClearDirectoryPin;
 using OneNexus.Sdk.Cas.Api.ConfirmChange;
-using OneNexus.Sdk.Cas.Api.ConnectTenantDirectory;
 using OneNexus.Sdk.Cas.Api.CreateRole;
 using OneNexus.Sdk.Cas.Api.CreateServiceClient;
 using OneNexus.Sdk.Cas.Api.CreateUser;
@@ -19,6 +18,7 @@ using OneNexus.Sdk.Cas.Api.DeleteRole;
 using OneNexus.Sdk.Cas.Api.DetachPolicyFromRole;
 using OneNexus.Sdk.Cas.Api.DisableServiceClient;
 using OneNexus.Sdk.Cas.Api.GetPolicy;
+using OneNexus.Sdk.Cas.Api.LeaveOrganization;
 using OneNexus.Sdk.Cas.Api.ListDirectoryLinks;
 using OneNexus.Sdk.Cas.Api.ListMyTenants;
 using OneNexus.Sdk.Cas.Api.ListPolicies;
@@ -37,7 +37,6 @@ using OneNexus.Sdk.Cas.Api.RemoveTenantOwner;
 using OneNexus.Sdk.Cas.Api.RemoveUser;
 using OneNexus.Sdk.Cas.Api.ResendUserInvitation;
 using OneNexus.Sdk.Cas.Api.SendChangeCode;
-using OneNexus.Sdk.Cas.Api.SetSignInRule;
 using OneNexus.Sdk.Cas.Api.SuspendUser;
 using OneNexus.Sdk.Cas.Api.UnsuspendUser;
 using OneNexus.Sdk.Cas.Api.UpdatePolicy;
@@ -94,11 +93,6 @@ namespace OneNexus.Sdk.Cas.Api
         {
             get => new global::OneNexus.Sdk.Cas.Api.ConfirmChange.ConfirmChangeRequestBuilder(PathParameters, RequestAdapter);
         }
-        /// <summary>The ConnectTenantDirectory property</summary>
-        public global::OneNexus.Sdk.Cas.Api.ConnectTenantDirectory.ConnectTenantDirectoryRequestBuilder ConnectTenantDirectory
-        {
-            get => new global::OneNexus.Sdk.Cas.Api.ConnectTenantDirectory.ConnectTenantDirectoryRequestBuilder(PathParameters, RequestAdapter);
-        }
         /// <summary>The CreateRole property</summary>
         public global::OneNexus.Sdk.Cas.Api.CreateRole.CreateRoleRequestBuilder CreateRole
         {
@@ -138,6 +132,11 @@ namespace OneNexus.Sdk.Cas.Api
         public global::OneNexus.Sdk.Cas.Api.GetPolicy.GetPolicyRequestBuilder GetPolicy
         {
             get => new global::OneNexus.Sdk.Cas.Api.GetPolicy.GetPolicyRequestBuilder(PathParameters, RequestAdapter);
+        }
+        /// <summary>The LeaveOrganization property</summary>
+        public global::OneNexus.Sdk.Cas.Api.LeaveOrganization.LeaveOrganizationRequestBuilder LeaveOrganization
+        {
+            get => new global::OneNexus.Sdk.Cas.Api.LeaveOrganization.LeaveOrganizationRequestBuilder(PathParameters, RequestAdapter);
         }
         /// <summary>The ListDirectoryLinks property</summary>
         public global::OneNexus.Sdk.Cas.Api.ListDirectoryLinks.ListDirectoryLinksRequestBuilder ListDirectoryLinks
@@ -228,11 +227,6 @@ namespace OneNexus.Sdk.Cas.Api
         public global::OneNexus.Sdk.Cas.Api.SendChangeCode.SendChangeCodeRequestBuilder SendChangeCode
         {
             get => new global::OneNexus.Sdk.Cas.Api.SendChangeCode.SendChangeCodeRequestBuilder(PathParameters, RequestAdapter);
-        }
-        /// <summary>The SetSignInRule property</summary>
-        public global::OneNexus.Sdk.Cas.Api.SetSignInRule.SetSignInRuleRequestBuilder SetSignInRule
-        {
-            get => new global::OneNexus.Sdk.Cas.Api.SetSignInRule.SetSignInRuleRequestBuilder(PathParameters, RequestAdapter);
         }
         /// <summary>The SuspendUser property</summary>
         public global::OneNexus.Sdk.Cas.Api.SuspendUser.SuspendUserRequestBuilder SuspendUser

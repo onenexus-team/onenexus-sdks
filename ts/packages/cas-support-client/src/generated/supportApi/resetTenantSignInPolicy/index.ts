@@ -11,16 +11,17 @@ import { type BaseRequestBuilder, type Parsable, type ParsableFactory, type Requ
  */
 export interface ResetTenantSignInPolicyRequestBuilder extends BaseRequestBuilder<ResetTenantSignInPolicyRequestBuilder> {
     /**
-     * For a directory tenant no owner can pass. Every directory identity pinnedon its users is cleared, waiting ones included, and its owners' openchanges end, so none confirmed before the reset finishes after it. Everyowner is emailed. This lowers the tenant's protection on request: therunbook confirms the request through a second channel, and when a stolenmailbox made the switch, pairs it with SuspendTenantUser for the user whomade it and every owner added since.
+     * For a tenant under an organization no owner can pass. Every directoryidentity pinned on its users is cleared, waiting ones included, itsmembership version moves on, and its owners' open changes end, so noneconfirmed before the reset finishes after it. It touches no domain: whenthe owners cannot reach their accounts because a managed domain'sdirectory is down, the runbook pairs it with StopOrganizationDomain.Every owner of the tenant and every admin of the organization isemailed. This lowers the tenant's protection on the tenant's ownrequest: the runbook confirms it through a second channel, never on theorganization's word alone, and when a stolen mailbox moved the tenant,pairs it with SuspendTenantUser for the user who moved it and everyowner added since.
      * @param body Request body for `POST /support-api/ResetTenantSignInPolicy`.
      * @param requestConfiguration Configuration for the request such as headers, query parameters, and middleware options.
      * @throws {ValidationProblemDetails} error when the service returns a 400 status code
      * @throws {ProblemDetails} error when the service returns a 403 status code
      * @throws {ProblemDetails} error when the service returns a 404 status code
+     * @throws {ProblemDetails} error when the service returns a 409 status code
      */
      post(body: ResetTenantSignInPolicyRequest, requestConfiguration?: RequestConfiguration<object> | undefined) : Promise<void>;
     /**
-     * For a directory tenant no owner can pass. Every directory identity pinnedon its users is cleared, waiting ones included, and its owners' openchanges end, so none confirmed before the reset finishes after it. Everyowner is emailed. This lowers the tenant's protection on request: therunbook confirms the request through a second channel, and when a stolenmailbox made the switch, pairs it with SuspendTenantUser for the user whomade it and every owner added since.
+     * For a tenant under an organization no owner can pass. Every directoryidentity pinned on its users is cleared, waiting ones included, itsmembership version moves on, and its owners' open changes end, so noneconfirmed before the reset finishes after it. It touches no domain: whenthe owners cannot reach their accounts because a managed domain'sdirectory is down, the runbook pairs it with StopOrganizationDomain.Every owner of the tenant and every admin of the organization isemailed. This lowers the tenant's protection on the tenant's ownrequest: the runbook confirms it through a second channel, never on theorganization's word alone, and when a stolen mailbox moved the tenant,pairs it with SuspendTenantUser for the user who moved it and everyowner added since.
      * @param body Request body for `POST /support-api/ResetTenantSignInPolicy`.
      * @param requestConfiguration Configuration for the request such as headers, query parameters, and middleware options.
      * @returns {RequestInformation}
@@ -42,6 +43,7 @@ export const ResetTenantSignInPolicyRequestBuilderRequestsMetadata: RequestsMeta
             400: createValidationProblemDetailsFromDiscriminatorValue as ParsableFactory<Parsable>,
             403: createProblemDetailsFromDiscriminatorValue as ParsableFactory<Parsable>,
             404: createProblemDetailsFromDiscriminatorValue as ParsableFactory<Parsable>,
+            409: createProblemDetailsFromDiscriminatorValue as ParsableFactory<Parsable>,
         },
         adapterMethodName: "sendNoResponseContent",
         requestBodyContentType: "application/json",

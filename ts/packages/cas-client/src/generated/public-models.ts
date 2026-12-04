@@ -5,7 +5,7 @@
 // `./models/index.js` (already tightened in place) so internal Kiota
 // serializers, deserializers, and discriminator factories remain private.
 
-import { AuthorizationAssigneeKindObject, type AuthorizationAssigneeKind as AuthorizationAssigneeKindType, AuthorizationPolicyKindObject, type AuthorizationPolicyKind as AuthorizationPolicyKindType, AuthorizationPolicyLifecycleStatusObject, type AuthorizationPolicyLifecycleStatus as AuthorizationPolicyLifecycleStatusType, AuthorizationPolicyPublicationDispositionObject, type AuthorizationPolicyPublicationDisposition as AuthorizationPolicyPublicationDispositionType, DirectoryIntentObject, type DirectoryIntent as DirectoryIntentType, OidcApplicationLifecycleStateObject, type OidcApplicationLifecycleState as OidcApplicationLifecycleStateType, SignInPolicyObject, type SignInPolicy as SignInPolicyType, UserKindObject, type UserKind as UserKindType, UserLifecycleStateObject, type UserLifecycleState as UserLifecycleStateType } from './models/index.js';
+import { AuthorizationAssigneeKindObject, type AuthorizationAssigneeKind as AuthorizationAssigneeKindType, AuthorizationPolicyKindObject, type AuthorizationPolicyKind as AuthorizationPolicyKindType, AuthorizationPolicyLifecycleStatusObject, type AuthorizationPolicyLifecycleStatus as AuthorizationPolicyLifecycleStatusType, AuthorizationPolicyPublicationDispositionObject, type AuthorizationPolicyPublicationDisposition as AuthorizationPolicyPublicationDispositionType, OidcApplicationLifecycleStateObject, type OidcApplicationLifecycleState as OidcApplicationLifecycleStateType, UserKindObject, type UserKind as UserKindType, UserLifecycleStateObject, type UserLifecycleState as UserLifecycleStateType } from './models/index.js';
 
 export { AuthorizationAssigneeKindObject };
 export const AuthorizationAssigneeKind = AuthorizationAssigneeKindObject;
@@ -19,15 +19,9 @@ export type AuthorizationPolicyLifecycleStatus = AuthorizationPolicyLifecycleSta
 export { AuthorizationPolicyPublicationDispositionObject };
 export const AuthorizationPolicyPublicationDisposition = AuthorizationPolicyPublicationDispositionObject;
 export type AuthorizationPolicyPublicationDisposition = AuthorizationPolicyPublicationDispositionType;
-export { DirectoryIntentObject };
-export const DirectoryIntent = DirectoryIntentObject;
-export type DirectoryIntent = DirectoryIntentType;
 export { OidcApplicationLifecycleStateObject };
 export const OidcApplicationLifecycleState = OidcApplicationLifecycleStateObject;
 export type OidcApplicationLifecycleState = OidcApplicationLifecycleStateType;
-export { SignInPolicyObject };
-export const SignInPolicy = SignInPolicyObject;
-export type SignInPolicy = SignInPolicyType;
 export { UserKindObject };
 export const UserKind = UserKindObject;
 export type UserKind = UserKindType;
@@ -54,7 +48,6 @@ export type {
     AuthorizationRoleAssignment,
     ChangeConfirmationResponse,
     ConfirmChangeRequest,
-    ConnectTenantDirectoryRequest,
     CreateAuthorizationRoleRequest,
     CreateAuthorizationRoleResponse,
     CreateServiceClientRequest,
@@ -75,6 +68,7 @@ export type {
     GetPolicyRequest,
     GetPolicyResponse,
     JsonElement,
+    LeaveOrganizationRequest,
     ListAuthorizationRolesRequest,
     ListAuthorizationRolesResponse,
     ListDirectoryLinksRequest,
@@ -106,10 +100,10 @@ export type {
     SendChangeCodeRequest,
     ServiceClient,
     ServiceClientKey,
-    SetSignInRuleRequest,
     SuspendUserRequest,
     SuspendUserResponse,
     TenantDirectory,
+    TenantOrganization,
     TenantOwnerChangeRequest,
     TenantUserSummary,
     UnsuspendUserRequest,

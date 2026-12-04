@@ -37,6 +37,14 @@ namespace OneNexus.Sdk.Cas.Models
         public bool EmailConfirmed { get; set; }
         /// <summary>Whether this is the tenant root user or an ordinary member.</summary>
         public global::OneNexus.Sdk.Cas.Models.UserKind Kind { get; set; }
+        /// <summary>The managed domain whose directory decides whether the user&apos;s accountgets in, such as `acme.com`; `null` when the account is notmanaged. It names the domain, never the organization that holds it.</summary>
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
+#nullable enable
+        public string? ManagedDomain { get; set; }
+#nullable restore
+#else
+        public string ManagedDomain { get; set; }
+#endif
         /// <summary>The user&apos;s lifecycle state. Only `Active` users can sign in orbe authorized.</summary>
         public global::OneNexus.Sdk.Cas.Models.UserLifecycleState Status { get; set; }
         /// <summary>The user&apos;s UUID v7 primary key.</summary>
@@ -74,6 +82,7 @@ namespace OneNexus.Sdk.Cas.Models
                 { "email", n => { if (n.GetStringValue() is { } v) Email = v; } },
                 { "emailConfirmed", n => { if (n.GetBoolValue() is { } v) EmailConfirmed = v; } },
                 { "kind", n => { Kind = n.GetStringValue() is ("RootUser" or "Member") && n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.UserKind>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Kind'."); } },
+                { "managedDomain", n => { ManagedDomain = n.GetStringValue(); } },
                 { "status", n => { Status = n.GetStringValue() is ("PendingActivation" or "Invited" or "Provisioned" or "Active" or "Suspended" or "Deprovisioned" or "Deleted") && n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.UserLifecycleState>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "userId", n => { if (n.GetGuidValue() is { } v) UserId = v; } },
                 { "userUri", n => { if (n.GetStringValue() is { } v) UserUri = v; } },
@@ -91,6 +100,7 @@ namespace OneNexus.Sdk.Cas.Models
             writer.WriteStringValue("email", Email);
             writer.WriteBoolValue("emailConfirmed", EmailConfirmed);
             writer.WriteEnumValue<global::OneNexus.Sdk.Cas.Models.UserKind>("kind", Kind);
+            writer.WriteStringValue("managedDomain", ManagedDomain);
             writer.WriteEnumValue<global::OneNexus.Sdk.Cas.Models.UserLifecycleState>("status", Status);
             writer.WriteGuidValue("userId", UserId);
             writer.WriteStringValue("userUri", UserUri);

@@ -10,7 +10,7 @@ using System;
 namespace OneNexus.Sdk.Cas.Models
 {
     /// <summary>
-    /// A tenant&apos;s connected directory.
+    /// An organization&apos;s connected directory.
     /// </summary>
     [global::System.CodeDom.Compiler.GeneratedCode("Kiota", "1.0.0")]
     public partial class TenantDirectory : IParsable

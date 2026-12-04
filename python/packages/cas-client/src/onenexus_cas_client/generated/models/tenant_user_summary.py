@@ -27,6 +27,8 @@ class TenantUserSummary(Parsable):
     email_confirmed: bool
     # Whether this is the tenant root user or an ordinary member.
     kind: UserKind
+    # The managed domain whose directory decides whether the user's accountgets in, such as `acme.com`; `null` when the account is notmanaged. It names the domain, never the organization that holds it.
+    managed_domain: Optional[str] = None
     # The user's lifecycle state. Only `Active` users can sign in orbe authorized.
     status: UserLifecycleState
     # The user's UUID v7 primary key.
@@ -68,6 +70,7 @@ class TenantUserSummary(Parsable):
             "email": lambda n : setattr(self, 'email', n.get_str_value()),
             "emailConfirmed": lambda n : setattr(self, 'email_confirmed', n.get_bool_value()),
             "kind": lambda n : setattr(self, 'kind', n.get_enum_value(UserKind)),
+            "managedDomain": lambda n : setattr(self, 'managed_domain', n.get_str_value()),
             "status": lambda n : setattr(self, 'status', n.get_enum_value(UserLifecycleState)),
             "userId": lambda n : setattr(self, 'user_id', n.get_uuid_value()),
             "userUri": lambda n : setattr(self, 'user_uri', n.get_str_value()),
@@ -87,6 +90,7 @@ class TenantUserSummary(Parsable):
         writer.write_str_value("email", self.email)
         writer.write_bool_value("emailConfirmed", self.email_confirmed)
         writer.write_enum_value("kind", self.kind)
+        writer.write_str_value("managedDomain", self.managed_domain)
         writer.write_enum_value("status", self.status)
         writer.write_uuid_value("userId", self.user_id)
         writer.write_str_value("userUri", self.user_uri)

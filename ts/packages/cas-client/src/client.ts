@@ -28,7 +28,6 @@ import type {
     AuthorizationRoleAssignment,
     ChangeConfirmationResponse as GeneratedChangeConfirmationResponse,
     ConfirmChangeRequest as GeneratedConfirmChangeRequest,
-    ConnectTenantDirectoryRequest,
     CreateAuthorizationRoleRequest,
     CreateAuthorizationRoleResponse,
     CreateServiceClientRequest,
@@ -46,6 +45,7 @@ import type {
     DisableServiceClientResponse,
     GetPolicyRequest,
     GetPolicyResponse as GeneratedGetPolicyResponse,
+    LeaveOrganizationRequest,
     ListAuthorizationRolesRequest,
     ListAuthorizationRolesResponse,
     ListDirectoryLinksRequest,
@@ -70,7 +70,6 @@ import type {
     RemoveUserRequest,
     ResendUserInvitationRequest,
     SendChangeCodeRequest,
-    SetSignInRuleRequest,
     SuspendUserRequest,
     SuspendUserResponse,
     TenantOwnerChangeRequest,
@@ -389,28 +388,28 @@ export class CasClient extends ClientBase {
         );
     };
 
-    // -- Company directory -----------------------------------------------------
+    // -- Company sign-in -------------------------------------------------------
 
     /**
-     * Asks to connect a Google or Microsoft directory to the caller's tenant, to require it, or
-     * to replace it.
+     * Asks to take the caller's tenant out of its organization, back to "any method".
      *
-     * The caller must be an active owner of a tenant whose rule is "any method". `Connect` and
-     * `ConnectAndRequire` need a tenant with no directory, `Replace` one with a directory, whose
-     * pins it clears, and `Require` the connected directory's provider; otherwise CAS refuses
-     * (409). The change comes back with `continueAt`: send the whole page there, with a
-     * `returnUrl` on your own address. CAS confirms it there and ends with a sign-in at the
-     * provider, which names the directory and pins the caller's identity.
+     * Name the organization {@link CasClient.listDirectoryLinks} showed the tenant under; a
+     * tenant under another one, or none, is refused (409). Leaving clears every directory link in
+     * the tenant. The change comes back with `continueAt`: send the whole page there, with a
+     * `returnUrl` on your own address, where the caller confirms it through the organization's
+     * directory. Only the tenant's owners can take it out. Putting a tenant under an organization
+     * has no operation here: it starts on CAS's own "Set up company sign-in" page,
+     * `/t/tenant/{tenantId}/organization`.
      *
-     * @see POST /api/ConnectTenantDirectory
+     * @see POST /api/LeaveOrganization
      */
-    connectTenantDirectory = async (
-        req: ConnectTenantDirectoryRequest,
+    leaveOrganization = async (
+        req: LeaveOrganizationRequest,
         options?: CasMutationOptions,
     ): Promise<ChangeConfirmationResponse> =>
         mapChangeConfirmationResponse(
             await this.required<GeneratedChangeConfirmationResponse>(
-                this.api.api.connectTenantDirectory.post(
+                this.api.api.leaveOrganization.post(
                     req,
                     this.mutationConfig(options),
                 ),
@@ -418,30 +417,9 @@ export class CasClient extends ClientBase {
         );
 
     /**
-     * Asks to set the caller's tenant back to "any method".
-     *
-     * Only `Any`, and only from a tenant whose rule is its directory; a tenant on "any method"
-     * already is refused (409). The directory stays connected and its pins stay. The change comes
-     * back with `continueAt`, where the caller confirms it by signing in through the directory.
-     *
-     * @see POST /api/SetSignInRule
-     */
-    setSignInRule = async (
-        req: SetSignInRuleRequest,
-        options?: CasMutationOptions,
-    ): Promise<ChangeConfirmationResponse> =>
-        mapChangeConfirmationResponse(
-            await this.required<GeneratedChangeConfirmationResponse>(
-                this.api.api.setSignInRule.post(
-                    req,
-                    this.mutationConfig(options),
-                ),
-            ),
-        );
-
-    /**
-     * Lists the caller's tenant's sign-in rule, its directory, and a page of its live users with
-     * their directory identities: pinned, waiting for an owner, or none yet.
+     * Lists the organization the caller's tenant is under (`null` for "any method"), whether
+     * every active owner is managed through a domain held elsewhere, and a page of the tenant's
+     * live users with their directory identities: pinned, waiting for an owner, or none yet.
      *
      * Owner only. It changes nothing, so it needs no confirmation. Send one returned cursor at a
      * time.
