@@ -1286,5 +1286,34 @@ describe('CasClient', () => {
             expect(Date.now() - started).toBeLessThan(150);
             expect(bodyCancelled).toBe(true);
         });
+
+        it('listMyTenants propagates a caller-supplied Error abort reason while reading a streamed 422 problem body', async () => {
+            const controller = new AbortController();
+            const reason = new Error('route changed');
+            let bodyCancelled = false;
+
+            const sdk = new OneNexusSdk({
+                endpoints: ServiceCatalog.create().with('cas', BASE_URL),
+                maxRetries: 0,
+                fetch: () => {
+                    const stream = new ReadableStream<Uint8Array>({
+                        cancel() {
+                            bodyCancelled = true;
+                        },
+                    });
+                    setTimeout(() => controller.abort(reason), 10);
+                    return Promise.resolve(
+                        new Response(stream, {
+                            status: 422,
+                            headers: { 'content-type': 'application/problem+json' },
+                        }),
+                    );
+                },
+            });
+            const cas = new CasClient({ sdk, credentials: staticCreds() });
+
+            await expect(cas.listMyTenants({ signal: controller.signal })).rejects.toBe(reason);
+            expect(bodyCancelled).toBe(true);
+        });
     });
 });

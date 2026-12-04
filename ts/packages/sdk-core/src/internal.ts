@@ -9,6 +9,9 @@ import type { Clock } from './credentials/credentials.js';
 /** Format accepted by `X-Nx1-Idempotency-Key` headers (16–128 ASCII chars). */
 export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_.-]{16,128}$/;
 
+/** Active abort/deadline signal associated with a bounded Fetch `Response`. */
+const responseSignals = new WeakMap<Response, AbortSignal>();
+
 /**
  * Accept an absolute `https` URL (or `http` on a loopback host) without
  * credentials or fragment. Returns the input unchanged.
@@ -48,6 +51,11 @@ export function abortReason(signal: AbortSignal): Error {
 /** Whether `error` represents an abort or deadline expiration. */
 export function isAbortError(error: unknown): boolean {
     return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
+}
+
+/** Return the active request/deadline signal bound to `response`, if any. */
+export function getResponseSignal(response: Response): AbortSignal | undefined {
+    return responseSignals.get(response);
 }
 
 /**
@@ -101,11 +109,13 @@ export async function raceAbortResponse(
 
 /**
  * Wrap `response`'s body stream so reading it fails with `abortReason(signal)`
- * and cancels the upstream body if `signal` aborts before consumption finishes.
+ * and cancels the upstream body if `signal` aborts before consumption finishes,
+ * while preserving Fetch metadata (`url`, `redirected`, `type`) and `clone()`.
  */
 function bindResponseBodyAbort(response: Response, signal: AbortSignal): Response {
     const source = response.body;
     if (source === null || response.bodyUsed || response.status < 200 || response.status > 599) {
+        responseSignals.set(response, signal);
         return response;
     }
 
@@ -191,11 +201,32 @@ function bindResponseBodyAbort(response: Response, signal: AbortSignal): Respons
         },
     });
 
-    return new Response(bounded, {
+    const wrapped = new Response(bounded, {
         status: response.status,
         statusText: response.statusText,
         headers: response.headers,
     });
+    return decorateBoundedResponse(wrapped, response, signal);
+}
+
+function decorateBoundedResponse(
+    target: Response,
+    source: Response,
+    signal: AbortSignal,
+): Response {
+    const { url, redirected, type } = source;
+    const nativeClone = target.clone.bind(target);
+    Object.defineProperties(target, {
+        url: { value: url, configurable: true, enumerable: true },
+        redirected: { value: redirected, configurable: true, enumerable: true },
+        type: { value: type, configurable: true, enumerable: true },
+        clone: {
+            value: () => decorateBoundedResponse(nativeClone(), source, signal),
+            configurable: true,
+        },
+    });
+    responseSignals.set(target, signal);
+    return target;
 }
 
 /** Wait `delayMs`, rejecting early with the abort reason when `signal` aborts. */

@@ -1,3 +1,6 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -6,6 +9,7 @@ import {
     type Credentials,
     SystemClock,
 } from '../../src/credentials/credentials.js';
+import { HttpResponseError } from '../../src/http/errors.js';
 import { PlatformJsonSerializationWriter } from '../../src/http/json-serialization.js';
 import { IDEMPOTENCY_KEY_HEADER } from '../../src/http/options.js';
 import { ProblemDetailsMiddleware } from '../../src/http/problem-middleware.js';
@@ -355,6 +359,97 @@ describe('PlatformTransportMiddleware resilience', () => {
         ).rejects.toMatchObject({ name: 'TimeoutError' });
         expect(Date.now() - errStarted).toBeLessThan(150);
         expect(errCancelled).toBe(true);
+    });
+
+    it('preserves Fetch response url, redirected, and type metadata through finite timeouts and HttpResponseError', async () => {
+        const server = createServer((req, res) => {
+            if (req.url === '/redirect') {
+                res.writeHead(302, { Location: '/final' });
+                res.end();
+                return;
+            }
+            if (req.url === '/final') {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end('{"ok":true}');
+                return;
+            }
+            res.writeHead(502, { 'Content-Type': 'text/html' });
+            res.end('<html>bad gateway</html>');
+        });
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const { port } = server.address() as AddressInfo;
+        const baseUrl = `http://127.0.0.1:${port.toString()}`;
+
+        try {
+            const transportMw = makeMiddleware((url, init) => fetch(url, init), {
+                timeoutMs: 5_000,
+                maxRetries: 0,
+            });
+
+            const res = await transportMw.execute(`${baseUrl}/redirect`, { method: 'GET' });
+            expect(res.url).toBe(`${baseUrl}/final`);
+            expect(res.redirected).toBe(true);
+            expect(res.type).toBe('basic');
+
+            const cloned = res.clone();
+            expect(cloned.url).toBe(`${baseUrl}/final`);
+            expect(cloned.redirected).toBe(true);
+            expect(cloned.type).toBe('basic');
+            expect(await cloned.json()).toEqual({ ok: true });
+            expect(await res.json()).toEqual({ ok: true });
+
+            const problemMw = new ProblemDetailsMiddleware();
+            problemMw.next = transportMw;
+            let caught: unknown;
+            try {
+                await problemMw.execute(`${baseUrl}/bad-gateway`, { method: 'GET' });
+            } catch (error) {
+                caught = error;
+            }
+            expect(caught).toBeInstanceOf(HttpResponseError);
+            const httpErr = caught as HttpResponseError;
+            expect(httpErr.response.url).toBe(`${baseUrl}/bad-gateway`);
+            expect(httpErr.response.type).toBe('basic');
+            expect(httpErr.response.redirected).toBe(false);
+            expect(await httpErr.response.text()).toBe('<html>bad gateway</html>');
+        } finally {
+            await new Promise<void>((resolve, reject) =>
+                server.close((err) => (err ? reject(err) : resolve())),
+            );
+        }
+    });
+
+    it('propagates a caller-supplied Error abort reason while reading a streamed JSON error body', async () => {
+        const controller = new AbortController();
+        const reason = new Error('route changed');
+        let bodyCancelled = false;
+
+        const problemMw = new ProblemDetailsMiddleware();
+        problemMw.next = makeMiddleware(
+            () => {
+                const stream = new ReadableStream<Uint8Array>({
+                    cancel() {
+                        bodyCancelled = true;
+                    },
+                });
+                queueMicrotask(() => controller.abort(reason));
+                return Promise.resolve(
+                    new Response(stream, {
+                        status: 422,
+                        headers: { 'content-type': 'application/problem+json' },
+                    }),
+                );
+            },
+            { timeoutMs: Number.POSITIVE_INFINITY, maxRetries: 0 },
+        );
+
+        await expect(
+            problemMw.execute('https://api.acme.test/op', {
+                method: 'POST',
+                signal: controller.signal,
+            }),
+        ).rejects.toBe(reason);
+        expect(bodyCancelled).toBe(true);
     });
 
     it('PlatformJsonSerializationWriter rejects NaN and Infinity scalars and nested untyped numbers', () => {
