@@ -110,29 +110,35 @@ class _PlatformKiotaAdapter(HttpxRequestAdapter):
                 request_info, span, parent_span
             )
             base_headers = dict(base_request.headers.items())
+            base_extensions = dict(base_request.extensions)
             body_bytes = base_request.content
 
             pinned_option = request_info.request_options.get(PinnedTokenOption.get_key())
             pinned_token: AccessToken | None = (
                 pinned_option.token if isinstance(pinned_option, PinnedTokenOption) else None
             )
-            has_explicit_auth = any(k.lower() == "authorization" for k in base_headers)
+            has_explicit_auth = request_info.headers.contains("authorization")
             allow_host = self._allowed_hosts.is_url_host_valid(str(base_request.url))
-            skip_credential_resolve = has_explicit_auth or not allow_host
+            use_token = pinned_token is not None or (not has_explicit_auth and allow_host)
 
             def build_request(token: AccessToken) -> httpx.Request:
-                headers = dict(base_headers)
-                if not skip_credential_resolve:
+                headers = {
+                    key: value
+                    for key, value in base_headers.items()
+                    if not (use_token and key.lower() == "authorization")
+                }
+                if use_token:
                     headers["Authorization"] = f"{token.token_type} {token.access_token}"
                 return self._http_client.build_request(
                     base_request.method,
                     base_request.url,
                     headers=headers,
                     content=body_bytes,
+                    extensions=dict(base_extensions),
                 )
 
             effective_pinned = pinned_token
-            if skip_credential_resolve and effective_pinned is None:
+            if not use_token:
                 # Sentinel skips credential resolution and disables 401 refresh.
                 effective_pinned = AccessToken("", self._context.clock.server_now())
 
@@ -146,7 +152,7 @@ class _PlatformKiotaAdapter(HttpxRequestAdapter):
                 headers=base_headers,
                 timeout=self._timeout,
                 pinned_token=effective_pinned,
-                allow_401_retry=not skip_credential_resolve and pinned_token is None,
+                allow_401_retry=use_token and pinned_token is None,
                 sleep=self._sleep,
             )
 

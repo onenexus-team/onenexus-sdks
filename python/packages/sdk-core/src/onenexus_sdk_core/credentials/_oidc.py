@@ -18,7 +18,13 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import jwt
 
-from ..http.transport import default_httpx_timeout, observe_server_date, validate_endpoint
+from ..http.transport import (
+    DEFAULT_CONNECT_TIMEOUT,
+    DEFAULT_TIMEOUT,
+    default_httpx_timeout,
+    observe_server_date,
+    validate_endpoint,
+)
 from .errors import AuthenticationError
 from .model import AccessToken, Clock
 
@@ -72,6 +78,7 @@ class ServerMetadata:
                 raw_token_endpoint,
                 "token_endpoint",
                 allow_query=True,
+                strip_trailing_slash=False,
             )
         except ValueError as exc:
             raise AuthenticationError(str(exc)) from exc
@@ -94,9 +101,13 @@ class TokenCache:
 
     - Never binds an ``asyncio.Lock`` in ``__init__`` so one credential works across
       multiple ``asyncio.run(...)`` event loops.
-    - Coalesces concurrent async refreshes per loop behind a per-caller waiter future so
-      cancelling one caller never cancels another and abandoned failures never log warnings.
-    - Serializes concurrent sync and async refreshes with ``_refresh_lock -> _state_lock``.
+    - Coalesces concurrent async refreshes per loop behind a shared future and
+      per-caller waiter futures so cancelling one caller never cancels another,
+      abandoned failures never log warnings, and ``asyncio.eager_task_factory``
+      cannot re-enter ``_state_lock``.
+    - Serializes concurrent sync and async refreshes with ``_refresh_lock -> _state_lock``
+      and fails fast if ``get_or_refresh_sync`` is called on the event loop that owns
+      an in-flight async refresh.
     """
 
     def __init__(
@@ -108,7 +119,8 @@ class TokenCache:
         self._refresh_lock = threading.Lock()
         self._cached: AccessToken | None = initial
         self._cached_lifetime: timedelta | None = initial_lifetime
-        self._in_flight: dict[asyncio.AbstractEventLoop, asyncio.Task[AccessToken]] = {}
+        self._in_flight: dict[asyncio.AbstractEventLoop, asyncio.Future[AccessToken]] = {}
+        self._refresh_owner_loop: asyncio.AbstractEventLoop | None = None
 
     @property
     def cached(self) -> AccessToken | None:
@@ -132,28 +144,58 @@ class TokenCache:
         leeway: timedelta,
         refresher: Callable[[], Awaitable[tuple[AccessToken, timedelta | None]]],
     ) -> AccessToken:
+        loop = asyncio.get_running_loop()
+        leader = False
         with self._state_lock:
             fresh = self._fresh_locked(clock, leeway)
             if fresh is not None:
                 return fresh
-            loop = asyncio.get_running_loop()
-            task = self._in_flight.get(loop)
-            if task is None or task.done():
-                task = loop.create_task(self._run_async_refresh(clock, leeway, refresher))
-                self._in_flight[loop] = task
+            shared = self._in_flight.get(loop)
+            if shared is None or shared.done():
+                shared = loop.create_future()
+                self._in_flight[loop] = shared
+                leader = True
 
-                def _cleanup(done_task: asyncio.Task[AccessToken]) -> None:
-                    if not done_task.cancelled():
-                        _ = done_task.exception()
-                    with self._state_lock:
-                        if self._in_flight.get(loop) is done_task:
-                            del self._in_flight[loop]
+        if leader:
+            # Start the refresh task outside _state_lock so eager_task_factory
+            # cannot re-enter _state_lock synchronously on the current thread.
+            shared.add_done_callback(_consume_future_exception)
+            try:
+                task = loop.create_task(
+                    self._run_async_refresh(loop, clock, leeway, refresher)
+                )
+            except BaseException as exc:
+                with self._state_lock:
+                    if self._in_flight.get(loop) is shared:
+                        del self._in_flight[loop]
+                if not shared.done():
+                    shared.set_exception(exc)
+                raise
 
-                task.add_done_callback(_cleanup)
-        return await _await_shared_task(loop, task)
+            def _finish(done_task: asyncio.Task[AccessToken]) -> None:
+                with self._state_lock:
+                    if self._in_flight.get(loop) is shared:
+                        del self._in_flight[loop]
+                if not shared.done():
+                    if done_task.cancelled():
+                        shared.cancel()
+                    elif (exc := done_task.exception()) is not None:
+                        shared.set_exception(exc)
+                    else:
+                        shared.set_result(done_task.result())
+                elif not done_task.cancelled():
+                    _ = done_task.exception()
+
+            if task.done():
+                _finish(task)
+            else:
+                task.add_done_callback(_finish)
+
+        return await _await_shared_future(loop, shared)
 
     async def _run_async_refresh(
         self,
+        loop: asyncio.AbstractEventLoop,
         clock: Clock,
         leeway: timedelta,
         refresher: Callable[[], Awaitable[tuple[AccessToken, timedelta | None]]],
@@ -177,6 +219,7 @@ class TokenCache:
             else:
                 await asyncio.to_thread(_acquire_blocking)
             with self._state_lock:
+                self._refresh_owner_loop = loop
                 fresh = self._fresh_locked(clock, leeway)
                 if fresh is not None:
                     return fresh
@@ -190,6 +233,9 @@ class TokenCache:
                 abandoned = True
                 should_release = acquired
             if should_release:
+                with self._state_lock:
+                    if self._refresh_owner_loop is loop:
+                        self._refresh_owner_loop = None
                 self._refresh_lock.release()
 
     def get_or_refresh_sync(
@@ -198,10 +244,22 @@ class TokenCache:
         leeway: timedelta,
         refresher: Callable[[], tuple[AccessToken, timedelta | None]],
     ) -> AccessToken:
+        try:
+            running_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+
         with self._state_lock:
             fresh = self._fresh_locked(clock, leeway)
             if fresh is not None:
                 return fresh
+            if running_loop is not None and (
+                running_loop is self._refresh_owner_loop or running_loop in self._in_flight
+            ):
+                raise RuntimeError(
+                    "Cannot call resolve_sync() on the event loop that owns an in-flight "
+                    "async credential refresh; await resolve() instead."
+                )
         with self._refresh_lock:
             with self._state_lock:
                 fresh = self._fresh_locked(clock, leeway)
@@ -264,16 +322,23 @@ async def async_oidc_http(
     sdk: OneNexusSdk | None,
     transport: httpx.AsyncBaseTransport | None,
 ) -> AsyncIterator[httpx.AsyncClient]:
-    """Borrow the SDK's shared async client or open a bounded standalone client."""
-    if sdk is not None and transport is None:
-        yield sdk.http_client
-        return
-    async with httpx.AsyncClient(
-        transport=transport,
-        timeout=default_httpx_timeout(),
-        follow_redirects=False,
-    ) as client:
-        yield client
+    """Borrow the SDK's shared async client or open a bounded standalone client.
+
+    Bounds the full async OIDC refresh (discovery + token exchange) with the
+    SDK's logical timeout independently of caller cancellation.
+    """
+    timeout = sdk.timeout if sdk is not None else DEFAULT_TIMEOUT
+    connect_timeout = sdk.connect_timeout if sdk is not None else DEFAULT_CONNECT_TIMEOUT
+    async with asyncio.timeout(timeout):
+        if sdk is not None and transport is None:
+            yield sdk.http_client
+            return
+        async with httpx.AsyncClient(
+            transport=transport,
+            timeout=default_httpx_timeout(timeout, connect_timeout),
+            follow_redirects=False,
+        ) as client:
+            yield client
 
 
 @contextmanager
@@ -285,25 +350,32 @@ def sync_oidc_http(
     if sdk is not None and sync_transport is None:
         yield sdk.sync_http_client
         return
+    timeout = sdk.timeout if sdk is not None else DEFAULT_TIMEOUT
+    connect_timeout = sdk.connect_timeout if sdk is not None else DEFAULT_CONNECT_TIMEOUT
     with httpx.Client(
         transport=sync_transport,
-        timeout=default_httpx_timeout(),
+        timeout=default_httpx_timeout(timeout, connect_timeout),
         follow_redirects=False,
     ) as client:
         yield client
 
 
-async def _await_shared_task(
+def _consume_future_exception(done: asyncio.Future[AccessToken]) -> None:
+    if not done.cancelled():
+        _ = done.exception()
+
+
+async def _await_shared_future(
     loop: asyncio.AbstractEventLoop,
-    task: asyncio.Task[AccessToken],
+    shared: asyncio.Future[AccessToken],
 ) -> AccessToken:
-    """Await ``task`` without cancelling it if this caller is cancelled."""
-    if task.done():
-        return task.result()
+    """Await ``shared`` without cancelling it if this caller is cancelled."""
+    if shared.done():
+        return shared.result()
 
     waiter: asyncio.Future[AccessToken] = loop.create_future()
 
-    def _forward(done: asyncio.Task[AccessToken]) -> None:
+    def _forward(done: asyncio.Future[AccessToken]) -> None:
         if waiter.done():
             return
         if done.cancelled():
@@ -313,11 +385,11 @@ async def _await_shared_task(
         else:
             waiter.set_result(done.result())
 
-    task.add_done_callback(_forward)
+    shared.add_done_callback(_forward)
     try:
         return await waiter
     finally:
-        task.remove_done_callback(_forward)
+        shared.remove_done_callback(_forward)
 
 
 def _handle_discovery_response(

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { idempotencyKey } from '../src/client-base.js';
+import { ClientBase, idempotencyKey, type ServiceClientOptions } from '../src/client-base.js';
 import { paginateByCursor, paginateByPageNumber } from '../src/paging.js';
 import {
     CAS_SERVICE_NAME,
@@ -91,6 +91,35 @@ describe('OneNexusSdk', () => {
 
         const unbounded = new OneNexusSdk({ timeoutMs: Number.POSITIVE_INFINITY });
         expect(unbounded.timeoutMs).toBe(Number.POSITIVE_INFINITY);
+    });
+});
+
+describe('ClientBase', () => {
+    it('fails fast when legacy transport options are passed on service client options', () => {
+        class TestClient extends ClientBase {
+            constructor(options: ServiceClientOptions) {
+                super(options, { name: 'cas', defaultEndpoint: DEFAULT_CAS_ENDPOINT });
+            }
+        }
+
+        const credentials = {
+            resolve: () =>
+                Promise.resolve({
+                    accessToken: 'at',
+                    tokenType: 'Bearer',
+                    expiresAt: new Date(2_000_000_000_000),
+                }),
+        };
+        const legacyOptions = {
+            baseUrl: 'https://auth.acme.test',
+            credentials,
+            fetch: globalThis.fetch,
+            retry: { limit: 0 },
+        };
+
+        expect(() => new TestClient(legacyOptions as unknown as ServiceClientOptions)).toThrow(
+            /Service client option\(s\) 'fetch', 'retry' moved to OneNexusSdk/,
+        );
     });
 });
 

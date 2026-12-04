@@ -1,7 +1,6 @@
 import {
     clientCredentialsGrant,
     type Configuration,
-    customFetch,
     modifyAssertion,
     PrivateKeyJwt,
     type ServerMetadata,
@@ -17,6 +16,7 @@ import {
     oidcFetch,
     type OidcTokenGrant,
     RetryableLazy,
+    runTokenGrant,
     toTokenGrant,
     TokenCache,
 } from './internal/oidc-bridge.js';
@@ -99,9 +99,10 @@ export class PrivateKeyJwtCredentials implements Credentials {
                     fetch,
                 }),
             );
-            configuration[customFetch] = fetch;
             this.assertionClock = context.clock;
-            const response = await clientCredentialsGrant(configuration, parameters);
+            const response = await runTokenGrant(configuration, fetch, () =>
+                clientCredentialsGrant(configuration, parameters),
+            );
             return toTokenGrant(response, context.clock);
         } catch (error) {
             if (isUnauthorizedError(error)) {

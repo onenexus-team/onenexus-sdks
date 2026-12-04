@@ -443,13 +443,15 @@ JSON keys; the public facades expose plain `Record<string, unknown>` payloads
 and translate at the client boundary.
 
 **What retry policy do clients use?** `PlatformTransportMiddleware` retries
-statuses `401`, `408`, `429`, `500`, `502`, `503`, and `504` (plus transient
-non-abort network errors) across all HTTP methods (including `POST`), with
-default limit `2`, honoring `Retry-After` headers when within
-`retry.backoffLimitMs` (default `5_000 ms`) and otherwise using exponential
-backoff (`300 ms * 2^(attempt - 1)`) with full jitter capped at
-`retry.backoffLimitMs`. Set `retry.limit` and `retry.backoffLimitMs` on the
-service-client constructor to tune this. `AssumeS3Role` attaches a
+statuses `408`, `429`, `500`, `502`, `503`, and `504` and transient non-abort
+network errors on replayable requests (safe methods `GET`/`HEAD`/`OPTIONS` or
+requests carrying `X-Nx1-Idempotency-Key`), with default `maxRetries` `2`,
+honoring `Retry-After` headers when within `maxRetryDelayMs` (default `5_000 ms`)
+and otherwise using exponential backoff (`300 ms * 2^(attempt - 1)`) with full
+jitter capped at `maxRetryDelayMs`. On `401`, it re-resolves credentials at most
+once per call and retries only when the access token changed. Configure
+`maxRetries`, `maxRetryDelayMs`, and `timeoutMs` on `new OneNexusSdk({ ... })`
+and pass `{ sdk }` to service clients. `AssumeS3Role` attaches a
 `TokenRouteOption` that excludes `401` from retries and reuses the token chosen
 for routing throughout the call.
 

@@ -7,6 +7,7 @@ Kiota's request adapter to OneNexus credentials and resilient HTTP transport.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Protocol, TypeVar
@@ -581,11 +582,12 @@ class CasClient:
 
         API operation: POST /api/AssumeS3Role.
         """
-        token = await self._credentials.resolve(self._context)
-        base_url = resolve_assume_s3_role_base_url(self._base_url, token.access_token)
-        response = await self._client.api.assume_s3_role.with_url(
-            f"{base_url}/api/AssumeS3Role"
-        ).post(request, _routed_request_configuration(token))
+        async with asyncio.timeout(self._timeout):
+            token = await self._credentials.resolve(self._context)
+            base_url = resolve_assume_s3_role_base_url(self._base_url, token.access_token)
+            response = await self._client.api.assume_s3_role.with_url(
+                f"{base_url}/api/AssumeS3Role"
+            ).post(request, _routed_request_configuration(token))
         if response is None:
             raise RuntimeError("CAS AssumeS3Role returned no response body")
         return response

@@ -10,6 +10,7 @@ import {
     discardBody,
     IDEMPOTENCY_KEY_PATTERN,
     observeServerDate,
+    raceAbort,
     sleep as defaultSleep,
 } from '../internal.js';
 import {
@@ -56,10 +57,11 @@ export interface PlatformTransportMiddlewareOptions {
  * - Resolves {@link Credentials} per attempt; {@link AuthenticationError} and
  *   {@link StaleCredentialsError} fail fast.
  * - Records the server `Date` header of every response into the shared clock.
- * - On `401`, retries once only if re-resolving credentials produces a new token
- *   (never on routed requests).
- * - Retries `408`, `429`, `500`, `502`, `503`, `504` with full-jitter backoff
- *   and `Retry-After` support, and retries network errors on replayable calls.
+ * - On `401`, retries at most once per call only if re-resolving credentials
+ *   produces a new token (never on routed requests).
+ * - Retries `408`, `429`, `500`, `502`, `503`, `504` and network errors on
+ *   replayable calls (safe methods or requests carrying `X-Nx1-Idempotency-Key`)
+ *   with full-jitter backoff and `Retry-After` support.
  */
 export class PlatformTransportMiddleware implements Middleware {
     next: Middleware | undefined;
@@ -115,6 +117,7 @@ export class PlatformTransportMiddleware implements Middleware {
         let targetUrl = url;
         let pinnedToken: AccessToken | undefined;
         let replacementToken: AccessToken | undefined;
+        let retriedUnauthorized = false;
 
         for (let attempt = 0; ; attempt += 1) {
             let token: AccessToken;
@@ -125,7 +128,10 @@ export class PlatformTransportMiddleware implements Middleware {
                 replacementToken = undefined;
             } else {
                 try {
-                    token = await this.credentials.resolve(this.context, signal);
+                    token = await raceAbort(
+                        this.credentials.resolve(this.context, signal),
+                        signal,
+                    );
                 } catch (error) {
                     if (attempt >= this.maxRetries || isTerminalCredentialError(error, signal)) {
                         throw error;
@@ -170,10 +176,14 @@ export class PlatformTransportMiddleware implements Middleware {
             }
 
             if (response.status === 401) {
-                if (route !== undefined) return response;
+                if (route !== undefined || retriedUnauthorized) return response;
+                retriedUnauthorized = true;
                 let replacement: AccessToken;
                 try {
-                    replacement = await this.credentials.resolve(this.context, signal);
+                    replacement = await raceAbort(
+                        this.credentials.resolve(this.context, signal),
+                        signal,
+                    );
                 } catch (error) {
                     discardBody(response);
                     throw error;
@@ -184,7 +194,7 @@ export class PlatformTransportMiddleware implements Middleware {
                 continue;
             }
 
-            if (!RETRYABLE_STATUS_CODES.has(response.status)) return response;
+            if (!replayable || !RETRYABLE_STATUS_CODES.has(response.status)) return response;
             const retryAfterMs = parseRetryAfterMs(
                 response.headers.get('retry-after'),
                 this.context.clock.serverNow(),

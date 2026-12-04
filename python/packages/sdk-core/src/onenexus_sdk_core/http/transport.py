@@ -39,7 +39,8 @@ _IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{16,128}$")
 _SAFE_RETRY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
-#: HTTP statuses retried automatically by the platform transport.
+#: HTTP statuses retried automatically by the platform transport on replayable
+#: requests (safe methods or requests carrying ``X-Nx1-Idempotency-Key``).
 #: ``401`` is handled separately: the transport re-resolves credentials once after
 #: observing the server ``Date`` header and retries only if the access token changed.
 RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504})
@@ -50,6 +51,7 @@ def validate_endpoint(
     name: str = "endpoint",
     *,
     allow_query: bool = True,
+    strip_trailing_slash: bool = True,
 ) -> str:
     """Validate and canonicalize an SDK endpoint URL.
 
@@ -78,7 +80,7 @@ def validate_endpoint(
         raise ValueError(f"{name} must not contain a URL fragment.")
     if not allow_query and parsed.query:
         raise ValueError(f"{name} must not contain a query string.")
-    return trimmed.rstrip("/")
+    return trimmed.rstrip("/") if strip_trailing_slash else trimmed
 
 
 def validate_idempotency_key(key: str | None = None) -> str:
@@ -208,7 +210,7 @@ async def send_authorized_request(
 
             observe_server_date(context.clock, response)
 
-            if response.status_code < 400:
+            if response.is_success:
                 return response
 
             if (
@@ -226,7 +228,12 @@ async def send_authorized_request(
                     attempt += 1
                     continue
 
-            if response.status_code in RETRYABLE_STATUS and attempt < retry.limit:
+            can_retry_status = is_safe_method or has_idempotency_key
+            if (
+                can_retry_status
+                and response.status_code in RETRYABLE_STATUS
+                and attempt < retry.limit
+            ):
                 retry_after = parse_retry_after(
                     response.headers.get("retry-after"),
                     context.clock.server_now(),

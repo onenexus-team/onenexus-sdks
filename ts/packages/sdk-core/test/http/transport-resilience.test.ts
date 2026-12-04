@@ -63,7 +63,7 @@ describe('PlatformTransportMiddleware resilience', () => {
         expect(sleeps).toEqual([150, 200, 200]);
     });
 
-    it('retries 401 only when credentials.resolve returns a different token', async () => {
+    it('retries 401 at most once per call and only when credentials.resolve returns a different token', async () => {
         let sendCount = 0;
         const resolveSame = vi.fn(() => Promise.resolve(makeToken('same-token')));
         const mwSame = makeMiddleware(
@@ -102,18 +102,53 @@ describe('PlatformTransportMiddleware resilience', () => {
         const resRotated = await mwRotated.execute('https://api.acme.test/op', { method: 'GET' });
         expect(resRotated.status).toBe(200);
         expect(authHeaders).toEqual(['Bearer old-token', 'Bearer new-token']);
+
+        // Even when credentials mint a distinct token on every call and maxRetries >= 2,
+        // 401 recovery is capped at a single replacement attempt.
+        let tokenNumber = 0;
+        const resolveFresh = vi.fn(() => {
+            tokenNumber += 1;
+            return Promise.resolve(makeToken(`tok-${tokenNumber}`));
+        });
+        const alwaysFreshCreds: Credentials = { resolve: resolveFresh };
+        const always401Headers: string[] = [];
+        const mwAlways401 = makeMiddleware(
+            (_url, init) => {
+                always401Headers.push(new Headers(init.headers).get('authorization') ?? '');
+                return Promise.resolve(new Response('unauthorized', { status: 401 }));
+            },
+            { credentials: alwaysFreshCreds, maxRetries: 3 },
+        );
+
+        const resAlways401 = await mwAlways401.execute('https://api.acme.test/op', { method: 'GET' });
+        expect(resAlways401.status).toBe(401);
+        expect(always401Headers).toEqual(['Bearer tok-1', 'Bearer tok-2']);
+        expect(resolveFresh).toHaveBeenCalledTimes(2);
     });
 
-    it('does not retry network errors on POST without an idempotency key, but retries GET and keyed POST', async () => {
-        let unkeyedPostAttempts = 0;
-        const mwUnkeyed = makeMiddleware(() => {
-            unkeyedPostAttempts += 1;
+    it('does not retry network errors or retryable statuses on unkeyed POST, but retries GET and keyed POST', async () => {
+        let unkeyedNetworkAttempts = 0;
+        const mwUnkeyedNet = makeMiddleware(() => {
+            unkeyedNetworkAttempts += 1;
             return Promise.reject(new TypeError('network reset'));
         });
         await expect(
-            mwUnkeyed.execute('https://api.acme.test/mutate', { method: 'POST' }),
+            mwUnkeyedNet.execute('https://api.acme.test/mutate', { method: 'POST' }),
         ).rejects.toThrow(/network reset/);
-        expect(unkeyedPostAttempts).toBe(1);
+        expect(unkeyedNetworkAttempts).toBe(1);
+
+        for (const status of [429, 502, 503, 504]) {
+            let unkeyedStatusAttempts = 0;
+            const mwUnkeyedStatus = makeMiddleware(() => {
+                unkeyedStatusAttempts += 1;
+                return Promise.resolve(new Response('retryable', { status }));
+            });
+            const res = await mwUnkeyedStatus.execute('https://api.acme.test/mutate', {
+                method: 'POST',
+            });
+            expect(res.status).toBe(status);
+            expect(unkeyedStatusAttempts).toBe(1);
+        }
 
         for (const [url, init] of [
             [
@@ -122,15 +157,25 @@ describe('PlatformTransportMiddleware resilience', () => {
             ],
             ['https://api.acme.test/read', { method: 'GET' }],
         ] as const) {
-            let attempts = 0;
-            const mw = makeMiddleware(() => {
-                attempts += 1;
-                if (attempts < 2) return Promise.reject(new TypeError('network reset'));
+            let netAttempts = 0;
+            const mwNet = makeMiddleware(() => {
+                netAttempts += 1;
+                if (netAttempts < 2) return Promise.reject(new TypeError('network reset'));
                 return Promise.resolve(new Response('ok', { status: 200 }));
             });
-            const res = await mw.execute(url, init);
-            expect(res.status).toBe(200);
-            expect(attempts).toBe(2);
+            const netRes = await mwNet.execute(url, init);
+            expect(netRes.status).toBe(200);
+            expect(netAttempts).toBe(2);
+
+            let statusAttempts = 0;
+            const mwStatus = makeMiddleware(() => {
+                statusAttempts += 1;
+                if (statusAttempts < 2) return Promise.resolve(new Response('down', { status: 503 }));
+                return Promise.resolve(new Response('ok', { status: 200 }));
+            });
+            const statusRes = await mwStatus.execute(url, init);
+            expect(statusRes.status).toBe(200);
+            expect(statusAttempts).toBe(2);
         }
     });
 
@@ -170,37 +215,61 @@ describe('PlatformTransportMiddleware resilience', () => {
         expect(sleeps).toEqual([2_000]);
     });
 
-    it('enforces one logical total timeout across credential resolution and HTTP attempts', async () => {
-        const mw = makeMiddleware(() => Promise.resolve(new Response('ok', { status: 200 })), {
+    it('enforces one logical total timeout even when custom credentials ignore AbortSignal', async () => {
+        // Initial credential resolution ignores signal
+        const mwInitial = makeMiddleware(() => Promise.resolve(new Response('ok', { status: 200 })), {
             credentials: {
-                resolve: (_ctx, signal) =>
-                    new Promise((_resolve, reject) => {
-                        signal?.addEventListener(
-                            'abort',
-                            () => {
-                                const reason: unknown = signal.reason;
-                                reject(
-                                    reason instanceof Error
-                                        ? reason
-                                        : new DOMException('Timed out', 'TimeoutError'),
-                                );
-                            },
-                            { once: true },
-                        );
-                    }),
+                resolve: () => new Promise<AccessToken>(() => {}),
             },
             timeoutMs: 40,
         });
 
-        await expect(mw.execute('https://api.acme.test/op', { method: 'GET' })).rejects.toMatchObject({
+        await expect(
+            mwInitial.execute('https://api.acme.test/op', { method: 'GET' }),
+        ).rejects.toMatchObject({
+            name: 'TimeoutError',
+        });
+
+        // 401 replacement credential resolution ignores signal
+        let resolveCount = 0;
+        const mw401 = makeMiddleware(() => Promise.resolve(new Response('unauth', { status: 401 })), {
+            credentials: {
+                resolve: () => {
+                    resolveCount += 1;
+                    if (resolveCount === 1) return Promise.resolve(makeToken('first'));
+                    return new Promise<AccessToken>(() => {});
+                },
+            },
+            timeoutMs: 40,
+        });
+
+        await expect(
+            mw401.execute('https://api.acme.test/op', { method: 'GET' }),
+        ).rejects.toMatchObject({
             name: 'TimeoutError',
         });
     });
 
-    it('PlatformJsonSerializationWriter rejects NaN and Infinity numbers', () => {
+    it('PlatformJsonSerializationWriter rejects NaN and Infinity scalars and nested untyped numbers', () => {
         const writer = new PlatformJsonSerializationWriter();
         expect(() => writer.writeNumberValue('x', Number.NaN)).toThrow(RangeError);
         expect(() => writer.writeNumberValue('x', Number.POSITIVE_INFINITY)).toThrow(RangeError);
         expect(() => writer.writeNumberValue('x', Number.NEGATIVE_INFINITY)).toThrow(RangeError);
+
+        expect(() =>
+            writer.writeObjectValue('document', {
+                value: { threshold: Number.NaN },
+            } as unknown as never),
+        ).toThrow(RangeError);
+        expect(() =>
+            writer.writeObjectValue('document', {
+                list: [1, Number.POSITIVE_INFINITY],
+            } as unknown as never),
+        ).toThrow(RangeError);
+        expect(() =>
+            writer.writeAdditionalData({
+                nested: { limit: Number.NEGATIVE_INFINITY },
+            }),
+        ).toThrow(RangeError);
     });
 });

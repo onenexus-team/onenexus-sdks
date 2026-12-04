@@ -302,6 +302,43 @@ def test_bridge_uses_finite_default_timeout_observes_date_and_accepts_sdk() -> N
     assert clock.server_now() == server_now
 
 
+def test_bridge_reuses_sdk_sync_http_client_without_closing_it() -> None:
+    observed: list[tuple[str, str | None]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        observed.append((str(request.url), request.headers.get("x-custom-ca")))
+        return httpx.Response(
+            200,
+            json={
+                "accessKeyId": "AKIA-SDK",
+                "secretAccessKey": "secret",
+                "sessionToken": "session-token",
+                "expiration": "2030-01-01T00:00:00+00:00",
+            },
+        )
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handle),
+        headers={"X-Custom-CA": "corp-ca"},
+    ) as shared_sync_client:
+        sdk = OneNexusSdk(
+            endpoints={"cas": "https://auth.sdk.invalid"},
+            sync_http_client=shared_sync_client,
+        )
+        bridge = WorkloadIdentityS3Credentials(
+            sdk=sdk,
+            role_name="S3ObjectFullAccess",
+            credentials=SyncStaticCredentials(),
+            s3_endpoint_url="https://s3.sdk.invalid",
+        )
+
+        metadata = bridge.refreshable_credentials.get_frozen_credentials()
+
+        assert metadata.access_key == "AKIA-SDK"
+        assert observed == [("https://auth.sdk.invalid/api/AssumeS3Role", "corp-ca")]
+        assert not shared_sync_client.is_closed
+
+
 def _rsa_private_key_pem() -> str:
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa

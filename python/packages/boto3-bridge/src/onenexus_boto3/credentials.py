@@ -113,6 +113,7 @@ class WorkloadIdentityS3Credentials:
         else:
             raise ValueError("WorkloadIdentityS3Credentials requires cas_base_url or sdk.")
 
+        self._sdk = sdk
         self._cas_base_url = resolved_cas_url
         self._role_name = role_name
         self._credentials = credentials
@@ -125,9 +126,13 @@ class WorkloadIdentityS3Credentials:
         else:
             self._context = default_client_context()
         self._verify = verify
-        self._timeout: httpx.Timeout | float = (
-            timeout if timeout is not None else default_httpx_timeout()
-        )
+        self._explicit_timeout = timeout
+        if timeout is not None:
+            self._timeout: httpx.Timeout | float = timeout
+        elif sdk is not None:
+            self._timeout = default_httpx_timeout(sdk.timeout, sdk.connect_timeout)
+        else:
+            self._timeout = default_httpx_timeout()
         self._transport = transport
         # Start expired so __init__ never performs blocking network I/O; botocore
         # invokes _refresh lazily on the first get_frozen_credentials() / S3 call.
@@ -170,21 +175,34 @@ class WorkloadIdentityS3Credentials:
             self._cas_base_url,
             token.access_token,
         )
-        with httpx.Client(
-            base_url=cas_base_url,
-            verify=self._verify,
-            timeout=self._timeout,
-            transport=self._transport,
-            follow_redirects=False,
-        ) as http:
-            response = http.post(
-                "/api/AssumeS3Role",
-                json={"roleName": self._role_name},
-                headers={
-                    "Accept": "application/json",
-                    "Authorization": f"{token.token_type} {token.access_token}",
-                },
-            )
+        url = f"{cas_base_url.rstrip('/')}/api/AssumeS3Role"
+        payload = {"roleName": self._role_name}
+        headers = {
+            "Accept": "application/json",
+            "Authorization": f"{token.token_type} {token.access_token}",
+        }
+        if self._sdk is not None and self._transport is None and self._verify is True:
+            if self._explicit_timeout is not None:
+                response = self._sdk.sync_http_client.post(
+                    url,
+                    json=payload,
+                    headers=headers,
+                    timeout=self._explicit_timeout,
+                )
+            else:
+                response = self._sdk.sync_http_client.post(
+                    url,
+                    json=payload,
+                    headers=headers,
+                )
+        else:
+            with httpx.Client(
+                verify=self._verify,
+                timeout=self._timeout,
+                transport=self._transport,
+                follow_redirects=False,
+            ) as http:
+                response = http.post(url, json=payload, headers=headers)
         observe_server_date(self._context.clock, response)
         if not response.is_success:
             raise parse_platform_error(response)

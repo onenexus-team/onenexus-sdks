@@ -120,16 +120,18 @@ def _retry_delay(error: Exception, policy: RetryPolicy, attempt: int) -> float:
 
 
 def _retry_after(error: Exception) -> float | None:
-    if not isinstance(error, APIError) or not error.response_headers:
-        return None
-    value = next(
-        (
-            header_value
-            for header_name, header_value in error.response_headers.items()
-            if header_name.lower() == "retry-after"
-        ),
-        None,
-    )
+    value: str | None = None
+    if isinstance(error, PlatformError):
+        value = error.retry_after
+    elif isinstance(error, APIError) and error.response_headers:
+        value = next(
+            (
+                header_value
+                for header_name, header_value in error.response_headers.items()
+                if header_name.lower() == "retry-after"
+            ),
+            None,
+        )
     if not value:
         return None
     try:

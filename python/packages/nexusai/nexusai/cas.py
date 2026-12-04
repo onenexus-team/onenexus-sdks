@@ -8,6 +8,7 @@ from onenexus_sdk_core import (
     AccessToken,
     ClientContext,
     Credentials,
+    RetryConfig,
     TokenGrantCredentials,
 )
 
@@ -33,12 +34,14 @@ def create_cas_client(
     base_url: str = CAS_BASE_URL,
     context: ClientContext | None = None,
     http_client: httpx.AsyncClient | None = None,
+    retry: RetryConfig | None = None,
 ) -> CasClient:
     return create_cas_client_with_credentials(
         credentials_from_token(token),
         base_url=base_url,
         context=context,
         http_client=http_client,
+        retry=retry,
     )
 
 
@@ -48,12 +51,14 @@ def create_cas_client_with_credentials(
     base_url: str = CAS_BASE_URL,
     context: ClientContext | None = None,
     http_client: httpx.AsyncClient | None = None,
+    retry: RetryConfig | None = None,
 ) -> CasClient:
     return CasClient(
         base_url=base_url,
         credentials=credentials,
         context=context,
         http_client=http_client,
+        retry=retry,
     )
 
 

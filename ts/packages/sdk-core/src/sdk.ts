@@ -9,6 +9,9 @@ import {
     type TokenGrantCredentialsConfig,
 } from './credentials/token-credentials.js';
 import type { PlatformFetch, PlatformMiddlewareFactory } from './http/options.js';
+import { validateEndpoint } from './internal.js';
+
+export { validateEndpoint } from './internal.js';
 
 /** Service catalog key for the CAS customer API and the default OIDC issuer. */
 export const CAS_SERVICE_NAME = 'cas';
@@ -205,32 +208,6 @@ function serviceKey(serviceName: string): string {
         throw new TypeError('serviceName must not be empty.');
     }
     return serviceName.toLowerCase();
-}
-
-/**
- * Accept an absolute `https` URL (or `http` on a loopback host) without
- * credentials or fragment. Returns the input unchanged.
- */
-export function validateEndpoint(value: string, name: string): string {
-    let url: URL;
-    try {
-        url = new URL(value);
-    } catch {
-        throw new TypeError(`${name} must be an absolute URL.`);
-    }
-    const loopback =
-        url.hostname === 'localhost' ||
-        url.hostname === '[::1]' ||
-        /^127(?:\.\d{1,3}){3}$/.test(url.hostname);
-    if (
-        !(url.protocol === 'https:' || (url.protocol === 'http:' && loopback)) ||
-        url.username !== '' ||
-        url.password !== '' ||
-        url.hash !== ''
-    ) {
-        throw new TypeError(`${name} must be an absolute HTTPS URL or a loopback HTTP URL.`);
-    }
-    return value;
 }
 
 function validateServiceEndpoint(value: string, name: string): string {

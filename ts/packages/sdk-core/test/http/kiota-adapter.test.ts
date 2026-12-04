@@ -101,9 +101,13 @@ function postJsonRequest(
     path: string,
     body?: PingPayload,
     options?: readonly RequestOption[],
+    idempotencyKey?: string,
 ): RequestInformation {
     const info = new RequestInformation(HttpMethod.POST, `{+baseurl}${path}`);
     info.headers.tryAdd('Accept', 'application/json');
+    if (idempotencyKey !== undefined) {
+        info.headers.tryAdd('X-Nx1-Idempotency-Key', idempotencyKey);
+    }
     if (options !== undefined) {
         info.addRequestOptions([...options]);
     }
@@ -364,7 +368,7 @@ describe('createKiotaAdapter', () => {
 
         await expect(
             adapter.send<PingPayload>(
-                postJsonRequest('/api/Op'),
+                postJsonRequest('/api/Op', undefined, undefined, 'retry-key-1234567890'),
                 createPingPayloadFromDiscriminatorValue,
                 undefined,
             ),
@@ -398,7 +402,7 @@ describe('createKiotaAdapter', () => {
 
         await expect(
             adapter.send<PingPayload>(
-                postJsonRequest('/api/Op'),
+                postJsonRequest('/api/Op', undefined, undefined, 'retry-key-1234567890'),
                 createPingPayloadFromDiscriminatorValue,
                 undefined,
             ),
@@ -474,7 +478,7 @@ describe('createKiotaAdapter', () => {
         );
 
         const shortResult = await adapter.send<PingPayload>(
-            postJsonRequest('/api/ThrottledShort'),
+            postJsonRequest('/api/ThrottledShort', undefined, undefined, 'retry-key-1234567890'),
             createPingPayloadFromDiscriminatorValue,
             undefined,
         );
@@ -743,7 +747,7 @@ describe('createKiotaAdapter', () => {
 
         const routeOption = new TokenRouteOption(() => REGIONAL_URL, [401]);
         const result = await adapter.send<PingPayload>(
-            postJsonRequest('/api/Routed', { ok: true }, [routeOption]),
+            postJsonRequest('/api/Routed', { ok: true }, [routeOption], 'retry-key-1234567890'),
             createPingPayloadFromDiscriminatorValue,
             undefined,
         );
@@ -810,9 +814,12 @@ describe('createKiotaAdapter', () => {
         const start = Date.now();
         await expect(
             adapter.send<PingPayload>(
-                postJsonRequest('/api/RetryBackoff', undefined, [
-                    new RequestSignalOption(backoffController.signal),
-                ]),
+                postJsonRequest(
+                    '/api/RetryBackoff',
+                    undefined,
+                    [new RequestSignalOption(backoffController.signal)],
+                    'retry-key-1234567890',
+                ),
                 createPingPayloadFromDiscriminatorValue,
                 undefined,
             ),

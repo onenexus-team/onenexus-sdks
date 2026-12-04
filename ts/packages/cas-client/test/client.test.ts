@@ -265,7 +265,7 @@ describe('CasClient', () => {
             expect(randomUUID).toHaveBeenCalledTimes(1);
         });
 
-        it('routes AssumeS3Role with one token and reuses it across non-auth retries', async () => {
+        it('routes AssumeS3Role with one pinned token and does not retry unkeyed 503', async () => {
             vi.spyOn(Math, 'random').mockReturnValue(0);
             const regionalAccessToken = unsignedAccessToken(REGIONAL_AUTH_URL);
             const globalAccessToken = unsignedAccessToken(GLOBAL_AUTH_URL);
@@ -290,7 +290,7 @@ describe('CasClient', () => {
                 http.post(`${REGIONAL_AUTH_URL}/api/AssumeS3Role`, ({ request }) => {
                     observedAuthorization.push(request.headers.get('authorization') ?? '');
                     requestCount += 1;
-                    if (requestCount < 3) {
+                    if (requestCount === 1) {
                         return HttpResponse.json({ code: 'unavailable' }, { status: 503 });
                     }
                     return HttpResponse.json({
@@ -307,16 +307,13 @@ describe('CasClient', () => {
                 credentials,
                 sdk: new OneNexusSdk({ maxRetries: 2, maxRetryDelayMs: 0 }),
             });
-            const result = await cas.assumeS3Role({ roleName: 'S3ObjectFullAccess' });
+            await expect(
+                cas.assumeS3Role({ roleName: 'S3ObjectFullAccess' }),
+            ).rejects.toMatchObject({ status: 503 });
 
-            expect(result.accessKeyId).toBe('AKIAEXAMPLE');
-            expect(result.expiration).toEqual(new Date('2030-01-01T00:00:00Z'));
             expect(resolve).toHaveBeenCalledOnce();
-            expect(observedAuthorization).toEqual([
-                `Bearer ${regionalAccessToken}`,
-                `Bearer ${regionalAccessToken}`,
-                `Bearer ${regionalAccessToken}`,
-            ]);
+            expect(requestCount).toBe(1);
+            expect(observedAuthorization).toEqual([`Bearer ${regionalAccessToken}`]);
         });
 
         it('does not retry a routed AssumeS3Role request on 401', async () => {

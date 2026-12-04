@@ -12,6 +12,16 @@ import {
 import { IDEMPOTENCY_KEY_PATTERN } from './internal.js';
 import { OneNexusSdk } from './sdk.js';
 
+const MOVED_TO_SDK_OPTIONS = [
+    'fetch',
+    'retry',
+    'timeoutMs',
+    'maxRetries',
+    'maxRetryDelayMs',
+    'context',
+    'middlewares',
+] as const;
+
 /** Construction options shared by OneNexus service clients. */
 export interface ServiceClientOptions {
     /** Source of the `Authorization` token for every request. */
@@ -69,6 +79,15 @@ export abstract class ClientBase {
     protected readonly adapter: FetchRequestAdapter;
 
     protected constructor(options: ServiceClientOptions, service: ServiceDescriptor) {
+        const optionRecord = options as unknown as Record<string, unknown>;
+        const movedOptions = MOVED_TO_SDK_OPTIONS.filter((key) => optionRecord[key] !== undefined);
+        if (movedOptions.length > 0) {
+            throw new TypeError(
+                `Service client option(s) ${movedOptions.map((key) => `'${key}'`).join(', ')} moved to OneNexusSdk. ` +
+                    'Configure them on `new OneNexusSdk({ ... })` and pass `{ sdk }` to the client.',
+            );
+        }
+
         const sdk = options.sdk ?? new OneNexusSdk();
         this.baseUrl = sdk.resolveEndpoint(service.name, {
             explicit: options.baseUrl,

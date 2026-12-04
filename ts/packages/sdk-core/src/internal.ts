@@ -9,6 +9,32 @@ import type { Clock } from './credentials/credentials.js';
 /** Format accepted by `X-Nx1-Idempotency-Key` headers (16–128 ASCII chars). */
 export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_.-]{16,128}$/;
 
+/**
+ * Accept an absolute `https` URL (or `http` on a loopback host) without
+ * credentials or fragment. Returns the input unchanged.
+ */
+export function validateEndpoint(value: string, name: string): string {
+    let url: URL;
+    try {
+        url = new URL(value);
+    } catch {
+        throw new TypeError(`${name} must be an absolute URL.`);
+    }
+    const loopback =
+        url.hostname === 'localhost' ||
+        url.hostname === '[::1]' ||
+        /^127(?:\.\d{1,3}){3}$/.test(url.hostname);
+    if (
+        !(url.protocol === 'https:' || (url.protocol === 'http:' && loopback)) ||
+        url.username !== '' ||
+        url.password !== '' ||
+        url.hash !== ''
+    ) {
+        throw new TypeError(`${name} must be an absolute HTTPS URL or a loopback HTTP URL.`);
+    }
+    return value;
+}
+
 /** The error an aborted signal should surface: its reason, or a standard `AbortError`. */
 export function abortReason(signal: AbortSignal): Error {
     const reason: unknown = signal.reason;

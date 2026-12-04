@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -18,6 +20,7 @@ from onenexus_sdk_core import (
     RetryConfig,
     TokenGrantCredentials,
     UnauthenticatedError,
+    UnavailableError,
 )
 
 from onenexus_cas_client import (
@@ -63,30 +66,53 @@ async def _cas(
     *,
     endpoint: str = "https://auth.onenexus.test",
     credentials: Credentials | None = None,
+    request_timeout: float | None = 30.0,
 ) -> AsyncIterator[CasClient]:
     async with OneNexusSdk(
         endpoints={"cas": endpoint},
         retry=RetryConfig(limit=2, base_delay=timedelta(0)),
+        timeout=request_timeout,
         transport=httpx.MockTransport(handler),
     ) as sdk:
         async with CasClient(sdk=sdk, credentials=credentials or _creds()) as cas:
             yield cas
 
 
-async def test_cas_client_raises_platform_error_and_retries_503() -> None:
-    attempts = 0
+async def test_cas_client_raises_platform_error_and_retries_only_replayable_503() -> None:
+    create_attempts = 0
+    list_attempts = 0
 
     def handle(request: httpx.Request) -> httpx.Response:
-        nonlocal attempts
-        attempts += 1
-        if request.url.path == "/api/ListUsers" and attempts == 1:
+        nonlocal create_attempts, list_attempts
+        if request.url.path == "/api/CreateUser":
+            create_attempts += 1
+            if create_attempts == 1:
+                return httpx.Response(
+                    503,
+                    json={"code": "unavailable", "detail": "try again"},
+                    headers={"content-type": "application/problem+json"},
+                )
             return httpx.Response(
-                503,
-                json={"code": "unavailable", "detail": "try again"},
-                headers={"content-type": "application/problem+json"},
+                200,
+                json={
+                    "user": {
+                        "userId": "0193fabc-1234-7def-abcd-1234567890ab",
+                        "userUri": "onenexus:user/0193fabc-1234-7def-abcd-1234567890ab",
+                        "tenantId": "0193fabc-1234-7def-abcd-1234567890ac",
+                        "email": "a@b.c",
+                        "displayName": "A B",
+                        "emailConfirmed": False,
+                        "createdAt": "2026-05-13T10:00:00Z",
+                    }
+                },
             )
         if request.url.path == "/api/ListUsers":
-            return httpx.Response(200, json={"items": []})
+            list_attempts += 1
+            return httpx.Response(
+                503,
+                json={"code": "unavailable", "detail": "down"},
+                headers={"content-type": "application/problem+json"},
+            )
         return httpx.Response(
             404,
             json={"code": "not_found", "detail": "missing user", "requestId": "req-9"},
@@ -94,8 +120,12 @@ async def test_cas_client_raises_platform_error_and_retries_503() -> None:
         )
 
     async with _cas(handle) as cas:
-        assert (await cas.list_users()).items == []
-        assert attempts == 2
+        await cas.create_user(CreateUserRequest(email="a@b.c", display_name="A B"))
+        assert create_attempts == 2
+
+        with pytest.raises(UnavailableError):
+            await cas.list_users()
+        assert list_attempts == 1
 
         with pytest.raises(NotFoundError) as exc_info:
             await cas.list_roles()
@@ -155,7 +185,7 @@ async def test_caller_supplied_idempotency_key_and_validation() -> None:
         assert keys == ["caller-key-1234567890", "caller-key-1234567890"]
 
 
-async def test_assume_s3_role_retries_503_with_pinned_token_and_never_retries_401() -> None:
+async def test_assume_s3_role_reuses_pinned_token_and_never_retries_503_or_401() -> None:
     regional_token = _unsigned_jwt({"iss": "https://auth.ric1.onenexus.test"})
     other_token = _unsigned_jwt({"iss": "https://auth.onenexus.test"})
     creds = CountingCredentials(
@@ -164,10 +194,10 @@ async def test_assume_s3_role_retries_503_with_pinned_token_and_never_retries_40
     )
     requests: list[tuple[str, str | None]] = []
 
-    def handle_503_then_200(request: httpx.Request) -> httpx.Response:
+    def handle_connect_error_then_200(request: httpx.Request) -> httpx.Response:
         requests.append((str(request.url), request.headers.get("authorization")))
         if len(requests) == 1:
-            return httpx.Response(503, json={"code": "unavailable"})
+            raise httpx.ConnectError("connection refused", request=request)
         return httpx.Response(
             200,
             json={
@@ -178,7 +208,7 @@ async def test_assume_s3_role_retries_503_with_pinned_token_and_never_retries_40
             },
         )
 
-    async with _cas(handle_503_then_200, credentials=creds) as cas:
+    async with _cas(handle_connect_error_then_200, credentials=creds) as cas:
         result = await cas.assume_s3_role(AssumeS3RoleRequest(role_name="reader"))
         assert result.access_key_id == "AKIA"
 
@@ -188,23 +218,45 @@ async def test_assume_s3_role_retries_503_with_pinned_token_and_never_retries_40
         ("https://auth.ric1.onenexus.test/api/AssumeS3Role", f"Bearer {regional_token}"),
     ]
 
-    creds_401 = CountingCredentials(
-        AccessToken(regional_token, datetime(2030, 1, 1, tzinfo=UTC)),
-        AccessToken(other_token, datetime(2030, 1, 1, tzinfo=UTC)),
-    )
-    calls_401 = 0
+    for status, expected_exc in ((503, UnavailableError), (401, UnauthenticatedError)):
+        per_status_creds = CountingCredentials(
+            AccessToken(regional_token, datetime(2030, 1, 1, tzinfo=UTC)),
+            AccessToken(other_token, datetime(2030, 1, 1, tzinfo=UTC)),
+        )
+        calls = 0
 
-    def handle_401(_request: httpx.Request) -> httpx.Response:
-        nonlocal calls_401
-        calls_401 += 1
-        return httpx.Response(401, json={"code": "unauthenticated"})
+        def handle_error(_request: httpx.Request, code: int = status) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            error_code = "unavailable" if code == 503 else "unauthenticated"
+            return httpx.Response(code, json={"code": error_code})
 
-    async with _cas(handle_401, credentials=creds_401) as cas:
-        with pytest.raises(UnauthenticatedError):
+        async with _cas(handle_error, credentials=per_status_creds) as cas:
+            with pytest.raises(expected_exc):
+                await cas.assume_s3_role(AssumeS3RoleRequest(role_name="reader"))
+
+        assert calls == 1
+        assert per_status_creds.resolve_calls == 1
+
+
+async def test_assume_s3_role_timeout_bounds_credential_resolution() -> None:
+    class SlowCredentials:
+        async def resolve(self, context: ClientContext) -> AccessToken:
+            await asyncio.sleep(0.5)
+            return AccessToken("at-late", datetime(2030, 1, 1, tzinfo=UTC))
+
+        def resolve_sync(self, context: ClientContext) -> AccessToken:
+            raise NotImplementedError
+
+    started = time.monotonic()
+    async with _cas(
+        lambda _r: httpx.Response(200),
+        credentials=SlowCredentials(),
+        request_timeout=0.05,
+    ) as cas:
+        with pytest.raises(TimeoutError):
             await cas.assume_s3_role(AssumeS3RoleRequest(role_name="reader"))
-
-    assert calls_401 == 1
-    assert creds_401.resolve_calls == 1
+    assert time.monotonic() - started < 0.4
 
 
 async def test_list_all_users_pages_without_mutating_request_and_detects_repeated_cursor() -> None:

@@ -8,6 +8,7 @@ import pytest
 
 from helpers import ClockCutoffCredentials, StaticCredentials
 from onenexus_sdk_core import (
+    IDEMPOTENCY_KEY_HEADER,
     AlreadyExistsError,
     AuthenticationError,
     ClientBase,
@@ -99,7 +100,7 @@ async def test_401_retry_advances_clock_then_succeeds() -> None:
     assert creds.resolve_calls == 2
 
 
-async def test_retry_limit_is_honored() -> None:
+async def test_retry_limit_is_honored_only_for_replayable_requests() -> None:
     api = MockApi()
     for _ in range(3):
         api.queue(
@@ -112,9 +113,40 @@ async def test_retry_limit_is_honored() -> None:
 
     async with _client(api, StaticCredentials()) as client:
         with pytest.raises(PlatformError):
-            await client.request("POST", "/api/Op", json={})
+            await client.request(
+                "POST",
+                "/api/Op",
+                json={},
+                headers={IDEMPOTENCY_KEY_HEADER: "key-1234567890abcdef"},
+            )
 
     assert len(api.requests) == 3  # original + 2 retries
+
+    unkeyed_api = MockApi()
+    unkeyed_api.queue(
+        httpx.Response(
+            503,
+            json={"code": "unavailable"},
+            headers={"content-type": "application/problem+json"},
+        )
+    )
+    async with _client(unkeyed_api, StaticCredentials()) as client:
+        with pytest.raises(PlatformError):
+            await client.request("POST", "/api/Op", json={})
+
+    assert len(unkeyed_api.requests) == 1  # unkeyed POST is not replayable
+
+
+async def test_redirect_response_raises_platform_error() -> None:
+    api = MockApi()
+    api.queue(httpx.Response(302, headers={"location": "https://other.test/login"}))
+
+    async with _client(api, StaticCredentials()) as client:
+        with pytest.raises(PlatformError) as exc_info:
+            await client.request("GET", "/api/Op")
+
+    assert exc_info.value.status == 302
+    assert len(api.requests) == 1
 
 
 async def test_fail_fast_on_stale_credentials() -> None:

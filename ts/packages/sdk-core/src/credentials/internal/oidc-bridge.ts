@@ -7,6 +7,7 @@
  */
 
 import {
+    allowInsecureRequests,
     type ClientAuth,
     Configuration,
     customFetch,
@@ -16,11 +17,20 @@ import {
 } from 'openid-client';
 
 import type { PlatformFetch } from '../../http/options.js';
-import { abortReason, combineSignals, observeServerDate, raceAbort } from '../../internal.js';
+import {
+    abortReason,
+    combineSignals,
+    observeServerDate,
+    raceAbort,
+    validateEndpoint,
+} from '../../internal.js';
 import type { AccessToken, ClientContext, Clock } from '../credentials.js';
 
 /** Fallback lifetime when the server omits `expires_in` (RFC 6749 §5.1 leaves it optional). */
 const DEFAULT_LIFETIME_SECONDS = 3_600;
+
+/** Optional token-response fields that callers may clear via explicit JSON `null`. */
+const CLEARABLE_NULL_FIELDS = ['refresh_token', 'id_token', 'scope'] as const;
 
 /** OAuth error codes meaning the credential itself was rejected; retrying cannot help. */
 const REJECTED_GRANT_ERRORS: ReadonlySet<string> = new Set([
@@ -158,6 +168,71 @@ export function oidcFetch(
     };
 }
 
+/**
+ * Execute an `openid-client` token grant while capturing the original JSON
+ * payload so {@link toTokenGrant} validates the server's raw values.
+ *
+ * `openid-client` rejects explicit `null` for optional fields like
+ * `refresh_token` and silently coerces string `expires_in` values into numbers.
+ * Stripping clearable `null` fields only from the cloned response handed to
+ * `openid-client` keeps its HTTP/OAuth protocol checks intact while allowing
+ * `toTokenGrant` to enforce strict types and `null` clearing on the raw body.
+ */
+export async function runTokenGrant(
+    configuration: Configuration,
+    baseFetch: ReturnType<typeof oidcFetch>,
+    execute: () => Promise<object>,
+): Promise<object> {
+    let rawBody: object | undefined;
+    configuration[customFetch] = async (url, init) => {
+        const response = await baseFetch(url, init);
+        if (!response.ok) return response;
+
+        const text = await response.text();
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(text);
+        } catch {
+            return cloneResponse(response, text);
+        }
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return cloneResponse(response, text);
+        }
+
+        rawBody = parsed;
+        const record = parsed as Record<string, unknown>;
+        const hasClearableNull = CLEARABLE_NULL_FIELDS.some(
+            (field) => Object.hasOwn(record, field) && record[field] === null,
+        );
+        if (!hasClearableNull) {
+            return cloneResponse(response, text);
+        }
+
+        const sanitized: Record<string, unknown> = { ...record };
+        for (const field of CLEARABLE_NULL_FIELDS) {
+            if (sanitized[field] === null) delete sanitized[field];
+        }
+        const headers = new Headers(response.headers);
+        headers.delete('content-length');
+        return new Response(JSON.stringify(sanitized), {
+            status: response.status,
+            statusText: response.statusText,
+            headers,
+        });
+    };
+
+    const validated = await execute();
+    return rawBody ?? validated;
+}
+
+function cloneResponse(response: Response, bodyText: string): Response {
+    return new Response(bodyText, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+    });
+}
+
 /** Build an `openid-client` Configuration from pre-resolved metadata or OIDC discovery. */
 export async function buildOidcConfiguration(options: {
     readonly serverMetadata?: ServerMetadata | undefined;
@@ -171,22 +246,43 @@ export async function buildOidcConfiguration(options: {
         ? Math.max(1, Math.ceil(options.timeoutMs / 1_000))
         : undefined;
     if (options.serverMetadata) {
+        const issuerUrl = new URL(validateEndpoint(options.serverMetadata.issuer, 'issuer'));
+        const tokenEndpoint = options.serverMetadata.token_endpoint;
+        const tokenUrl =
+            tokenEndpoint !== undefined
+                ? new URL(validateEndpoint(tokenEndpoint, 'token_endpoint'))
+                : undefined;
         const configuration = new Configuration(
             options.serverMetadata,
             options.clientId,
             undefined,
             options.clientAuth,
         );
+        if (issuerUrl.protocol === 'http:' || tokenUrl?.protocol === 'http:') {
+            allowInsecureRequests(configuration);
+        }
         if (timeout !== undefined) configuration.timeout = timeout;
         return configuration;
     }
-    return discovery(
-        new URL(options.resolveIssuer()),
+
+    const issuerUrl = new URL(options.resolveIssuer());
+    const allowLoopbackHttp = issuerUrl.protocol === 'http:';
+    const configuration = await discovery(
+        issuerUrl,
         options.clientId,
         undefined,
         options.clientAuth,
-        { [customFetch]: options.fetch, ...(timeout !== undefined && { timeout }) },
+        {
+            [customFetch]: options.fetch,
+            ...(timeout !== undefined && { timeout }),
+            ...(allowLoopbackHttp && { execute: [allowInsecureRequests] }),
+        },
     );
+    const discoveredTokenEndpoint = configuration.serverMetadata().token_endpoint;
+    if (typeof discoveredTokenEndpoint === 'string') {
+        validateEndpoint(discoveredTokenEndpoint, 'token_endpoint');
+    }
+    return configuration;
 }
 
 /**

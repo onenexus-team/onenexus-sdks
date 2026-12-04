@@ -1,6 +1,5 @@
 import {
     type Configuration,
-    customFetch,
     None,
     refreshTokenGrant,
     type ServerMetadata,
@@ -17,6 +16,7 @@ import {
     oidcFetch,
     type OidcTokenGrant,
     RetryableLazy,
+    runTokenGrant,
     toTokenGrant,
     TokenCache,
 } from './internal/oidc-bridge.js';
@@ -125,8 +125,9 @@ export class TokenGrantCredentials implements Credentials {
                     fetch,
                 }),
             );
-            configuration[customFetch] = fetch;
-            const response = await refreshTokenGrant(configuration, refreshToken);
+            const response = await runTokenGrant(configuration, fetch, () =>
+                refreshTokenGrant(configuration, refreshToken),
+            );
             const grant = toTokenGrant(response, context.clock, this.metadata);
             this.metadata = {
                 refreshToken: grant.refreshToken,

@@ -28,6 +28,7 @@ class PlatformError(Exception):
         problem_type: str | None = None,
         title: str | None = None,
         instance: str | None = None,
+        retry_after: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status = status
@@ -38,6 +39,7 @@ class PlatformError(Exception):
         self.problem_type = problem_type
         self.title = title
         self.instance = instance
+        self.retry_after = retry_after
 
 
 class InvalidArgumentError(PlatformError):
@@ -114,6 +116,7 @@ def parse_platform_error(response: httpx.Response) -> PlatformError:
     title = _opt_str(body.get("title"))
     problem_type = _opt_str(body.get("type"))
     instance = _opt_str(body.get("instance"))
+    retry_after = response.headers.get("retry-after")
 
     error_cls = _CODE_MAP.get((code or "").lower()) or _STATUS_MAP.get(status)
     if error_cls is None:
@@ -131,6 +134,7 @@ def parse_platform_error(response: httpx.Response) -> PlatformError:
         problem_type=problem_type,
         title=title,
         instance=instance,
+        retry_after=retry_after,
     )
 
 

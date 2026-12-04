@@ -3,13 +3,19 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import httpx
 import pytest
 from kiota_abstractions.api_error import APIError
-from onenexus_cas_client import AssumeS3RoleResponse
-from onenexus_sdk_core import ForbiddenError, UnavailableError
+from onenexus_cas_client import AssumeS3RoleResponse, CasClient as RealCasClient
+from onenexus_sdk_core import (
+    ForbiddenError,
+    RetryConfig,
+    UnavailableError,
+)
 
 import nexusai._internal.cas_storage as cas_storage
 from nexusai import OneNexusClient, RetryPolicy
+from nexusai.cas import create_cas_client_with_credentials, credentials_from_token
 
 
 class CasClient:
@@ -122,7 +128,85 @@ def test_onenexus_client_threads_shared_context_into_cas_client_factory() -> Non
         client._credentials,
         base_url="https://auth.example.test",
         context=client._context,
+        retry=RetryConfig(limit=0),
     )
+
+
+def test_runtime_credential_with_real_cas_client_honors_attempt_limit_and_retry_after(
+    monkeypatch,
+) -> None:
+    delays: list[float] = []
+
+    async def record_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr(cas_storage.asyncio, "sleep", record_sleep)
+
+    calls = 0
+
+    def handle_connect_errors(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        raise httpx.ConnectError("refused", request=request)
+
+    def make_client(handler) -> RealCasClient:
+        return create_cas_client_with_credentials(
+            credentials_from_token("opaque-token"),
+            base_url="https://auth.example.test",
+            http_client=httpx.AsyncClient(
+                base_url="https://auth.example.test",
+                transport=httpx.MockTransport(handler),
+            ),
+            retry=RetryConfig(limit=0),
+        )
+
+    with pytest.raises(httpx.ConnectError):
+        cas_storage.create_runtime_s3_credential(
+            cas_client_factory=lambda: make_client(handle_connect_errors),
+            role_name="S3ObjectFullAccess",
+            endpoint_url="https://s3.example.test",
+            bucket="bucket",
+            prefix="prefix",
+            retry_policy=RetryPolicy(max_attempts=3, base_delay_seconds=0),
+        )
+    assert calls == 3
+
+    delays.clear()
+    rate_limit_calls = 0
+
+    def handle_429(_request: httpx.Request) -> httpx.Response:
+        nonlocal rate_limit_calls
+        rate_limit_calls += 1
+        if rate_limit_calls == 1:
+            return httpx.Response(
+                429,
+                json={"code": "resource_exhausted", "detail": "slow down"},
+                headers={
+                    "content-type": "application/problem+json",
+                    "Retry-After": "2",
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "accessKeyId": "AKIA",
+                "secretAccessKey": "secret",
+                "sessionToken": "session",
+                "expiration": "2030-01-01T00:00:00Z",
+            },
+        )
+
+    credential = cas_storage.create_runtime_s3_credential(
+        cas_client_factory=lambda: make_client(handle_429),
+        role_name="S3ObjectFullAccess",
+        endpoint_url="https://s3.example.test",
+        bucket="bucket",
+        prefix="prefix",
+        retry_policy=RetryPolicy(max_attempts=3, base_delay_seconds=0, max_delay_seconds=5),
+    )
+    assert credential["access_key"] == "AKIA"
+    assert rate_limit_calls == 2
+    assert delays == [2.0]
 
 
 @pytest.mark.parametrize(

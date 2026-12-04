@@ -364,4 +364,119 @@ describe('OIDC discovery recovery, OAuth 400 fail-fast, and Date skew correction
         await expect(wiCreds.resolve(ctx)).rejects.toThrow(/HTTPS URL/);
         expect(discoveryCalls).toBe(2);
     });
+
+    it('validates raw refreshTokenGrant payloads: clears explicit null refresh_token and rejects string expires_in', async () => {
+        const context = makeContext();
+
+        // Explicit null clears prior refreshToken, idToken, and scopes.
+        const clearSdk = new OneNexusSdk({
+            context,
+            fetch: () =>
+                Promise.resolve(
+                    Response.json({
+                        access_token: 'at-refreshed',
+                        token_type: 'Bearer',
+                        expires_in: 300,
+                        refresh_token: null,
+                        id_token: null,
+                        scope: null,
+                    }),
+                ),
+        });
+        const clearingCreds = clearSdk.createTokenGrantCredentials({
+            clientId: 'client-1',
+            refreshToken: 'rt-old',
+            idToken: 'id-old',
+            scopes: ['openid'],
+            serverMetadata: {
+                issuer: 'https://auth.acme.test',
+                token_endpoint: 'https://auth.acme.test/oauth/token',
+            },
+            token: { accessToken: 'expired', tokenType: 'Bearer', expiresAt: new Date(0) },
+        });
+        const refreshed = await clearingCreds.resolve(context);
+        expect(refreshed.accessToken).toBe('at-refreshed');
+        expect(clearingCreds.snapshot().refreshToken).toBeUndefined();
+        expect(clearingCreds.idToken).toBeUndefined();
+        expect(clearingCreds.scopes).toEqual([]);
+
+        // String expires_in must be rejected instead of silently coerced by openid-client.
+        const coercedSdk = new OneNexusSdk({
+            context,
+            fetch: () =>
+                Promise.resolve(
+                    Response.json({
+                        access_token: 'at-coerced',
+                        token_type: 'Bearer',
+                        expires_in: '300',
+                    }),
+                ),
+        });
+        const strictCreds = coercedSdk.createTokenGrantCredentials({
+            clientId: 'client-1',
+            refreshToken: 'rt-1',
+            serverMetadata: {
+                issuer: 'https://auth.acme.test',
+                token_endpoint: 'https://auth.acme.test/oauth/token',
+            },
+            token: { accessToken: 'expired', tokenType: 'Bearer', expiresAt: new Date(0) },
+        });
+        await expect(strictCreds.resolve(context)).rejects.toThrow(/expires_in/);
+    });
+
+    it('supports loopback HTTP issuers in OIDC discovery while still rejecting non-loopback HTTP token endpoints', async () => {
+        const context = makeContext();
+        const loopbackIssuer = 'http://127.0.0.1:18080';
+
+        const loopbackSdk = new OneNexusSdk({
+            context,
+            fetch: (url) => {
+                if (url === `${loopbackIssuer}/.well-known/openid-configuration`) {
+                    return Promise.resolve(
+                        Response.json({
+                            issuer: loopbackIssuer,
+                            token_endpoint: `${loopbackIssuer}/oauth/token`,
+                        }),
+                    );
+                }
+                if (url === `${loopbackIssuer}/oauth/token`) {
+                    return Promise.resolve(
+                        Response.json({
+                            access_token: 'at-loopback',
+                            token_type: 'Bearer',
+                            expires_in: 300,
+                        }),
+                    );
+                }
+                return Promise.resolve(new Response('not found', { status: 404 }));
+            },
+        });
+        const loopbackCreds = loopbackSdk.createTokenGrantCredentials({
+            issuer: loopbackIssuer,
+            clientId: 'local-client',
+            refreshToken: 'rt-local',
+            token: { accessToken: 'expired', tokenType: 'Bearer', expiresAt: new Date(0) },
+        });
+        const tok = await loopbackCreds.resolve(context);
+        expect(tok.accessToken).toBe('at-loopback');
+
+        // Non-loopback HTTP token_endpoint advertised by a loopback issuer must be rejected.
+        const badEndpointSdk = new OneNexusSdk({
+            context,
+            fetch: () =>
+                Promise.resolve(
+                    Response.json({
+                        issuer: loopbackIssuer,
+                        token_endpoint: 'http://evil.acme.test/oauth/token',
+                    }),
+                ),
+        });
+        const badCreds = badEndpointSdk.createTokenGrantCredentials({
+            issuer: loopbackIssuer,
+            clientId: 'local-client',
+            refreshToken: 'rt-local',
+            token: { accessToken: 'expired', tokenType: 'Bearer', expiresAt: new Date(0) },
+        });
+        await expect(badCreds.resolve(context)).rejects.toThrow(/HTTPS URL/);
+    });
 });

@@ -610,3 +610,166 @@ def test_parse_platform_error_handles_502_504_case_insensitive_code_and_html() -
     assert problem.instance == "/api/CreateUser"
     assert problem.request_id == "req-42"
     assert problem.field_errors == {"email": ["invalid"], "name": ["required"]}
+
+
+async def test_kiota_adapter_pinned_token_overrides_defaults_and_keeps_extensions() -> None:
+    from kiota_abstractions.method import Method
+    from kiota_abstractions.request_information import RequestInformation
+    from kiota_abstractions.request_option import RequestOption
+    from opentelemetry import trace
+
+    from onenexus_sdk_core import PinnedTokenOption, create_kiota_request_adapter
+
+    class MarkerOption(RequestOption):
+        @staticmethod
+        def get_key() -> str:
+            return "test.marker"
+
+    observed: list[tuple[str | None, dict[str, object]]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        observed.append((request.headers.get("authorization"), dict(request.extensions)))
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(
+        base_url="https://api.test",
+        headers={"authorization": "Bearer default-shared"},
+        transport=httpx.MockTransport(handle),
+    ) as shared_http:
+        adapter = create_kiota_request_adapter(
+            base_url="https://api.test",
+            credentials=StaticCredentials("at-resolved"),
+            http_client=shared_http,
+            retry=RetryConfig(limit=0),
+        )
+        tracer = trace.get_tracer(__name__)
+
+        # 1. Normal call overrides shared client default Authorization and keeps request_options.
+        req1 = RequestInformation(Method.GET, "https://api.test/ping")
+        marker = MarkerOption()
+        req1.add_request_options([marker])
+        with tracer.start_as_current_span("t1") as span:
+            await adapter.get_http_response_message(req1, span)
+
+        # 2. PinnedTokenOption always wins over client defaults and explicit headers.
+        req2 = RequestInformation(Method.POST, "https://api.test/routed")
+        req2.headers.try_add("Authorization", "Bearer stale-explicit")
+        pinned = PinnedTokenOption(AccessToken("at-pinned", datetime(2030, 1, 1, tzinfo=UTC)))
+        req2.add_request_options([pinned])
+        with tracer.start_as_current_span("t2") as span:
+            await adapter.get_http_response_message(req2, span)
+
+        # 3. Explicit RequestInformation Authorization is preserved when not pinned.
+        req3 = RequestInformation(Method.GET, "https://api.test/explicit")
+        req3.headers.try_add("Authorization", "Bearer caller-explicit")
+        with tracer.start_as_current_span("t3") as span:
+            await adapter.get_http_response_message(req3, span)
+
+    assert [auth for auth, _ in observed] == [
+        "Bearer at-resolved",
+        "Bearer at-pinned",
+        "Bearer caller-explicit",
+    ]
+    assert "kiota_request_options" in observed[0][1]
+    assert observed[0][1]["kiota_request_options"]["test.marker"] is marker  # type: ignore[index]
+
+
+async def test_discovered_token_endpoint_preserves_trailing_slash_and_query() -> None:
+    from onenexus_sdk_core.credentials._oidc import ServerMetadata
+
+    for token_endpoint in (
+        "https://auth.example/oauth/token/",
+        "https://auth.example/oauth/token?tenant=acme/",
+    ):
+        meta = ServerMetadata.from_document(
+            {"issuer": "https://auth.example/", "token_endpoint": token_endpoint},
+            expected_issuer="https://auth.example",
+        )
+        assert meta.token_endpoint == token_endpoint
+
+
+async def test_token_cache_works_with_eager_task_factory() -> None:
+    from onenexus_sdk_core.credentials._oidc import TokenCache
+
+    loop = asyncio.get_running_loop()
+    previous = loop.get_task_factory()
+    loop.set_task_factory(asyncio.eager_task_factory)
+    try:
+        cache = TokenCache()
+        clock = SystemClock()
+        calls = 0
+
+        async def refresh() -> tuple[AccessToken, timedelta]:
+            nonlocal calls
+            calls += 1
+            await asyncio.sleep(0.01)
+            token = AccessToken("at-eager", clock.server_now() + timedelta(hours=1))
+            return token, timedelta(hours=1)
+
+        first, second = await asyncio.gather(
+            cache.get_or_refresh(clock, timedelta(seconds=30), refresh),
+            cache.get_or_refresh(clock, timedelta(seconds=30), refresh),
+        )
+        assert first.access_token == "at-eager"
+        assert second.access_token == "at-eager"
+        assert calls == 1
+    finally:
+        loop.set_task_factory(previous)
+
+
+async def test_resolve_sync_on_active_refresh_loop_raises_without_deadlock() -> None:
+    from onenexus_sdk_core.credentials._oidc import TokenCache
+
+    cache = TokenCache()
+    clock = SystemClock()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_async_refresh() -> tuple[AccessToken, timedelta]:
+        started.set()
+        await release.wait()
+        return AccessToken("at-async", clock.server_now() + timedelta(hours=1)), timedelta(hours=1)
+
+    task = asyncio.create_task(
+        cache.get_or_refresh(clock, timedelta(seconds=30), slow_async_refresh)
+    )
+    await started.wait()
+
+    with pytest.raises(RuntimeError, match="resolve_sync"):
+        cache.get_or_refresh_sync(
+            clock,
+            timedelta(seconds=30),
+            lambda: (
+                AccessToken("at-sync", clock.server_now() + timedelta(hours=1)),
+                timedelta(hours=1),
+            ),
+        )
+
+    release.set()
+    token = await task
+    assert token.access_token == "at-async"
+
+
+async def test_shared_oidc_refresh_is_bounded_by_sdk_timeout() -> None:
+    from onenexus_sdk_core import OneNexusSdk
+
+    class HangingTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            await asyncio.sleep(0.5)
+            return httpx.Response(200, json={"access_token": "late", "expires_in": 3600})
+
+    async with httpx.AsyncClient(transport=HangingTransport(), timeout=None) as custom_http:
+        async with OneNexusSdk(
+            endpoints={"cas": "https://auth.slow.test"},
+            http_client=custom_http,
+            timeout=0.05,
+        ) as sdk:
+            creds = sdk.create_token_grant_credentials(
+                token=_STALE,
+                refresh_token="rt-1",
+                client_id="client-1",
+            )
+            started = time.monotonic()
+            with pytest.raises(TimeoutError):
+                await creds.resolve(sdk.create_client_context())
+            assert time.monotonic() - started < 0.4
