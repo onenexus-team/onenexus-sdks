@@ -4,11 +4,19 @@ import base64
 import datetime
 import json
 import urllib.parse
+from email.utils import format_datetime
 
 import httpx
 import pytest
 from onenexus_cas_client import AssumeS3RoleResponse
-from onenexus_sdk_core import AccessToken, ClientContext, PrivateKeyJwtCredentials
+from onenexus_sdk_core import (
+    AccessToken,
+    ClientContext,
+    OneNexusSdk,
+    PrivateKeyJwtCredentials,
+    SystemClock,
+    UnavailableError,
+)
 
 from onenexus_boto3.credentials import (
     OneNexusBoto3Bridge,
@@ -112,6 +120,10 @@ def test_refresh_uses_sync_credentials_and_sync_assume_s3_role() -> None:
         s3_endpoint_url="https://s3.test.invalid",
         transport=httpx.MockTransport(handle),
     )
+
+    # Construction performs no blocking I/O.
+    assert credentials.resolve_sync_calls == 0
+    assert requests == []
 
     metadata = bridge_credentials.refreshable_credentials.get_frozen_credentials()
 
@@ -255,6 +267,39 @@ def test_create_s3_client_uses_credentials_endpoint_and_region() -> None:
 
     assert s3.meta.endpoint_url == "https://s3.test.invalid"
     assert s3.meta.region_name == "us-test-1"
+    # Still lazy until an actual S3 call signs a request.
+    assert credentials.resolve_sync_calls == 0
+
+
+def test_bridge_uses_finite_default_timeout_observes_date_and_accepts_sdk() -> None:
+    local_now = datetime.datetime(2026, 6, 1, 12, 0, 0, tzinfo=datetime.UTC)
+    server_now = datetime.datetime(2026, 6, 1, 12, 5, 0, tzinfo=datetime.UTC)
+    clock = SystemClock(now=lambda: local_now)
+
+    def handle_error(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503,
+            json={"code": "unavailable", "detail": "maintenance"},
+            headers={"Date": format_datetime(server_now, usegmt=True)},
+        )
+
+    sdk = OneNexusSdk(endpoints={"cas": "https://auth.sdk.invalid"}, clock=clock)
+    bridge = WorkloadIdentityS3Credentials(
+        sdk=sdk,
+        role_name="S3ObjectFullAccess",
+        credentials=SyncStaticCredentials(),
+        s3_endpoint_url="https://s3.sdk.invalid",
+        transport=httpx.MockTransport(handle_error),
+    )
+
+    assert isinstance(bridge._timeout, httpx.Timeout)
+    assert bridge._timeout.read == 30.0
+    assert bridge._timeout.connect == 10.0
+
+    with pytest.raises(UnavailableError):
+        bridge.refreshable_credentials.get_frozen_credentials()
+
+    assert clock.server_now() == server_now
 
 
 def _rsa_private_key_pem() -> str:

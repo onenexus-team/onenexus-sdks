@@ -106,6 +106,7 @@ class OneNexusClient:
             return create_cas_client_with_credentials(
                 credentials,
                 base_url=self.cas_url,
+                context=self._context,
             )
 
         self.platform_catalog = PlatformCatalogClient(self._api)

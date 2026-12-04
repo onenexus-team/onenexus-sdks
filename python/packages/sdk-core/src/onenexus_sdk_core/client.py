@@ -11,7 +11,14 @@ from typing import Any
 import httpx
 
 from .credentials.model import ClientContext, Credentials, default_client_context
-from .http.transport import RetryConfig, send_authorized
+from .http.transport import (
+    DEFAULT_TIMEOUT,
+    RetryConfig,
+    default_httpx_timeout,
+    send_authorized,
+    validate_endpoint,
+)
+from .sdk import OneNexusSdk
 
 
 class ClientBase:
@@ -30,24 +37,44 @@ class ClientBase:
         *,
         base_url: str,
         credentials: Credentials,
+        sdk: OneNexusSdk | None = None,
         context: ClientContext | None = None,
         refresh_leeway: timedelta | None = None,
         retry: RetryConfig | None = None,
-        timeout: float = 30.0,
+        timeout: float | None = DEFAULT_TIMEOUT,
         http: httpx.AsyncClient | None = None,
     ) -> None:
+        self._base_url = validate_endpoint(base_url, "base_url", allow_query=False)
         self._credentials = credentials
-        ctx = context if context is not None else default_client_context()
+        if context is not None:
+            ctx = context
+        elif sdk is not None:
+            ctx = sdk.create_client_context(refresh_leeway=refresh_leeway)
+        else:
+            ctx = default_client_context()
         if refresh_leeway is not None:
             ctx = replace(ctx, refresh_leeway=refresh_leeway)
         self._context = ctx
-        self._retry = retry if retry is not None else RetryConfig()
-        self._owns_http = http is None
-        self._http = (
-            http
-            if http is not None
-            else httpx.AsyncClient(base_url=base_url, timeout=timeout)
+        self._retry = (
+            retry
+            if retry is not None
+            else (sdk.retry if sdk is not None else RetryConfig())
         )
+        self._timeout = timeout if timeout is not DEFAULT_TIMEOUT or sdk is None else sdk.timeout
+
+        if http is not None:
+            self._owns_http = False
+            self._http = http
+        elif sdk is not None:
+            self._owns_http = False
+            self._http = sdk.http_client
+        else:
+            self._owns_http = True
+            self._http = httpx.AsyncClient(
+                base_url=self._base_url,
+                timeout=default_httpx_timeout(self._timeout),
+                follow_redirects=False,
+            )
 
     async def request(
         self,
@@ -59,16 +86,22 @@ class ClientBase:
         headers: Mapping[str, str] | None = None,
     ) -> httpx.Response:
         """Send an authorized request through the platform transport."""
+        url = (
+            path
+            if path.startswith(("http://", "https://"))
+            else f"{self._base_url}/{path.lstrip('/')}"
+        )
         return await send_authorized(
             self._http,
             self._credentials,
             self._context,
             self._retry,
             method=method,
-            url=path,
+            url=url,
             json=json,
             params=params,
             headers=headers,
+            timeout=self._timeout,
         )
 
     async def aclose(self) -> None:

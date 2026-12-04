@@ -8,7 +8,10 @@ import json
 import re
 from urllib.parse import urlsplit, urlunsplit
 
-_REGION_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
+#: RFC 1035 DNS label (1..63 lowercase ASCII alphanumerics or inner hyphens).
+_REGION_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+_BASE64URL_SEGMENT = re.compile(r"^[A-Za-z0-9_-]+$")
+_MAX_JWT_PAYLOAD_BYTES = 16 * 1024
 
 
 def resolve_assume_s3_role_base_url(global_base_url: str, access_token: str) -> str:
@@ -66,9 +69,19 @@ def _jwt_claims(access_token: str) -> dict[str, object] | None:
     parts = access_token.split(".")
     if len(parts) != 3:
         return None
-    payload = parts[1] + "=" * (-len(parts[1]) % 4)
+    for part in parts:
+        if not part or _BASE64URL_SEGMENT.fullmatch(part) is None:
+            return None
+
+    encoded_payload = parts[1]
+    if len(encoded_payload) % 4 == 1 or (len(encoded_payload) * 3) // 4 > _MAX_JWT_PAYLOAD_BYTES:
+        return None
+    padded = encoded_payload + "=" * (-len(encoded_payload) % 4)
     try:
-        claims = json.loads(base64.urlsafe_b64decode(payload))
+        raw = base64.urlsafe_b64decode(padded)
+        if len(raw) > _MAX_JWT_PAYLOAD_BYTES:
+            return None
+        claims = json.loads(raw.decode("utf-8", errors="strict"))
     except (binascii.Error, json.JSONDecodeError, UnicodeDecodeError, ValueError):
         return None
     return claims if isinstance(claims, dict) else None

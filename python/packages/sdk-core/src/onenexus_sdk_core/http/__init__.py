@@ -15,9 +15,30 @@ from .errors import (
     UnavailableError,
     parse_platform_error,
 )
-from .transport import RETRYABLE_STATUS, RetryConfig, Transport, send_authorized
+from .transport import (
+    DEFAULT_CONNECT_TIMEOUT,
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_MAX_RETRY_DELAY,
+    DEFAULT_TIMEOUT,
+    IDEMPOTENCY_KEY_HEADER,
+    RETRYABLE_STATUS,
+    RetryConfig,
+    Transport,
+    default_httpx_timeout,
+    observe_server_date,
+    parse_retry_after,
+    send_authorized,
+    send_authorized_request,
+    validate_endpoint,
+    validate_idempotency_key,
+)
 
 __all__ = [
+    "DEFAULT_CONNECT_TIMEOUT",
+    "DEFAULT_MAX_RETRIES",
+    "DEFAULT_MAX_RETRY_DELAY",
+    "DEFAULT_TIMEOUT",
+    "IDEMPOTENCY_KEY_HEADER",
     "RETRYABLE_STATUS",
     "AlreadyExistsError",
     "FailedPreconditionError",
@@ -31,6 +52,12 @@ __all__ = [
     "Transport",
     "UnauthenticatedError",
     "UnavailableError",
+    "default_httpx_timeout",
+    "observe_server_date",
     "parse_platform_error",
+    "parse_retry_after",
     "send_authorized",
+    "send_authorized_request",
+    "validate_endpoint",
+    "validate_idempotency_key",
 ]

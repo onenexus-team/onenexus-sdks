@@ -10,13 +10,52 @@ timezone-aware `datetime`).
 
 ## Packages
 
-| Package             | Description                                                                                                                                     |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `onenexus-sdk-core` | Credential primitives (`AccessToken`, `Credentials`, `ClientContext`), `ClientBase`, an `httpx`-based async transport, RFC 9457 error mapping. |
-| `onenexus-cas-client` | Kiota-generated async client for the CAS Customer API, with a small facade wired to `onenexus-sdk-core` credentials. |
-| `onenexus-boto3` | boto3 credential bridge that exchanges OneNexus credentials for temporary S3 credentials through CAS. |
+| Package | Description |
+| --- | --- |
+| `onenexus-sdk-core` | `OneNexusSdk`, `ServiceCatalog`, credential primitives (`AccessToken`, `Credentials`, `ClientContext`), `ClientBase`, paging helpers (`paginate_by_cursor`, `paginate_by_page_number`), unified `httpx` + Kiota resilient transport (30s logical timeout, full-jitter retries, `Retry-After`, clock-skew observation), RFC 9457 `PlatformError` mapping. |
+| `onenexus-cas-client` | Kiota-generated async client for the CAS Customer API, with a hand-written facade wired to `onenexus-sdk-core` (`OneNexusSdk`, explicit `idempotency_key` support on mutations, auto-paging `list_all_*` async iterators). |
+| `onenexus-boto3` | boto3 credential bridge that exchanges OneNexus credentials for temporary S3 credentials through CAS (with lazy first refresh, finite default timeouts, and server clock observation). |
 | `onenexus-observability-python` | Contract-backed structured logs and W3C context; [usage and validation](packages/observability/README.md). |
 | `nexusai` | NexusAI MLOps SDK and CLI; [usage and installation](packages/nexusai/README.md). |
+
+## Quick start (`OneNexusSdk`)
+
+Applications can share endpoint configuration, HTTP connection pools, retry
+policies, and server-clock skew observations across credentials and service
+clients via `OneNexusSdk`:
+
+```python
+from onenexus_cas_client import CasClient
+from onenexus_sdk_core import OneNexusSdk
+
+async with OneNexusSdk(endpoints={"cas": "https://auth.example.com"}) as sdk:
+    credentials = sdk.create_private_key_jwt_credentials(
+        client_id="svc-client",
+        signing_key=pem_private_key,
+        signing_key_id="kid-1",
+    )
+    async with CasClient(credentials=credentials, sdk=sdk) as cas:
+        async for user in cas.list_all_users():
+            print(user.email)
+```
+
+`CasClient` and `ClientBase` share the same transport pipeline in
+`onenexus_sdk_core.http.transport`:
+
+- Finite `30s` default logical request timeout (`10s` connect timeout) bounding
+  credential resolution, HTTP attempts, and retry waits; redirects disabled by
+  default.
+- Exponential backoff with full jitter (`max_delay = 5s`, `limit = 2`) honoring
+  `Retry-After` headers when within `backoff_limit` (failing fast otherwise).
+- Retries `408`/`429`/`500`/`502`/`503`/`504` and transport errors on
+  replayable calls (`GET`/`HEAD`/`OPTIONS` or requests carrying
+  `X-Nx1-Idempotency-Key`), plus connection failures (`ConnectError` /
+  `ConnectTimeout`) before a request reaches the server.
+- Retries `401` once only when re-resolving credentials produces a different
+  bearer token (never on pinned/routed calls like `assume_s3_role`).
+- Maps non-2xx responses to typed `PlatformError` subclasses (RFC 9457 Problem
+  Details) and records the `Date` header on every response (including errors and
+  OIDC exchanges).
 
 ## Prerequisites
 

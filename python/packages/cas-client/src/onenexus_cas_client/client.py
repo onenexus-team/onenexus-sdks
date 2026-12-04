@@ -2,23 +2,36 @@
 
 Hand-written facade over the Kiota-generated client. The generated code owns the
 OpenAPI surface; this facade gives applications a flat, ergonomic API and wires
-Kiota's request adapter to OneNexus credentials.
+Kiota's request adapter to OneNexus credentials and resilient HTTP transport.
 """
 
 from __future__ import annotations
 
-from uuid import uuid4
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from dataclasses import replace
+from typing import TYPE_CHECKING, Protocol, TypeVar
 
 import httpx
 from kiota_abstractions.base_request_configuration import RequestConfiguration
 from kiota_abstractions.default_query_parameters import QueryParameters
 from kiota_abstractions.headers_collection import HeadersCollection
 from onenexus_sdk_core import (
+    CAS_SERVICE_NAME,
+    DEFAULT_CAS_ENDPOINT,
+    DEFAULT_TIMEOUT,
+    IDEMPOTENCY_KEY_HEADER,
     AccessToken,
     ClientContext,
     Credentials,
+    OneNexusSdk,
+    PinnedTokenOption,
+    RetryConfig,
     create_kiota_request_adapter,
     default_client_context,
+    default_httpx_timeout,
+    paginate_by_cursor,
+    validate_endpoint,
+    validate_idempotency_key,
 )
 
 from .generated.cas_generated_client import CasGeneratedClient
@@ -30,9 +43,12 @@ from .generated.models.assume_s3_role_request import AssumeS3RoleRequest
 from .generated.models.assume_s3_role_response import AssumeS3RoleResponse
 from .generated.models.attach_policy_to_role_request import AttachPolicyToRoleRequest
 from .generated.models.attach_policy_to_role_response import AttachPolicyToRoleResponse
+from .generated.models.authorization_policy_attachment import AuthorizationPolicyAttachment
+from .generated.models.authorization_policy_summary import AuthorizationPolicySummary
 from .generated.models.authorization_relationship_removed_response import (
     AuthorizationRelationshipRemovedResponse,
 )
+from .generated.models.authorization_role_assignment import AuthorizationRoleAssignment
 from .generated.models.change_confirmation_response import ChangeConfirmationResponse
 from .generated.models.confirm_change_request import ConfirmChangeRequest
 from .generated.models.connect_tenant_directory_request import ConnectTenantDirectoryRequest
@@ -47,6 +63,7 @@ from .generated.models.delete_authorization_role_response import DeleteAuthoriza
 from .generated.models.delete_policy_request import DeletePolicyRequest
 from .generated.models.delete_policy_response import DeletePolicyResponse
 from .generated.models.detach_policy_from_role_request import DetachPolicyFromRoleRequest
+from .generated.models.directory_link import DirectoryLink
 from .generated.models.directory_link_request import DirectoryLinkRequest
 from .generated.models.disable_service_client_request import DisableServiceClientRequest
 from .generated.models.disable_service_client_response import DisableServiceClientResponse
@@ -83,6 +100,7 @@ from .generated.models.set_sign_in_rule_request import SetSignInRuleRequest
 from .generated.models.suspend_user_request import SuspendUserRequest
 from .generated.models.suspend_user_response import SuspendUserResponse
 from .generated.models.tenant_owner_change_request import TenantOwnerChangeRequest
+from .generated.models.tenant_user_summary import TenantUserSummary
 from .generated.models.unsuspend_user_request import UnsuspendUserRequest
 from .generated.models.unsuspend_user_response import UnsuspendUserResponse
 from .generated.models.update_authorization_role_description_request import (
@@ -97,19 +115,48 @@ from .generated.models.update_profile_request import UpdateProfileRequest
 from .generated.models.update_profile_response import UpdateProfileResponse
 from .routing import resolve_assume_s3_role_base_url
 
+if TYPE_CHECKING:
+    from _typeshed import DataclassInstance
 
-def _idempotency_request_configuration() -> RequestConfiguration[QueryParameters]:
-    headers = HeadersCollection()
-    headers.try_add("X-Nx1-Idempotency-Key", uuid4().hex)
-    return RequestConfiguration(headers=headers)
+_UNSET_TIMEOUT: object = object()
+_TReq = TypeVar("_TReq", bound="DataclassInstance")
+_TItem = TypeVar("_TItem", covariant=True)
 
 
-def _authorization_request_configuration(
-    token: AccessToken,
+class _CursorPage(Protocol[_TItem]):
+    @property
+    def items(self) -> Iterable[_TItem] | None: ...
+
+    @property
+    def after(self) -> str | None: ...
+
+
+def _paginate_after(
+    fetch_page: Callable[[_TReq], Awaitable[_CursorPage[_TItem]]],
+    base_request: _TReq,
+) -> AsyncIterator[_TItem]:
+    return paginate_by_cursor(
+        fetch_page=fetch_page,
+        get_items=lambda page: page.items,
+        get_next_cursor=lambda page: page.after,
+        copy_with_cursor=lambda _initial, cursor: replace(
+            base_request, after=cursor, before=None
+        ),
+    )
+
+
+def _idempotency_request_configuration(
+    idempotency_key: str | None = None,
 ) -> RequestConfiguration[QueryParameters]:
     headers = HeadersCollection()
-    headers.try_add("Authorization", f"{token.token_type} {token.access_token}")
+    headers.try_add(IDEMPOTENCY_KEY_HEADER, validate_idempotency_key(idempotency_key))
     return RequestConfiguration(headers=headers)
+
+
+def _routed_request_configuration(
+    token: AccessToken,
+) -> RequestConfiguration[QueryParameters]:
+    return RequestConfiguration(options=[PinnedTokenOption(token)])
 
 
 class CasClient:
@@ -118,25 +165,75 @@ class CasClient:
     def __init__(
         self,
         *,
-        base_url: str,
         credentials: Credentials,
+        base_url: str | None = None,
+        sdk: OneNexusSdk | None = None,
         context: ClientContext | None = None,
         http_client: httpx.AsyncClient | None = None,
+        retry: RetryConfig | None = None,
+        timeout: float | None = _UNSET_TIMEOUT,  # type: ignore[assignment]
     ) -> None:
-        self._base_url = base_url.rstrip("/")
+        if sdk is not None:
+            resolved_base_url = sdk.resolve_endpoint(
+                CAS_SERVICE_NAME,
+                endpoint=base_url,
+                default_endpoint=DEFAULT_CAS_ENDPOINT,
+            )
+        elif base_url is not None:
+            resolved_base_url = validate_endpoint(base_url, "base_url", allow_query=False)
+        else:
+            resolved_base_url = DEFAULT_CAS_ENDPOINT
+
+        self._base_url = resolved_base_url
         self._credentials = credentials
-        self._context = context or default_client_context()
-        self._owns_http = http_client is None
-        self._http_client = http_client or httpx.AsyncClient(base_url=self._base_url)
+        if context is not None:
+            self._context = context
+        elif sdk is not None:
+            self._context = sdk.create_client_context()
+        else:
+            self._context = default_client_context()
+
+        self._retry = (
+            retry
+            if retry is not None
+            else (sdk.retry if sdk is not None else RetryConfig())
+        )
+        if timeout is _UNSET_TIMEOUT:
+            resolved_timeout: float | None = sdk.timeout if sdk is not None else DEFAULT_TIMEOUT
+        else:
+            resolved_timeout = timeout
+        self._timeout = resolved_timeout
+
+        if http_client is not None:
+            self._owns_http = False
+            self._http_client = http_client
+        elif sdk is not None:
+            self._owns_http = False
+            self._http_client = sdk.http_client
+        else:
+            self._owns_http = True
+            self._http_client = httpx.AsyncClient(
+                base_url=self._base_url,
+                timeout=default_httpx_timeout(self._timeout),
+                follow_redirects=False,
+            )
+
         self._adapter = create_kiota_request_adapter(
             base_url=self._base_url,
             credentials=credentials,
             context=self._context,
             http_client=self._http_client,
+            retry=self._retry,
+            timeout=self._timeout,
         )
         self._client = CasGeneratedClient(self._adapter)
 
-    async def create_user(self, request: CreateUserRequest) -> CreateUserResponse:
+    async def create_user(
+        self,
+        request: CreateUserRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> CreateUserResponse:
         """
         Admin invites a user into their own tenant and triggers the invite email.
 
@@ -146,7 +243,7 @@ class CasClient:
         API operation: POST /api/CreateUser.
         """
         response = await self._client.api.create_user.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS CreateUser returned no response body")
@@ -170,7 +267,18 @@ class CasClient:
             raise RuntimeError("CAS ListUsers returned no response body")
         return response
 
-    async def suspend_user(self, request: SuspendUserRequest) -> SuspendUserResponse:
+    def list_all_users(
+        self, request: ListUsersRequest | None = None
+    ) -> AsyncIterator[TenantUserSummary]:
+        """Iterate across every page of :meth:`list_users` without mutating ``request``."""
+        return _paginate_after(self.list_users, request or ListUsersRequest())
+
+    async def suspend_user(
+        self,
+        request: SuspendUserRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> SuspendUserResponse:
         """Suspend an active member in the authenticated caller's tenant.
 
         Requires ``CAS::SuspendUser`` on the target user's canonical URI. The tenant root,
@@ -184,13 +292,18 @@ class CasClient:
         API operation: ``POST /api/SuspendUser``.
         """
         response = await self._client.api.suspend_user.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS SuspendUser returned no response body")
         return response
 
-    async def unsuspend_user(self, request: UnsuspendUserRequest) -> UnsuspendUserResponse:
+    async def unsuspend_user(
+        self,
+        request: UnsuspendUserRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> UnsuspendUserResponse:
         """Restore a suspended member in the authenticated caller's tenant.
 
         Requires ``CAS::UnsuspendUser`` on the target user's canonical URI. Only suspended
@@ -204,13 +317,18 @@ class CasClient:
         API operation: ``POST /api/UnsuspendUser``.
         """
         response = await self._client.api.unsuspend_user.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS UnsuspendUser returned no response body")
         return response
 
-    async def remove_user(self, request: RemoveUserRequest) -> None:
+    async def remove_user(
+        self,
+        request: RemoveUserRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> None:
         """Remove a member from the authenticated caller's tenant for good.
 
         Requires ``CAS::RemoveUser`` on the target user's canonical URI. Invited, active and
@@ -223,10 +341,15 @@ class CasClient:
 
         API operation: ``POST /api/RemoveUser``.
         """
-        await self._client.api.remove_user.post(request, _idempotency_request_configuration())
+        await self._client.api.remove_user.post(
+            request, _idempotency_request_configuration(idempotency_key)
+        )
 
     async def add_tenant_owner(
-        self, request: TenantOwnerChangeRequest
+        self,
+        request: TenantOwnerChangeRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> ChangeConfirmationResponse:
         """Ask to make an active member of the caller's tenant an owner.
 
@@ -236,14 +359,17 @@ class CasClient:
         API operation: ``POST /api/AddTenantOwner``.
         """
         response = await self._client.api.add_tenant_owner.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS AddTenantOwner returned no response body")
         return response
 
     async def remove_tenant_owner(
-        self, request: TenantOwnerChangeRequest
+        self,
+        request: TenantOwnerChangeRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> ChangeConfirmationResponse:
         """Ask to make an owner of the caller's tenant a member with no roles.
 
@@ -253,13 +379,18 @@ class CasClient:
         API operation: ``POST /api/RemoveTenantOwner``.
         """
         response = await self._client.api.remove_tenant_owner.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS RemoveTenantOwner returned no response body")
         return response
 
-    async def send_change_code(self, request: SendChangeCodeRequest) -> None:
+    async def send_change_code(
+        self,
+        request: SendChangeCodeRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> None:
         """Email the caller's account a six-digit code that confirms one waiting change.
 
         A change gets one code; asking again is refused (409), including when a retry follows
@@ -267,9 +398,16 @@ class CasClient:
 
         API operation: ``POST /api/SendChangeCode``.
         """
-        await self._client.api.send_change_code.post(request, _idempotency_request_configuration())
+        await self._client.api.send_change_code.post(
+            request, _idempotency_request_configuration(idempotency_key)
+        )
 
-    async def confirm_change(self, request: ConfirmChangeRequest) -> None:
+    async def confirm_change(
+        self,
+        request: ConfirmChangeRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> None:
         """Confirm one of the caller's waiting changes, which CAS then makes, once.
 
         Send exactly one of ``passkey_answer`` and ``code``. The request carries nothing about
@@ -278,10 +416,15 @@ class CasClient:
 
         API operation: ``POST /api/ConfirmChange``.
         """
-        await self._client.api.confirm_change.post(request, _idempotency_request_configuration())
+        await self._client.api.confirm_change.post(
+            request, _idempotency_request_configuration(idempotency_key)
+        )
 
     async def connect_tenant_directory(
-        self, request: ConnectTenantDirectoryRequest
+        self,
+        request: ConnectTenantDirectoryRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> ChangeConfirmationResponse:
         """Ask to connect a Google or Microsoft directory to the caller's tenant, to require
         it, or to replace it.
@@ -296,13 +439,18 @@ class CasClient:
         API operation: ``POST /api/ConnectTenantDirectory``.
         """
         response = await self._client.api.connect_tenant_directory.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS ConnectTenantDirectory returned no response body")
         return response
 
-    async def set_sign_in_rule(self, request: SetSignInRuleRequest) -> ChangeConfirmationResponse:
+    async def set_sign_in_rule(
+        self,
+        request: SetSignInRuleRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> ChangeConfirmationResponse:
         """Ask to set the caller's tenant back to "any method".
 
         Only ``Any``, and only from a tenant whose rule is its directory; a tenant on "any
@@ -313,7 +461,7 @@ class CasClient:
         API operation: ``POST /api/SetSignInRule``.
         """
         response = await self._client.api.set_sign_in_rule.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS SetSignInRule returned no response body")
@@ -337,8 +485,19 @@ class CasClient:
             raise RuntimeError("CAS ListDirectoryLinks returned no response body")
         return response
 
+    def list_all_directory_links(
+        self, request: ListDirectoryLinksRequest | None = None
+    ) -> AsyncIterator[DirectoryLink]:
+        """Iterate across every page of :meth:`list_directory_links`."""
+        return _paginate_after(
+            self.list_directory_links, request or ListDirectoryLinksRequest()
+        )
+
     async def approve_directory_link(
-        self, request: DirectoryLinkRequest
+        self,
+        request: DirectoryLinkRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> ChangeConfirmationResponse:
         """Ask to approve a directory identity waiting on a user of the caller's tenant.
 
@@ -350,14 +509,17 @@ class CasClient:
         API operation: ``POST /api/ApproveDirectoryLink``.
         """
         response = await self._client.api.approve_directory_link.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS ApproveDirectoryLink returned no response body")
         return response
 
     async def reject_directory_link(
-        self, request: DirectoryLinkRequest
+        self,
+        request: DirectoryLinkRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> ChangeConfirmationResponse:
         """Ask to reject a directory identity waiting on a user of the caller's tenant.
 
@@ -367,14 +529,17 @@ class CasClient:
         API operation: ``POST /api/RejectDirectoryLink``.
         """
         response = await self._client.api.reject_directory_link.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS RejectDirectoryLink returned no response body")
         return response
 
     async def clear_directory_pin(
-        self, request: DirectoryLinkRequest
+        self,
+        request: DirectoryLinkRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> ChangeConfirmationResponse:
         """Ask to clear the directory identity pinned on a user of the caller's tenant, for
         example once the person has a new account in the directory.
@@ -385,7 +550,7 @@ class CasClient:
         API operation: ``POST /api/ClearDirectoryPin``.
         """
         response = await self._client.api.clear_directory_pin.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS ClearDirectoryPin returned no response body")
@@ -420,7 +585,7 @@ class CasClient:
         base_url = resolve_assume_s3_role_base_url(self._base_url, token.access_token)
         response = await self._client.api.assume_s3_role.with_url(
             f"{base_url}/api/AssumeS3Role"
-        ).post(request, _authorization_request_configuration(token))
+        ).post(request, _routed_request_configuration(token))
         if response is None:
             raise RuntimeError("CAS AssumeS3Role returned no response body")
         return response
@@ -440,7 +605,10 @@ class CasClient:
         return response
 
     async def create_service_client(
-        self, request: CreateServiceClientRequest
+        self,
+        request: CreateServiceClientRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> CreateServiceClientResponse:
         """
         Create a tenant-owned service client with its first browser-generated public assertion key.
@@ -452,14 +620,17 @@ class CasClient:
         API operation: POST /api/CreateServiceClient.
         """
         response = await self._client.api.create_service_client.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS CreateServiceClient returned no response body")
         return response
 
     async def add_service_client_key(
-        self, request: AddServiceClientKeyRequest
+        self,
+        request: AddServiceClientKeyRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> AddServiceClientKeyResponse:
         """
         Add an additional public assertion key to a service client.
@@ -470,14 +641,17 @@ class CasClient:
         API operation: POST /api/AddServiceClientKey.
         """
         response = await self._client.api.add_service_client_key.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS AddServiceClientKey returned no response body")
         return response
 
     async def remove_service_client_key(
-        self, request: RemoveServiceClientKeyRequest
+        self,
+        request: RemoveServiceClientKeyRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> RemoveServiceClientKeyResponse:
         """
         Revokes one public assertion key from a service client.
@@ -488,14 +662,17 @@ class CasClient:
         API operation: POST /api/RemoveServiceClientKey.
         """
         response = await self._client.api.remove_service_client_key.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS RemoveServiceClientKey returned no response body")
         return response
 
     async def disable_service_client(
-        self, request: DisableServiceClientRequest
+        self,
+        request: DisableServiceClientRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> DisableServiceClientResponse:
         """
         Disables a service client so it cannot obtain new access tokens.
@@ -506,13 +683,18 @@ class CasClient:
         API operation: POST /api/DisableServiceClient.
         """
         response = await self._client.api.disable_service_client.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS DisableServiceClient returned no response body")
         return response
 
-    async def resend_user_invitation(self, request: ResendUserInvitationRequest) -> None:
+    async def resend_user_invitation(
+        self,
+        request: ResendUserInvitationRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> None:
         """
         Re-sends an invitation to a pending member in the caller's tenant.
 
@@ -522,11 +704,14 @@ class CasClient:
         API operation: POST /api/ResendUserInvitation.
         """
         await self._client.api.resend_user_invitation.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
 
     async def create_role(
-        self, request: CreateAuthorizationRoleRequest
+        self,
+        request: CreateAuthorizationRoleRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> CreateAuthorizationRoleResponse:
         """
         Idempotently creates one tenant authorization role.
@@ -537,21 +722,24 @@ class CasClient:
         API operation: POST /api/CreateRole.
         """
         response = await self._client.api.create_role.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS CreateRole returned no response body")
         return response
 
     async def update_role_description(
-        self, request: UpdateAuthorizationRoleDescriptionRequest
+        self,
+        request: UpdateAuthorizationRoleDescriptionRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> UpdateAuthorizationRoleDescriptionResponse:
         """Update a tenant role's optional human-readable description.
 
         API operation: ``POST /api/UpdateRoleDescription``.
         """
         response = await self._client.api.update_role_description.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS UpdateRoleDescription returned no response body")
@@ -576,7 +764,10 @@ class CasClient:
         return response
 
     async def delete_role(
-        self, request: DeleteAuthorizationRoleRequest
+        self,
+        request: DeleteAuthorizationRoleRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> DeleteAuthorizationRoleResponse:
         """
         Deletes one unreferenced tenant authorization role. Direct grants, workload bindings, and
@@ -590,13 +781,18 @@ class CasClient:
         API operation: POST /api/DeleteRole.
         """
         response = await self._client.api.delete_role.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS DeleteRole returned no response body")
         return response
 
-    async def assign_role(self, request: AssignRoleRequest) -> AssignRoleResponse:
+    async def assign_role(
+        self,
+        request: AssignRoleRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> AssignRoleResponse:
         """
         Idempotently assigns one role to a user or service client.
 
@@ -607,14 +803,17 @@ class CasClient:
         API operation: POST /api/AssignRole.
         """
         response = await self._client.api.assign_role.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS AssignRole returned no response body")
         return response
 
     async def remove_role_assignment(
-        self, request: RemoveRoleAssignmentRequest
+        self,
+        request: RemoveRoleAssignmentRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> AuthorizationRelationshipRemovedResponse:
         """
         Removes one direct role assignment using its current state token.
@@ -626,7 +825,7 @@ class CasClient:
         API operation: POST /api/RemoveRoleAssignment.
         """
         response = await self._client.api.remove_role_assignment.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS RemoveRoleAssignment returned no response body")
@@ -650,8 +849,19 @@ class CasClient:
             raise RuntimeError("CAS ListRoleAssignments returned no response body")
         return response
 
+    def list_all_role_assignments(
+        self, request: ListRoleAssignmentsRequest | None = None
+    ) -> AsyncIterator[AuthorizationRoleAssignment]:
+        """Iterate across every page of :meth:`list_role_assignments`."""
+        return _paginate_after(
+            self.list_role_assignments, request or ListRoleAssignmentsRequest()
+        )
+
     async def attach_policy_to_role(
-        self, request: AttachPolicyToRoleRequest
+        self,
+        request: AttachPolicyToRoleRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> AttachPolicyToRoleResponse:
         """
         Compiles and idempotently attaches one tenant- or platform-managed policy to a role.
@@ -662,14 +872,17 @@ class CasClient:
         API operation: POST /api/AttachPolicyToRole.
         """
         response = await self._client.api.attach_policy_to_role.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS AttachPolicyToRole returned no response body")
         return response
 
     async def detach_policy_from_role(
-        self, request: DetachPolicyFromRoleRequest
+        self,
+        request: DetachPolicyFromRoleRequest,
+        *,
+        idempotency_key: str | None = None,
     ) -> AuthorizationRelationshipRemovedResponse:
         """
         Detaches one policy from one role using the relationship state token.
@@ -680,7 +893,7 @@ class CasClient:
         API operation: POST /api/DetachPolicyFromRole.
         """
         response = await self._client.api.detach_policy_from_role.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS DetachPolicyFromRole returned no response body")
@@ -702,6 +915,12 @@ class CasClient:
             raise RuntimeError("CAS ListPolicyAttachments returned no response body")
         return response
 
+    def list_all_policy_attachments(
+        self, request: ListPolicyAttachmentsRequest
+    ) -> AsyncIterator[AuthorizationPolicyAttachment]:
+        """Iterate across every page of :meth:`list_policy_attachments`."""
+        return _paginate_after(self.list_policy_attachments, request)
+
     async def list_role_policies(
         self, request: ListRolePoliciesRequest
     ) -> ListPolicyAttachmentsResponse:
@@ -718,6 +937,12 @@ class CasClient:
             raise RuntimeError("CAS ListRolePolicies returned no response body")
         return response
 
+    def list_all_role_policies(
+        self, request: ListRolePoliciesRequest
+    ) -> AsyncIterator[AuthorizationPolicyAttachment]:
+        """Iterate across every page of :meth:`list_role_policies`."""
+        return _paginate_after(self.list_role_policies, request)
+
     async def list_policies(
         self, request: ListPoliciesRequest | None = None
     ) -> ListPoliciesResponse:
@@ -732,6 +957,12 @@ class CasClient:
             raise RuntimeError("CAS ListPolicies returned no response body")
         return response
 
+    def list_all_policies(
+        self, request: ListPoliciesRequest | None = None
+    ) -> AsyncIterator[AuthorizationPolicySummary]:
+        """Iterate across every page of :meth:`list_policies`."""
+        return _paginate_after(self.list_policies, request or ListPoliciesRequest())
+
     async def get_policy(self, request: GetPolicyRequest) -> GetPolicyResponse:
         """Get one policy's content without its role attachments.
 
@@ -744,49 +975,69 @@ class CasClient:
             raise RuntimeError("CAS GetPolicy returned no response body")
         return response
 
-    async def publish_policy(self, request: PublishPolicyRequest) -> PublishPolicyResponse:
+    async def publish_policy(
+        self,
+        request: PublishPolicyRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> PublishPolicyResponse:
         """Publish a policy in the caller's tenant.
 
         API operation: ``POST /api/PublishPolicy``.
         """
         response = await self._client.api.publish_policy.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS PublishPolicy returned no response body")
         return response
 
-    async def update_policy(self, request: UpdatePolicyRequest) -> UpdatePolicyResponse:
+    async def update_policy(
+        self,
+        request: UpdatePolicyRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> UpdatePolicyResponse:
         """Update a policy in the caller's tenant.
 
         API operation: ``POST /api/UpdatePolicy``.
         """
         response = await self._client.api.update_policy.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS UpdatePolicy returned no response body")
         return response
 
-    async def delete_policy(self, request: DeletePolicyRequest) -> DeletePolicyResponse:
+    async def delete_policy(
+        self,
+        request: DeletePolicyRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> DeletePolicyResponse:
         """Delete a policy in the caller's tenant.
 
         API operation: ``POST /api/DeletePolicy``.
         """
         response = await self._client.api.delete_policy.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS DeletePolicy returned no response body")
         return response
 
-    async def update_profile(self, request: UpdateProfileRequest) -> UpdateProfileResponse:
+    async def update_profile(
+        self,
+        request: UpdateProfileRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> UpdateProfileResponse:
         """Update the authenticated user's profile.
 
         API operation: ``POST /account/profile``.
         """
         response = await self._client.account.profile.post(
-            request, _idempotency_request_configuration()
+            request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
             raise RuntimeError("CAS UpdateProfile returned no response body")

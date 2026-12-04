@@ -18,9 +18,14 @@ import httpx
 from botocore.credentials import RefreshableCredentials
 from onenexus_cas_client import AssumeS3RoleResponse, resolve_assume_s3_role_base_url
 from onenexus_sdk_core import (
+    CAS_SERVICE_NAME,
+    DEFAULT_CAS_ENDPOINT,
     ClientContext,
     Credentials,
+    OneNexusSdk,
     default_client_context,
+    default_httpx_timeout,
+    observe_server_date,
     parse_platform_error,
 )
 
@@ -29,6 +34,15 @@ _REFRESH_METHOD = "onenexus-workload-identity"
 
 #: Default S3 region. RGW ignores it, but botocore's SigV4 signer requires one.
 _DEFAULT_REGION = "us-east-1"
+
+#: Already-expired sentinel metadata so botocore triggers the first AssumeS3Role
+#: lazily on credential access rather than performing blocking I/O in ``__init__``.
+_UNINITIALIZED_METADATA: dict[str, str] = {
+    "access_key": "",
+    "secret_key": "",
+    "token": "",
+    "expiry_time": "1970-01-01T00:00:00+00:00",
+}
 
 
 def _to_botocore_metadata(response: AssumeS3RoleResponse) -> dict[str, str]:
@@ -70,17 +84,18 @@ class WorkloadIdentityS3Credentials:
         >>> s3.list_buckets()
 
     ``cas_base_url`` must be the global ``https://auth.<domain>`` endpoint. The
-    instance owns no background event loop. It uses synchronous HTTP calls for
-    the CAS ``AssumeS3Role`` refresh path because botocore refresh callbacks are
-    synchronous.
+    instance owns no background event loop and performs no network I/O during
+    construction; botocore calls the synchronous refresh path lazily on first
+    credential use and again before expiry.
     """
 
     def __init__(
         self,
         *,
-        cas_base_url: str,
         role_name: str,
         credentials: Credentials,
+        cas_base_url: str | None = None,
+        sdk: OneNexusSdk | None = None,
         s3_endpoint_url: str | None = None,
         s3_region_name: str = _DEFAULT_REGION,
         context: ClientContext | None = None,
@@ -88,19 +103,36 @@ class WorkloadIdentityS3Credentials:
         timeout: httpx.Timeout | float | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        self._cas_base_url = cas_base_url
+        if cas_base_url is not None:
+            resolved_cas_url = cas_base_url
+        elif sdk is not None:
+            resolved_cas_url = sdk.resolve_endpoint(
+                CAS_SERVICE_NAME,
+                default_endpoint=DEFAULT_CAS_ENDPOINT,
+            )
+        else:
+            raise ValueError("WorkloadIdentityS3Credentials requires cas_base_url or sdk.")
+
+        self._cas_base_url = resolved_cas_url
         self._role_name = role_name
         self._credentials = credentials
         self._s3_endpoint_url = s3_endpoint_url
         self._s3_region_name = s3_region_name
-        self._context = context or default_client_context()
+        if context is not None:
+            self._context = context
+        elif sdk is not None:
+            self._context = sdk.create_client_context()
+        else:
+            self._context = default_client_context()
         self._verify = verify
-        self._timeout = timeout
+        self._timeout: httpx.Timeout | float = (
+            timeout if timeout is not None else default_httpx_timeout()
+        )
         self._transport = transport
-        # Seed with an initial assume so the first client call has live creds;
-        # botocore then calls _refresh again on its own schedule before expiry.
+        # Start expired so __init__ never performs blocking network I/O; botocore
+        # invokes _refresh lazily on the first get_frozen_credentials() / S3 call.
         self._refreshable = RefreshableCredentials.create_from_metadata(
-            metadata=self._refresh(),
+            metadata=dict(_UNINITIALIZED_METADATA),
             refresh_using=self._refresh,
             method=_REFRESH_METHOD,
         )
@@ -143,6 +175,7 @@ class WorkloadIdentityS3Credentials:
             verify=self._verify,
             timeout=self._timeout,
             transport=self._transport,
+            follow_redirects=False,
         ) as http:
             response = http.post(
                 "/api/AssumeS3Role",
@@ -152,6 +185,7 @@ class WorkloadIdentityS3Credentials:
                     "Authorization": f"{token.token_type} {token.access_token}",
                 },
             )
+        observe_server_date(self._context.clock, response)
         if not response.is_success:
             raise parse_platform_error(response)
 

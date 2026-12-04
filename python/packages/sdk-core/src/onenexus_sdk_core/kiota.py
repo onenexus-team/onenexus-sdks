@@ -1,26 +1,36 @@
-"""Kiota integration for OneNexus credentials.
+"""Kiota integration for OneNexus credentials and resilient platform transport.
 
-Kiota-generated clients use a ``RequestAdapter`` and an authentication provider
-rather than directly calling our ``ClientBase`` transport. This module is the
-bridge: it adapts the OneNexus ``Credentials`` protocol to Kiota's bearer-token
-provider interface, while preserving the shared ``ClientContext`` (server-clock
-observation + refresh leeway).
+:func:`create_kiota_request_adapter` returns a :class:`HttpxRequestAdapter`
+subclass that routes every request through :func:`send_authorized_request`,
+giving Kiota clients logical timeouts, bounded retries, ``Retry-After``
+handling, single-flight 401 refresh, ``Date`` clock observation (without
+mutating caller ``http_client.event_hooks``), and RFC 9457 :class:`PlatformError`
+parsing.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
-from email.utils import parsedate_to_datetime
 
 import httpx
 from kiota_abstractions.authentication.access_token_provider import AccessTokenProvider
 from kiota_abstractions.authentication.allowed_hosts_validator import AllowedHostsValidator
-from kiota_abstractions.authentication.base_bearer_token_authentication_provider import (
-    BaseBearerTokenAuthenticationProvider,
+from kiota_abstractions.authentication.anonymous_authentication_provider import (
+    AnonymousAuthenticationProvider,
 )
+from kiota_abstractions.request_information import RequestInformation
+from kiota_abstractions.request_option import RequestOption
 from kiota_http.httpx_request_adapter import HttpxRequestAdapter
+from opentelemetry import trace
 
-from .credentials.model import ClientContext, Credentials, default_client_context
+from .credentials.model import AccessToken, ClientContext, Credentials, default_client_context
+from .http.transport import (
+    DEFAULT_TIMEOUT,
+    RetryConfig,
+    default_httpx_timeout,
+    send_authorized_request,
+)
 
 
 class OneNexusAccessTokenProvider(AccessTokenProvider):
@@ -49,6 +59,109 @@ class OneNexusAccessTokenProvider(AccessTokenProvider):
         return self._allowed_hosts_validator
 
 
+class PinnedTokenOption(RequestOption):
+    """Kiota request option pinning a pre-resolved access token to a routed request.
+
+    Prevents 401 re-resolve/retry so routed calls never mix a token with the wrong region.
+    """
+
+    _KEY = "onenexus.pinned_token"
+
+    def __init__(self, token: AccessToken) -> None:
+        self.token = token
+
+    @staticmethod
+    def get_key() -> str:
+        return PinnedTokenOption._KEY
+
+
+class _PlatformKiotaAdapter(HttpxRequestAdapter):
+    """``HttpxRequestAdapter`` routed through OneNexus's resilient HTTP transport."""
+
+    def __init__(
+        self,
+        *,
+        credentials: Credentials,
+        context: ClientContext,
+        http_client: httpx.AsyncClient,
+        retry: RetryConfig,
+        timeout: float | None,
+        allowed_hosts: list[str] | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        super().__init__(AnonymousAuthenticationProvider(), http_client=http_client)
+        self._credentials = credentials
+        self._context = context
+        self._retry = retry
+        self._timeout = timeout
+        self._allowed_hosts = AllowedHostsValidator(allowed_hosts or [])
+        self._sleep = sleep
+
+    async def get_http_response_message(
+        self,
+        request_info: RequestInformation,
+        parent_span: trace.Span,
+        claims: str = "",
+    ) -> httpx.Response:
+        span = self._start_local_tracing_span("get_http_response_message", parent_span)
+        try:
+            self.set_base_url_for_request_information(request_info)
+            base_request = self.get_request_from_request_information(
+                request_info, span, parent_span
+            )
+            base_headers = dict(base_request.headers.items())
+            body_bytes = base_request.content
+
+            pinned_option = request_info.request_options.get(PinnedTokenOption.get_key())
+            pinned_token: AccessToken | None = (
+                pinned_option.token if isinstance(pinned_option, PinnedTokenOption) else None
+            )
+            has_explicit_auth = any(k.lower() == "authorization" for k in base_headers)
+            allow_host = self._allowed_hosts.is_url_host_valid(str(base_request.url))
+            skip_credential_resolve = has_explicit_auth or not allow_host
+
+            def build_request(token: AccessToken) -> httpx.Request:
+                headers = dict(base_headers)
+                if not skip_credential_resolve:
+                    headers["Authorization"] = f"{token.token_type} {token.access_token}"
+                return self._http_client.build_request(
+                    base_request.method,
+                    base_request.url,
+                    headers=headers,
+                    content=body_bytes,
+                )
+
+            effective_pinned = pinned_token
+            if skip_credential_resolve and effective_pinned is None:
+                # Sentinel skips credential resolution and disables 401 refresh.
+                effective_pinned = AccessToken("", self._context.clock.server_now())
+
+            resp = await send_authorized_request(
+                self._http_client,
+                self._credentials,
+                self._context,
+                self._retry,
+                method=base_request.method,
+                build_request=build_request,
+                headers=base_headers,
+                timeout=self._timeout,
+                pinned_token=effective_pinned,
+                allow_401_retry=not skip_credential_resolve and pinned_token is None,
+                sleep=self._sleep,
+            )
+
+            parent_span.set_attribute("http.response.status_code", resp.status_code)
+            if resp.http_version:
+                parent_span.set_attribute("network.protocol.name", resp.http_version)
+            if content_length := resp.headers.get("Content-Length"):
+                parent_span.set_attribute("http.response.body.size", content_length)
+            if content_type := resp.headers.get("Content-Type"):
+                parent_span.set_attribute("http.response.header.content-type", content_type)
+            return resp
+        finally:
+            span.end()
+
+
 def create_kiota_request_adapter(
     *,
     base_url: str,
@@ -56,37 +169,37 @@ def create_kiota_request_adapter(
     context: ClientContext | None = None,
     http_client: httpx.AsyncClient | None = None,
     allowed_hosts: list[str] | None = None,
+    retry: RetryConfig | None = None,
+    timeout: float | None = DEFAULT_TIMEOUT,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> HttpxRequestAdapter:
-    """Build a Kiota ``HttpxRequestAdapter`` wired to OneNexus credentials.
-
-    The returned adapter uses Kiota's standard HTTPX transport and serialization
-    stack, while the bearer token comes from our ``Credentials`` protocol. Server
-    ``Date`` headers are observed into the supplied context's clock. The response
-    hook is appended to supplied clients too, preserving their existing hooks.
-    """
+    """Build a Kiota ``HttpxRequestAdapter`` wired to OneNexus credentials and transport."""
     resolved_context = context or default_client_context()
-    provider = BaseBearerTokenAuthenticationProvider(
-        OneNexusAccessTokenProvider(credentials, resolved_context, allowed_hosts=allowed_hosts)
+    resolved_retry = retry if retry is not None else RetryConfig()
+    client = (
+        http_client
+        if http_client is not None
+        else httpx.AsyncClient(
+            base_url=base_url,
+            timeout=default_httpx_timeout(timeout),
+            follow_redirects=False,
+        )
     )
-    client = http_client or httpx.AsyncClient(base_url=base_url)
-    client.event_hooks["response"].append(_observe_server_date(resolved_context))
-    adapter = HttpxRequestAdapter(provider, http_client=client)
+    adapter = _PlatformKiotaAdapter(
+        credentials=credentials,
+        context=resolved_context,
+        http_client=client,
+        retry=resolved_retry,
+        timeout=timeout,
+        allowed_hosts=allowed_hosts,
+        sleep=sleep,
+    )
     adapter.base_url = base_url
     return adapter
 
 
-def _observe_server_date(context: ClientContext) -> Callable[[httpx.Response], Awaitable[None]]:
-    async def hook(response: httpx.Response) -> None:
-        header = response.headers.get("date")
-        if header is None:
-            return
-        try:
-            server_date = parsedate_to_datetime(header)
-        except (TypeError, ValueError):
-            return
-        context.clock.observe_server_time(server_date)
-
-    return hook
-
-
-__all__ = ["OneNexusAccessTokenProvider", "create_kiota_request_adapter"]
+__all__ = [
+    "OneNexusAccessTokenProvider",
+    "PinnedTokenOption",
+    "create_kiota_request_adapter",
+]

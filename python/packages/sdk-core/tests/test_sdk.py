@@ -1,0 +1,172 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+
+from helpers import MockOidc, rsa_private_key_pem
+from onenexus_sdk_core import (
+    CAS_SERVICE_NAME,
+    DEFAULT_CAS_ENDPOINT,
+    DEFAULT_CONNECT_TIMEOUT,
+    DEFAULT_TIMEOUT,
+    AccessToken,
+    ClientBase,
+    OneNexusSdk,
+    RetryConfig,
+    ServiceCatalog,
+    SystemClock,
+    validate_endpoint,
+)
+
+
+def test_validate_endpoint_accepts_https_and_loopback_http() -> None:
+    assert validate_endpoint("https://auth.example.com/") == "https://auth.example.com"
+    assert validate_endpoint("http://localhost:8080/") == "http://localhost:8080"
+    assert validate_endpoint("http://127.0.0.1:9000") == "http://127.0.0.1:9000"
+    assert validate_endpoint("http://[::1]:9000/") == "http://[::1]:9000"
+    assert (
+        validate_endpoint("https://auth.example.com/token?x=1", allow_query=True)
+        == "https://auth.example.com/token?x=1"
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "",
+        "   ",
+        "not-a-url",
+        "ftp://auth.example.com",
+        "http://auth.example.com",
+        "https://user:pass@auth.example.com",
+        "https://auth.example.com#frag",
+        "https://auth.example.com?query=1",
+    ],
+)
+def test_validate_endpoint_rejects_unsafe_urls(bad_url: str) -> None:
+    with pytest.raises(ValueError):
+        validate_endpoint(bad_url, allow_query=False)
+
+
+def test_service_catalog_is_immutable_and_case_insensitive() -> None:
+    catalog = ServiceCatalog.create()
+    assert catalog.get("CAS") == DEFAULT_CAS_ENDPOINT
+    assert catalog.try_get_endpoint("cas") == DEFAULT_CAS_ENDPOINT
+    assert catalog.try_get_endpoint("missing") is None
+
+    updated = catalog.with_endpoint("Cas-Support", "https://support.example.com/")
+    assert catalog.try_get_endpoint("cas-support") is None
+    assert updated.get("CAS-SUPPORT") == "https://support.example.com"
+
+    empty = ServiceCatalog.empty()
+    assert empty.try_get_endpoint(CAS_SERVICE_NAME) is None
+    with pytest.raises(KeyError):
+        empty.get(CAS_SERVICE_NAME)
+
+
+def test_sdk_endpoint_resolution_precedence() -> None:
+    sdk = OneNexusSdk(
+        services=ServiceCatalog.empty()
+        .with_endpoint("cas", "https://auth.catalog.example")
+        .with_endpoint("cas-support", "https://support.catalog.example"),
+    )
+
+    assert (
+        sdk.resolve_endpoint(
+            "cas-support",
+            endpoint="https://explicit.example/",
+            fallback_service_name="cas",
+            default_endpoint="https://default.example",
+        )
+        == "https://explicit.example"
+    )
+    assert (
+        sdk.resolve_endpoint(
+            "cas-support",
+            fallback_service_name="cas",
+            default_endpoint="https://default.example",
+        )
+        == "https://support.catalog.example"
+    )
+    assert (
+        sdk.resolve_endpoint(
+            "other",
+            fallback_service_name="cas",
+            default_endpoint="https://default.example",
+        )
+        == "https://auth.catalog.example"
+    )
+    assert (
+        sdk.resolve_endpoint(
+            "other",
+            fallback_service_name="missing",
+            default_endpoint="https://default.example/",
+        )
+        == "https://default.example"
+    )
+    with pytest.raises(ValueError, match="No endpoint configured"):
+        sdk.resolve_endpoint("other")
+
+
+async def test_sdk_owns_lazy_async_client_and_never_closes_caller_client() -> None:
+    owned_sdk = OneNexusSdk()
+    assert owned_sdk.timeout == DEFAULT_TIMEOUT
+    assert owned_sdk.connect_timeout == DEFAULT_CONNECT_TIMEOUT
+    async_client = owned_sdk.http_client
+    assert async_client.follow_redirects is False
+    assert async_client.timeout.read == DEFAULT_TIMEOUT
+    assert async_client.timeout.connect == DEFAULT_CONNECT_TIMEOUT
+    await owned_sdk.aclose()
+    assert async_client.is_closed is True
+
+    async with httpx.AsyncClient() as caller_async:
+        async with OneNexusSdk(http_client=caller_async) as borrowed:
+            assert borrowed.http_client is caller_async
+        assert caller_async.is_closed is False
+
+
+def test_sdk_owns_lazy_sync_client_and_never_closes_caller_client() -> None:
+    owned_sdk = OneNexusSdk()
+    sync_client = owned_sdk.sync_http_client
+    assert sync_client.follow_redirects is False
+    assert sync_client.timeout.read == DEFAULT_TIMEOUT
+    assert sync_client.timeout.connect == DEFAULT_CONNECT_TIMEOUT
+    owned_sdk.close()
+
+    with httpx.Client() as caller_sync:
+        with OneNexusSdk(sync_http_client=caller_sync) as borrowed:
+            assert borrowed.sync_http_client is caller_sync
+        assert caller_sync.is_closed is False
+
+
+async def test_sdk_credential_and_client_factories_share_issuer_clock_and_transport() -> None:
+    mock = MockOidc(issuer="https://auth.sdk.test")
+    mock.queue_token(access_token="minted-from-sdk", expires_in=3600)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.sdk.test":
+            return httpx.Response(200, json={"auth": request.headers.get("authorization")})
+        return mock._handle(request)
+
+    shared_clock = SystemClock(now=lambda: datetime(2026, 6, 1, tzinfo=UTC))
+    async with OneNexusSdk(
+        endpoints={"cas": "https://auth.sdk.test"},
+        clock=shared_clock,
+        retry=RetryConfig(limit=1, base_delay=timedelta(0)),
+        transport=httpx.MockTransport(handle),
+    ) as sdk:
+        creds = sdk.create_private_key_jwt_credentials(
+            client_id="svc-client",
+            signing_key=rsa_private_key_pem(),
+            signing_key_id="kid-1",
+        )
+        async with ClientBase(base_url="https://api.sdk.test", credentials=creds, sdk=sdk) as cli:
+            response = await cli.request("GET", "/v1/ping")
+            assert response.json() == {"auth": "Bearer minted-from-sdk"}
+
+        grant_creds = sdk.create_token_grant_credentials(
+            token=AccessToken("seed", datetime(2026, 6, 2, tzinfo=UTC)),
+        )
+        assert (await grant_creds.resolve(sdk.create_client_context())).access_token == "seed"

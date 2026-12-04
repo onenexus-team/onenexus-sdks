@@ -11,6 +11,7 @@ from typing import Any, TypeVar
 import httpx
 from kiota_abstractions.api_error import APIError
 from onenexus_cas_client import AssumeS3RoleRequest, AssumeS3RoleResponse, CasClient
+from onenexus_sdk_core import PlatformError
 
 from ..retry import RetryPolicy
 
@@ -99,6 +100,8 @@ def _should_retry(
         return False
     if isinstance(error, (httpx.TransportError, TimeoutError, ConnectionError)):
         return True
+    if isinstance(error, PlatformError):
+        return error.status in {408, 429} or error.status >= 500
     if isinstance(error, APIError):
         status = error.response_status_code
         return status in {408, 429} or (status is not None and status >= 500)

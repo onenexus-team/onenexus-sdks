@@ -9,10 +9,7 @@ from uuid import UUID
 
 import httpx
 import pytest
-from kiota_abstractions.request_option import RequestOption
-from kiota_http.kiota_client_factory import KiotaClientFactory
-from kiota_http.middleware.options.retry_handler_option import RetryHandlerOption
-from onenexus_sdk_core import AccessToken, ClientContext, TokenGrantCredentials
+from onenexus_sdk_core import AccessToken, ClientContext, RetryConfig, TokenGrantCredentials
 
 from onenexus_cas_client import (
     AddServiceClientKeyRequest,
@@ -433,7 +430,7 @@ async def test_cas_client_observes_server_date_and_preserves_http_hooks(
         event_hooks={"response": [existing_hook]},
     ) as http:
         if not inject_http:
-            def create_http(*, base_url: str) -> httpx.AsyncClient:
+            def create_http(*, base_url: str, **_kwargs: object) -> httpx.AsyncClient:
                 assert base_url == "https://auth.test"
                 return http
 
@@ -859,22 +856,19 @@ async def test_idempotency_key_is_reused_when_kiota_retries(
             headers={"content-type": "application/json"},
         )
 
-    monkeypatch.setattr("onenexus_cas_client.client.uuid4", fake_uuid4)
-    monkeypatch.setattr("kiota_http.middleware.retry_handler.asyncio.sleep", skip_retry_delay)
-    retry_options: dict[str, RequestOption] = {
-        "RetryHandlerOption": RetryHandlerOption(delay=0, max_retries=1)
-    }
-    base_http = httpx.AsyncClient(
+    monkeypatch.setattr("onenexus_sdk_core.http.transport.uuid4", fake_uuid4)
+    monkeypatch.setattr("onenexus_sdk_core.http.transport.asyncio.sleep", skip_retry_delay)
+    retry_http = httpx.AsyncClient(
         transport=httpx.MockTransport(handler),
         base_url="https://cas.test",
     )
-    retry_http = KiotaClientFactory.create_with_default_middleware(base_http, retry_options)
 
     async with retry_http:
         cas = CasClient(
             base_url="https://cas.test",
             credentials=_credentials(),
             http_client=retry_http,
+            retry=RetryConfig(limit=1, base_delay=timedelta(0)),
         )
         create_request = CreateUserRequest(email="a@b.c", display_name="A B")
         suspend_request = SuspendUserRequest(user_id=user_id)

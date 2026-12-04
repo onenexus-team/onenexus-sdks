@@ -1,0 +1,612 @@
+from __future__ import annotations
+
+import asyncio
+import gc
+import threading
+import time
+import urllib.parse
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import jwt
+import pytest
+
+from helpers import MockOidc, StaticCredentials, rsa_private_key_pem
+from onenexus_sdk_core import (
+    IDEMPOTENCY_KEY_HEADER,
+    AccessToken,
+    AuthenticationError,
+    ClientContext,
+    PrivateKeyJwtCredentials,
+    RetryConfig,
+    SystemClock,
+    TokenGrantCredentials,
+    UnauthenticatedError,
+    UnavailableError,
+    WorkloadIdentityFileCredentials,
+    parse_platform_error,
+    validate_idempotency_key,
+)
+from onenexus_sdk_core.http.transport import _retry_delay, parse_retry_after, send_authorized
+
+_STALE = AccessToken("stale", datetime(2020, 1, 1, tzinfo=UTC))
+
+
+def _discovery_response(issuer: str, token_endpoint: str | None = None) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={"issuer": issuer, "token_endpoint": token_endpoint or f"{issuer}/token"},
+    )
+
+
+def _oidc_transport(
+    issuer: str,
+    on_token: Callable[[httpx.Request], httpx.Response],
+) -> httpx.MockTransport:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/.well-known/openid-configuration"):
+            return _discovery_response(issuer)
+        return on_token(request)
+
+    return httpx.MockTransport(handle)
+
+
+async def _no_sleep(_: float) -> None:
+    return None
+
+
+async def _send(
+    handler: Callable[[httpx.Request], httpx.Response] | httpx.AsyncBaseTransport,
+    *,
+    method: str = "GET",
+    url: str = "https://api.test/op",
+    headers: dict[str, str] | None = None,
+    creds: StaticCredentials | None = None,
+    context: ClientContext | None = None,
+    retry: RetryConfig | None = None,
+    request_timeout: float | None = 30.0,
+    sleep: Any = _no_sleep,
+) -> httpx.Response:
+    transport = (
+        handler if isinstance(handler, httpx.AsyncBaseTransport) else httpx.MockTransport(handler)
+    )
+    async with httpx.AsyncClient(transport=transport, base_url="https://api.test") as http:
+        return await send_authorized(
+            http,
+            creds or StaticCredentials(),
+            context or ClientContext(),
+            retry or RetryConfig(limit=2, base_delay=timedelta(0)),
+            method=method,
+            url=url,
+            headers=headers,
+            timeout=request_timeout,
+            sleep=sleep,
+        )
+
+
+class SlowSingleFlightTransport(httpx.AsyncBaseTransport):
+    def __init__(self, *, fail: bool = False) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.token_calls = 0
+        self._fail = fail
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/.well-known/openid-configuration"):
+            return _discovery_response("https://auth.singleflight.test")
+        self.token_calls += 1
+        self.started.set()
+        await self.release.wait()
+        if self._fail:
+            return httpx.Response(401, json={"error": "invalid_grant"})
+        return httpx.Response(
+            200, json={"access_token": "shared-at", "token_type": "Bearer", "expires_in": 3600}
+        )
+
+
+async def test_single_flight_caller_cancellation_preserves_shared_refresh() -> None:
+    transport = SlowSingleFlightTransport()
+    creds = TokenGrantCredentials(
+        token=_STALE,
+        refresh_token="rt-1",
+        issuer="https://auth.singleflight.test",
+        client_id="client-1",
+        transport=transport,
+    )
+    ctx = ClientContext()
+    caller_a = asyncio.create_task(creds.resolve(ctx))
+    caller_b = asyncio.create_task(creds.resolve(ctx))
+    await transport.started.wait()
+
+    caller_a.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller_a
+
+    transport.release.set()
+    assert (await caller_b).access_token == "shared-at"
+    assert transport.token_calls == 1
+
+
+async def test_abandoned_failed_refresh_emits_no_unhandled_task_exception() -> None:
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, object]] = []
+    previous_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, ctx: unhandled.append(ctx))
+    try:
+        transport = SlowSingleFlightTransport(fail=True)
+        creds = TokenGrantCredentials(
+            token=_STALE,
+            refresh_token="rt-1",
+            issuer="https://auth.singleflight.test",
+            client_id="client-1",
+            transport=transport,
+        )
+        caller = asyncio.create_task(creds.resolve(ClientContext()))
+        await transport.started.wait()
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+
+        transport.release.set()
+        await asyncio.sleep(0.02)
+        gc.collect()
+        await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(previous_handler)
+    assert unhandled == []
+
+
+async def test_discovery_recovers_after_transient_failure() -> None:
+    discovery_calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal discovery_calls
+        if request.url.path.endswith("/.well-known/openid-configuration"):
+            discovery_calls += 1
+            return (
+                httpx.Response(503, text="down")
+                if discovery_calls == 1
+                else _discovery_response("https://auth.recover.test")
+            )
+        return httpx.Response(
+            200, json={"access_token": "recovered-at", "token_type": "Bearer", "expires_in": 3600}
+        )
+
+    creds = PrivateKeyJwtCredentials(
+        issuer="https://auth.recover.test",
+        client_id="svc",
+        signing_key=rsa_private_key_pem(),
+        signing_key_id="kid-1",
+        transport=httpx.MockTransport(handle),
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        await creds.resolve(ClientContext())
+
+    assert (await creds.resolve(ClientContext())).access_token == "recovered-at"
+    assert discovery_calls == 2
+
+
+def test_credentials_reusable_across_multiple_asyncio_run_loops() -> None:
+    mock = MockOidc(issuer="https://auth.multiloop.test")
+    mock.queue_token(access_token="loop-1-at", expires_in=3600)
+    mock.queue_token(access_token="loop-2-at", expires_in=3600)
+
+    clock_now = [datetime(2026, 6, 1, 12, 0, tzinfo=UTC)]
+    context = ClientContext(clock=SystemClock(now=lambda: clock_now[0]))
+    creds = PrivateKeyJwtCredentials(
+        issuer=mock.issuer,
+        client_id="svc",
+        signing_key=rsa_private_key_pem(),
+        signing_key_id="kid-1",
+        transport=mock.transport(),
+    )
+
+    assert asyncio.run(creds.resolve(context)).access_token == "loop-1-at"
+    clock_now[0] += timedelta(hours=2)
+    assert asyncio.run(creds.resolve(context)).access_token == "loop-2-at"
+    assert len(mock.token_requests) == 2
+
+
+async def test_sync_and_async_refresh_are_mutually_exclusive() -> None:
+    sync_entered = threading.Event()
+    release_sync = threading.Event()
+    token_calls = 0
+
+    def on_sync_token(_req: httpx.Request) -> httpx.Response:
+        nonlocal token_calls
+        token_calls += 1
+        sync_entered.set()
+        release_sync.wait(timeout=5.0)
+        return httpx.Response(
+            200, json={"access_token": "from-sync", "token_type": "Bearer", "expires_in": 3600}
+        )
+
+    def fail_async(_req: httpx.Request) -> httpx.Response:
+        raise AssertionError("async refresh should observe the token cached by sync refresh")
+
+    creds = TokenGrantCredentials(
+        token=_STALE,
+        refresh_token="rt-1",
+        issuer="https://auth.mutex.test",
+        client_id="client-1",
+        transport=httpx.MockTransport(fail_async),
+        sync_transport=_oidc_transport("https://auth.mutex.test", on_sync_token),
+    )
+    context = ClientContext()
+    sync_result: list[AccessToken] = []
+    worker = threading.Thread(target=lambda: sync_result.append(creds.resolve_sync(context)))
+    worker.start()
+    assert sync_entered.wait(timeout=2.0)
+
+    async_task = asyncio.create_task(creds.resolve(context))
+    await asyncio.sleep(0.02)
+    release_sync.set()
+    async_token = await async_task
+    worker.join(timeout=2.0)
+
+    assert token_calls == 1
+    assert sync_result[0].access_token == "from-sync"
+    assert async_token.access_token == "from-sync"
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "is_json"),
+    [
+        (400, {"error": "INVALID_GRANT", "error_description": "expired"}, True),
+        (400, {"error": "invalid_client"}, True),
+        (400, "Bad Request HTML", False),
+        (403, "Forbidden HTML", False),
+    ],
+)
+async def test_oauth_400_and_non_json_403_map_to_authentication_error(
+    status: int, body: object, is_json: bool
+) -> None:
+    def on_token(_req: httpx.Request) -> httpx.Response:
+        if is_json:
+            return httpx.Response(status, json=body)
+        return httpx.Response(status, text=str(body), headers={"content-type": "text/html"})
+
+    creds = TokenGrantCredentials(
+        token=_STALE,
+        refresh_token="rt",
+        issuer="https://auth.err.test",
+        client_id="cid",
+        transport=_oidc_transport("https://auth.err.test", on_token),
+    )
+    with pytest.raises(AuthenticationError):
+        await creds.resolve(ClientContext())
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"access_token": "at", "expires_in": True},
+        {"access_token": "at", "expires_in": 0},
+        {"access_token": "at", "expires_in": -10},
+        {"access_token": "at", "token_type": "MAC"},
+        {"access_token": "at", "token_type": None},
+        {"access_token": "", "expires_in": 3600},
+    ],
+)
+async def test_token_grant_strict_validation_and_atomic_state_preservation(
+    bad: dict[str, object],
+) -> None:
+    payload = {
+        "refresh_token": "rotated-must-not-commit",
+        "id_token": "id-must-not-commit",
+        "scope": "mutated",
+        **bad,
+    }
+    creds = TokenGrantCredentials(
+        token=AccessToken("seed-at", datetime(2020, 1, 1, tzinfo=UTC)),
+        refresh_token="original-rt",
+        id_token="original-id",
+        scopes=("read",),
+        issuer="https://auth.val.test",
+        client_id="cid",
+        transport=_oidc_transport(
+            "https://auth.val.test", lambda _r: httpx.Response(200, json=payload)
+        ),
+    )
+    with pytest.raises(AuthenticationError):
+        await creds.resolve(ClientContext())
+    assert creds.id_token == "original-id"
+    assert creds.scopes == ("read",)
+    assert creds._cached.access_token == "seed-at"
+
+
+async def test_token_grant_null_clears_fields_and_omitted_carries_forward() -> None:
+    responses = [
+        {"access_token": "at-1", "token_type": "Bearer", "expires_in": 60},
+        {
+            "access_token": "at-2",
+            "token_type": "Bearer",
+            "expires_in": 60,
+            "refresh_token": None,
+            "id_token": None,
+            "scope": None,
+        },
+    ]
+    now = [datetime(2026, 6, 1, 12, 0, tzinfo=UTC)]
+    context = ClientContext(clock=SystemClock(now=lambda: now[0]))
+    creds = TokenGrantCredentials(
+        token=AccessToken("seed", now[0] - timedelta(seconds=10)),
+        refresh_token="rt-initial",
+        id_token="id-initial",
+        scopes=("s1", "s2"),
+        issuer="https://auth.null.test",
+        client_id="cid",
+        transport=_oidc_transport(
+            "https://auth.null.test", lambda _r: httpx.Response(200, json=responses.pop(0))
+        ),
+    )
+
+    assert (await creds.resolve(context)).access_token == "at-1"
+    assert creds.id_token == "id-initial"
+    assert creds.scopes == ("s1", "s2")
+
+    now[0] += timedelta(seconds=61)
+    assert (await creds.resolve(context)).access_token == "at-2"
+    assert creds.id_token is None
+    assert creds.scopes == ()
+
+
+async def test_short_lived_token_clamps_leeway_to_half_lifetime() -> None:
+    mock = MockOidc(issuer="https://auth.short.test")
+    mock.queue_token(access_token="short-at", expires_in=10)
+
+    now = [datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)]
+    context = ClientContext(
+        clock=SystemClock(now=lambda: now[0]),
+        refresh_leeway=timedelta(seconds=30),
+    )
+    creds = PrivateKeyJwtCredentials(
+        issuer=mock.issuer,
+        client_id="svc",
+        signing_key=rsa_private_key_pem(),
+        signing_key_id="kid-1",
+        transport=mock.transport(),
+    )
+
+    first = await creds.resolve(context)
+    now[0] += timedelta(seconds=3)
+    assert (await creds.resolve(context)) is first
+    assert len(mock.token_requests) == 1
+
+
+async def test_date_header_on_rejected_oidc_exchange_corrects_next_assertion_clock() -> None:
+    server_time = datetime(2026, 6, 1, 12, 10, 0, tzinfo=UTC)
+    local_time = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+    assertions: list[dict[str, object]] = []
+
+    def on_token(request: httpx.Request) -> httpx.Response:
+        form = dict(urllib.parse.parse_qsl(request.content.decode()))
+        assertions.append(jwt.decode(form["client_assertion"], options={"verify_signature": False}))
+        if len(assertions) == 1:
+            return httpx.Response(
+                401,
+                json={"error": "invalid_client"},
+                headers={"Date": format_datetime(server_time, usegmt=True)},
+            )
+        return httpx.Response(
+            200, json={"access_token": "after-skew", "token_type": "Bearer", "expires_in": 3600}
+        )
+
+    context = ClientContext(clock=SystemClock(now=lambda: local_time))
+    creds = PrivateKeyJwtCredentials(
+        issuer="https://auth.skew.test",
+        client_id="svc",
+        signing_key=rsa_private_key_pem(),
+        signing_key_id="kid-1",
+        transport=_oidc_transport("https://auth.skew.test", on_token),
+    )
+
+    with pytest.raises(AuthenticationError):
+        await creds.resolve(context)
+
+    assert (await creds.resolve(context)).access_token == "after-skew"
+    assert assertions[0]["iat"] == int(local_time.timestamp())
+    assert assertions[1]["iat"] == int(server_time.timestamp())
+    assert assertions[1]["nbf"] == int(server_time.timestamp())
+    assert assertions[1]["exp"] == int((server_time + timedelta(minutes=5)).timestamp())
+
+
+async def test_workload_identity_rejects_empty_file_and_mismatched_discovery_issuer(
+    tmp_path: Path,
+) -> None:
+    empty_file = tmp_path / "empty-token"
+    empty_file.write_text("   \n", encoding="utf-8")
+    creds = WorkloadIdentityFileCredentials(
+        issuer="https://auth.wif.test", token_path=str(empty_file)
+    )
+    with pytest.raises(AuthenticationError, match="empty"):
+        await creds.resolve(ClientContext())
+
+    token_file = tmp_path / "valid-token"
+    token_file.write_text("jwt-subject-token", encoding="utf-8")
+    mismatch_creds = WorkloadIdentityFileCredentials(
+        issuer="https://auth.wif.test",
+        token_path=str(token_file),
+        transport=httpx.MockTransport(lambda _r: _discovery_response("https://auth.evil.test")),
+    )
+    with pytest.raises(AuthenticationError, match="issuer mismatch"):
+        await mismatch_creds.resolve(ClientContext())
+
+
+def test_retry_delay_clamps_before_full_jitter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("onenexus_sdk_core.http.transport.random.random", lambda: 0.5)
+    retry = RetryConfig(
+        limit=5, base_delay=timedelta(seconds=1), backoff_limit=timedelta(seconds=4)
+    )
+    assert _retry_delay(4, retry) == 2.0
+
+
+async def test_retry_after_delta_date_and_exceeding_backoff_limit() -> None:
+    now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+    assert parse_retry_after("3", now) == 3.0
+    assert parse_retry_after(format_datetime(now + timedelta(seconds=4), usegmt=True), now) == 4.0
+    assert parse_retry_after("-5", now) is None
+
+    slept: list[float] = []
+
+    async def record_sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    responses = [
+        httpx.Response(429, headers={"Retry-After": "2"}, json={"code": "resource_exhausted"}),
+        httpx.Response(200, json={"ok": True}),
+    ]
+    ctx = ClientContext(clock=SystemClock(now=lambda: now))
+    retry = RetryConfig(limit=2, backoff_limit=timedelta(seconds=5))
+    resp = await _send(lambda _r: responses.pop(0), context=ctx, retry=retry, sleep=record_sleep)
+    assert resp.status_code == 200
+    assert slept == [2.0]
+
+    calls = 0
+
+    def too_long(_req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            429,
+            headers={"Retry-After": "60"},
+            json={"code": "resource_exhausted", "detail": "slow down"},
+        )
+
+    slept.clear()
+    with pytest.raises(Exception, match="slow down"):
+        await _send(too_long, context=ctx, retry=retry, sleep=record_sleep)
+    assert calls == 1
+    assert slept == []
+
+
+async def test_401_does_not_retry_when_resolved_token_is_unchanged() -> None:
+    calls = 0
+
+    def handle(_req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            401,
+            json={"code": "unauthenticated", "detail": "revoked"},
+            headers={"content-type": "application/problem+json"},
+        )
+
+    creds = StaticCredentials("same-token")
+    with pytest.raises(UnauthenticatedError, match="revoked"):
+        await _send(handle, method="POST", creds=creds)
+    assert calls == 1
+    assert creds.resolve_calls == 2
+
+
+async def test_transport_error_retry_matrix() -> None:
+    connect_calls = 0
+
+    def fail_connect_once(request: httpx.Request) -> httpx.Response:
+        nonlocal connect_calls
+        connect_calls += 1
+        if connect_calls == 1:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json={"ok": True})
+
+    assert (await _send(fail_connect_once, method="POST")).status_code == 200
+    assert connect_calls == 2
+
+    unkeyed_calls = 0
+
+    def fail_read_timeout(request: httpx.Request) -> httpx.Response:
+        nonlocal unkeyed_calls
+        unkeyed_calls += 1
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    with pytest.raises(httpx.ReadTimeout):
+        await _send(fail_read_timeout, method="POST")
+    assert unkeyed_calls == 1
+
+    for method, headers in (
+        ("GET", None),
+        ("POST", {IDEMPOTENCY_KEY_HEADER: "key-1234567890abcdef"}),
+    ):
+        attempts = 0
+
+        def fail_once(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise httpx.ReadTimeout("timed out", request=request)
+            return httpx.Response(200, json={"ok": True})
+
+        assert (await _send(fail_once, method=method, headers=headers)).status_code == 200
+        assert attempts == 2
+
+
+async def test_logical_timeout_bounds_entire_request() -> None:
+    class SlowTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            await asyncio.sleep(0.5)
+            return httpx.Response(200)
+
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        await _send(SlowTransport(), request_timeout=0.05)
+    assert time.monotonic() - started < 0.4
+
+
+async def test_invalid_idempotency_key_fails_before_credentials_or_network() -> None:
+    creds = StaticCredentials()
+    called = False
+
+    def handle(_req: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called = True
+        return httpx.Response(200)
+
+    with pytest.raises(ValueError, match=IDEMPOTENCY_KEY_HEADER):
+        validate_idempotency_key("short")
+    with pytest.raises(ValueError, match=IDEMPOTENCY_KEY_HEADER):
+        await _send(
+            handle,
+            method="POST",
+            creds=creds,
+            headers={IDEMPOTENCY_KEY_HEADER: "bad key with spaces"},
+        )
+    assert creds.resolve_calls == 0
+    assert called is False
+
+
+def test_parse_platform_error_handles_502_504_case_insensitive_code_and_html() -> None:
+    for status in (502, 503, 504):
+        err = parse_platform_error(
+            httpx.Response(
+                status,
+                text="<html>gateway</html>",
+                headers={"content-type": "text/html"},
+            )
+        )
+        assert isinstance(err, UnavailableError)
+        assert err.status == status
+
+    problem = parse_platform_error(
+        httpx.Response(
+            400,
+            json={
+                "type": "https://errors.onenexus.cloud/invalid",
+                "title": "Bad Input",
+                "code": "INVALID_ARGUMENT",
+                "detail": "email is invalid",
+                "instance": "/api/CreateUser",
+                "requestId": "req-42",
+                "errors": {"email": ["invalid", 123], "name": "required"},
+            },
+            headers={"content-type": "application/problem+json; charset=utf-8"},
+        )
+    )
+    assert problem.problem_type == "https://errors.onenexus.cloud/invalid"
+    assert problem.title == "Bad Input"
+    assert problem.instance == "/api/CreateUser"
+    assert problem.request_id == "req-42"
+    assert problem.field_errors == {"email": ["invalid"], "name": ["required"]}

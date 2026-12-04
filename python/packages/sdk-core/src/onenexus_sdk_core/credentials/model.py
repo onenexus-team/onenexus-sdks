@@ -15,6 +15,7 @@ restarts, log records, and clock observations; relative durations are not.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Protocol, runtime_checkable
@@ -59,20 +60,30 @@ class SystemClock:
     """Default :class:`Clock` backed by the system clock plus an observed delta.
 
     Structurally satisfies the :class:`Clock` protocol without inheriting it.
+    An optional ``now`` callable may be supplied for deterministic testing.
     """
 
-    __slots__ = ("_delta",)
+    __slots__ = ("_delta", "_now")
 
-    def __init__(self) -> None:
+    def __init__(self, now: Callable[[], datetime] | None = None) -> None:
+        self._now = now
         self._delta = timedelta(0)
 
+    def _current_utc(self) -> datetime:
+        current = self._now() if self._now is not None else datetime.now(UTC)
+        if current.tzinfo is None:
+            return current.replace(tzinfo=UTC)
+        return current.astimezone(UTC)
+
     def server_now(self) -> datetime:
-        return datetime.now(UTC) + self._delta
+        return self._current_utc() + self._delta
 
     def observe_server_time(self, server_date: datetime) -> None:
         if server_date.tzinfo is None:
             server_date = server_date.replace(tzinfo=UTC)
-        self._delta = server_date - datetime.now(UTC)
+        else:
+            server_date = server_date.astimezone(UTC)
+        self._delta = server_date - self._current_utc()
 
 
 @dataclass(frozen=True, slots=True)
