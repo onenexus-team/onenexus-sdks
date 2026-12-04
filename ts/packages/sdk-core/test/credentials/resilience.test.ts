@@ -424,6 +424,97 @@ describe('OIDC discovery recovery, OAuth 400 fail-fast, and Date skew correction
         await expect(strictCreds.resolve(context)).rejects.toThrow(/expires_in/);
     });
 
+    it('defaults omitted token_type to Bearer consistently across token-grant, private-key-jwt, and workload-identity flows', async () => {
+        const context = makeContext();
+        const serverMetadata = {
+            issuer: 'https://auth.acme.test',
+            token_endpoint: 'https://auth.acme.test/oauth/token',
+        };
+        const sdk = new OneNexusSdk({
+            context,
+            fetch: () =>
+                Promise.resolve(
+                    Response.json({
+                        access_token: 'at-no-type',
+                        expires_in: 300,
+                    }),
+                ),
+        });
+
+        // 1. TokenGrantCredentials
+        const tokenGrant = sdk.createTokenGrantCredentials({
+            clientId: 'client-1',
+            refreshToken: 'rt-1',
+            serverMetadata,
+            token: { accessToken: 'expired', tokenType: 'Bearer', expiresAt: new Date(0) },
+        });
+        await expect(tokenGrant.resolve(context)).resolves.toMatchObject({
+            accessToken: 'at-no-type',
+            tokenType: 'Bearer',
+        });
+
+        // 2. PrivateKeyJwtCredentials
+        const keyPair = await crypto.subtle.generateKey(
+            { name: 'ECDSA', namedCurve: 'P-256' },
+            true,
+            ['sign', 'verify'],
+        );
+        const pkJwt = sdk.createPrivateKeyJwtCredentials({
+            clientId: 'client-1',
+            signingKey: keyPair.privateKey,
+            signingKeyId: 'kid-1',
+            serverMetadata,
+        });
+        await expect(pkJwt.resolve(context)).resolves.toMatchObject({
+            accessToken: 'at-no-type',
+            tokenType: 'Bearer',
+        });
+
+        // 3. WorkloadIdentityFileCredentials
+        const dir = await mkdtemp(join(tmpdir(), 'nx-wi-type-'));
+        tempDirs.push(dir);
+        const tokenPath = join(dir, 'token');
+        await writeFile(tokenPath, 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ3b3JrbG9hZCJ9.sig');
+        const wi = new WorkloadIdentityFileCredentials({
+            sdk,
+            tokenPath,
+            serverMetadata,
+        });
+        await expect(wi.resolve(context)).resolves.toMatchObject({
+            accessToken: 'at-no-type',
+            tokenType: 'Bearer',
+        });
+
+        // Explicit invalid token_type (null / non-Bearer) is still rejected across flows.
+        for (const invalidTokenType of [null, 'MAC']) {
+            const badSdk = new OneNexusSdk({
+                context,
+                fetch: () =>
+                    Promise.resolve(
+                        Response.json({
+                            access_token: 'at-bad',
+                            token_type: invalidTokenType,
+                            expires_in: 300,
+                        }),
+                    ),
+            });
+            const badGrant = badSdk.createTokenGrantCredentials({
+                clientId: 'client-1',
+                refreshToken: 'rt-1',
+                serverMetadata,
+                token: { accessToken: 'expired', tokenType: 'Bearer', expiresAt: new Date(0) },
+            });
+            await expect(badGrant.resolve(context)).rejects.toThrow();
+
+            const badWi = new WorkloadIdentityFileCredentials({
+                sdk: badSdk,
+                tokenPath,
+                serverMetadata,
+            });
+            await expect(badWi.resolve(context)).rejects.toThrow(/token_type/);
+        }
+    });
+
     it('supports loopback HTTP issuers in OIDC discovery while still rejecting non-loopback HTTP token endpoints', async () => {
         const context = makeContext();
         const loopbackIssuer = 'http://127.0.0.1:18080';

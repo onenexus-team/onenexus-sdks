@@ -12,15 +12,17 @@ import {
 import { IDEMPOTENCY_KEY_PATTERN } from './internal.js';
 import { OneNexusSdk } from './sdk.js';
 
-const MOVED_TO_SDK_OPTIONS = [
-    'fetch',
-    'retry',
-    'timeoutMs',
-    'maxRetries',
-    'maxRetryDelayMs',
-    'context',
-    'middlewares',
-] as const;
+const MOVED_TO_SDK_OPTIONS: Readonly<Record<string, string>> = {
+    fetch: 'sdk.fetch',
+    retry: 'sdk.maxRetries / sdk.maxRetryDelayMs',
+    timeout: 'sdk.timeoutMs',
+    timeoutMs: 'sdk.timeoutMs',
+    refreshLeewayMs: 'sdk.context.refreshLeewayMs',
+    maxRetries: 'sdk.maxRetries',
+    maxRetryDelayMs: 'sdk.maxRetryDelayMs',
+    context: 'sdk.context',
+    middlewares: 'sdk.middlewares',
+};
 
 /** Construction options shared by OneNexus service clients. */
 export interface ServiceClientOptions {
@@ -80,10 +82,15 @@ export abstract class ClientBase {
 
     protected constructor(options: ServiceClientOptions, service: ServiceDescriptor) {
         const optionRecord = options as unknown as Record<string, unknown>;
-        const movedOptions = MOVED_TO_SDK_OPTIONS.filter((key) => optionRecord[key] !== undefined);
+        const movedOptions = Object.entries(MOVED_TO_SDK_OPTIONS).filter(
+            ([key]) => optionRecord[key] !== undefined,
+        );
         if (movedOptions.length > 0) {
+            const detail = movedOptions
+                .map(([key, replacement]) => `'${key}' -> ${replacement}`)
+                .join(', ');
             throw new TypeError(
-                `Service client option(s) ${movedOptions.map((key) => `'${key}'`).join(', ')} moved to OneNexusSdk. ` +
+                `Service client option(s) moved to OneNexusSdk (${detail}). ` +
                     'Configure them on `new OneNexusSdk({ ... })` and pass `{ sdk }` to the client.',
             );
         }

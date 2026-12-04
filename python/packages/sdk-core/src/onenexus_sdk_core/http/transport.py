@@ -163,6 +163,7 @@ async def send_authorized_request(
     timeout: float | None = DEFAULT_TIMEOUT,  # noqa: ASYNC109
     pinned_token: AccessToken | None = None,
     allow_401_retry: bool = True,
+    use_client_auth: bool = False,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> httpx.Response:
     """Execute one logical authorized request with deadline, retries, and clock observation.
@@ -189,7 +190,10 @@ async def send_authorized_request(
                 has_idempotency_key = _validate_request_idempotency_header(request.headers)
 
             try:
-                response = await http.send(request)
+                response = await http.send(
+                    request,
+                    auth=httpx.USE_CLIENT_DEFAULT if use_client_auth else None,
+                )
             except httpx.TransportError as exc:
                 if deadline is not None and time.monotonic() >= deadline:
                     raise TimeoutError("OneNexus HTTP request timed out.") from exc

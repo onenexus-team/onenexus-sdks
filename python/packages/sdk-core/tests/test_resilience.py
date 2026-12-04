@@ -633,6 +633,7 @@ async def test_kiota_adapter_pinned_token_overrides_defaults_and_keeps_extension
 
     async with httpx.AsyncClient(
         base_url="https://api.test",
+        auth=httpx.BasicAuth("basic-user", "basic-pass"),
         headers={"authorization": "Bearer default-shared"},
         transport=httpx.MockTransport(handle),
     ) as shared_http:
@@ -644,14 +645,14 @@ async def test_kiota_adapter_pinned_token_overrides_defaults_and_keeps_extension
         )
         tracer = trace.get_tracer(__name__)
 
-        # 1. Normal call overrides shared client default Authorization and keeps request_options.
+        # 1. Normal call overrides shared client default Authorization and client auth=.
         req1 = RequestInformation(Method.GET, "https://api.test/ping")
         marker = MarkerOption()
         req1.add_request_options([marker])
         with tracer.start_as_current_span("t1") as span:
             await adapter.get_http_response_message(req1, span)
 
-        # 2. PinnedTokenOption always wins over client defaults and explicit headers.
+        # 2. PinnedTokenOption always wins over client defaults, auth=, and explicit headers.
         req2 = RequestInformation(Method.POST, "https://api.test/routed")
         req2.headers.try_add("Authorization", "Bearer stale-explicit")
         pinned = PinnedTokenOption(AccessToken("at-pinned", datetime(2030, 1, 1, tzinfo=UTC)))
@@ -659,19 +660,73 @@ async def test_kiota_adapter_pinned_token_overrides_defaults_and_keeps_extension
         with tracer.start_as_current_span("t2") as span:
             await adapter.get_http_response_message(req2, span)
 
-        # 3. Explicit RequestInformation Authorization is preserved when not pinned.
+        # 3. Explicit RequestInformation Authorization is preserved over client auth=.
         req3 = RequestInformation(Method.GET, "https://api.test/explicit")
         req3.headers.try_add("Authorization", "Bearer caller-explicit")
         with tracer.start_as_current_span("t3") as span:
             await adapter.get_http_response_message(req3, span)
 
+        # 4. Direct send_authorized also disables inherited client auth=.
+        await send_authorized(
+            shared_http,
+            StaticCredentials("at-direct"),
+            ClientContext(),
+            RetryConfig(limit=0),
+            method="GET",
+            url="https://api.test/direct",
+        )
+
     assert [auth for auth, _ in observed] == [
         "Bearer at-resolved",
         "Bearer at-pinned",
         "Bearer caller-explicit",
+        "Bearer at-direct",
     ]
     assert "kiota_request_options" in observed[0][1]
     assert observed[0][1]["kiota_request_options"]["test.marker"] is marker  # type: ignore[index]
+
+
+async def test_kiota_adapter_enforces_allowed_hosts_for_pinned_and_unpinned_tokens() -> None:
+    from kiota_abstractions.method import Method
+    from kiota_abstractions.request_information import RequestInformation
+    from opentelemetry import trace
+
+    from onenexus_sdk_core import PinnedTokenOption, create_kiota_request_adapter
+
+    observed: list[tuple[str, str | None]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        observed.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(
+        base_url="https://api.allowed.test",
+        transport=httpx.MockTransport(handle),
+    ) as http_client:
+        adapter = create_kiota_request_adapter(
+            base_url="https://api.allowed.test",
+            credentials=StaticCredentials("at-secret"),
+            http_client=http_client,
+            allowed_hosts=["api.allowed.test"],
+            retry=RetryConfig(limit=0),
+        )
+        tracer = trace.get_tracer(__name__)
+
+        # Routed/pinned call targeting an excluded host fails before sending any request.
+        routed = RequestInformation(Method.POST, "https://other.blocked.test/api/AssumeS3Role")
+        routed.add_request_options(
+            [PinnedTokenOption(AccessToken("at-pinned", datetime(2030, 1, 1, tzinfo=UTC)))]
+        )
+        with tracer.start_as_current_span("blocked-pinned") as span:
+            with pytest.raises(ValueError, match="allowed_hosts"):
+                await adapter.get_http_response_message(routed, span)
+        assert observed == []
+
+        # Non-pinned call targeting an excluded host sends no SDK bearer token.
+        unpinned = RequestInformation(Method.GET, "https://other.blocked.test/public")
+        with tracer.start_as_current_span("blocked-unpinned") as span:
+            await adapter.get_http_response_message(unpinned, span)
+        assert observed == [("https://other.blocked.test/public", None)]
 
 
 async def test_discovered_token_endpoint_preserves_trailing_slash_and_query() -> None:
@@ -691,9 +746,13 @@ async def test_discovered_token_endpoint_preserves_trailing_slash_and_query() ->
 async def test_token_cache_works_with_eager_task_factory() -> None:
     from onenexus_sdk_core.credentials._oidc import TokenCache
 
+    eager_task_factory = getattr(asyncio, "eager_task_factory", None)
+    if eager_task_factory is None:
+        pytest.skip("asyncio.eager_task_factory requires Python 3.12+")
+
     loop = asyncio.get_running_loop()
     previous = loop.get_task_factory()
-    loop.set_task_factory(asyncio.eager_task_factory)
+    loop.set_task_factory(eager_task_factory)
     try:
         cache = TokenCache()
         clock = SystemClock()
@@ -750,8 +809,11 @@ async def test_resolve_sync_on_active_refresh_loop_raises_without_deadlock() -> 
     assert token.access_token == "at-async"
 
 
-async def test_shared_oidc_refresh_is_bounded_by_sdk_timeout() -> None:
+async def test_shared_oidc_refresh_is_bounded_by_sdk_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from onenexus_sdk_core import OneNexusSdk
+    from onenexus_sdk_core.credentials._oidc import ServerMetadata, TokenCache
 
     class HangingTransport(httpx.AsyncBaseTransport):
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -773,3 +835,77 @@ async def test_shared_oidc_refresh_is_bounded_by_sdk_timeout() -> None:
             with pytest.raises(TimeoutError):
                 await creds.resolve(sdk.create_client_context())
             assert time.monotonic() - started < 0.4
+
+    # Workload identity file read is also inside the shared refresh timeout.
+    token_file = tmp_path / "token"
+    token_file.write_text("projected-jwt", encoding="utf-8")
+    read_calls = 0
+
+    async with OneNexusSdk(
+        endpoints={"cas": "https://auth.wif-slow.test"},
+        http_client=httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _r: httpx.Response(200, json={"access_token": "wif-ok", "expires_in": 3600})
+            )
+        ),
+        timeout=0.02,
+    ) as sdk:
+        wi = sdk.create_workload_identity_credentials(
+            token_path=str(token_file),
+            server_metadata=ServerMetadata(
+                issuer="https://auth.wif-slow.test",
+                token_endpoint="https://auth.wif-slow.test/oauth/token",
+            ),
+        )
+
+        def slow_then_fast_read() -> str:
+            nonlocal read_calls
+            read_calls += 1
+            if read_calls == 1:
+                time.sleep(0.12)
+            return "projected-jwt"
+
+        monkeypatch.setattr(wi, "_read_identity_token", slow_then_fast_read)
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            await wi.resolve(sdk.create_client_context())
+        assert time.monotonic() - started < 0.1
+        # A subsequent call is not stuck behind the timed-out refresh and succeeds.
+        assert (await wi.resolve(sdk.create_client_context())).access_token == "wif-ok"
+
+    # Waiting on a held _refresh_lock is also bounded by the shared refresh timeout.
+    cache = TokenCache()
+    clock = SystemClock()
+    lock_held = threading.Event()
+    release_lock = threading.Event()
+
+    def hold_refresh_lock() -> None:
+        with cache._refresh_lock:
+            lock_held.set()
+            release_lock.wait(timeout=2.0)
+
+    blocker = threading.Thread(target=hold_refresh_lock)
+    blocker.start()
+    assert lock_held.wait(timeout=1.0)
+    try:
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            await cache.get_or_refresh(
+                clock,
+                timedelta(seconds=30),
+                lambda: asyncio.sleep(0, result=(_STALE, timedelta(hours=1))),
+                timeout=0.02,
+            )
+        assert time.monotonic() - started < 0.1
+    finally:
+        release_lock.set()
+        blocker.join(timeout=2.0)
+
+    async def fresh_after_release() -> tuple[AccessToken, timedelta]:
+        return AccessToken("after-lock", clock.server_now() + timedelta(hours=1)), timedelta(
+            hours=1
+        )
+
+    assert (
+        await cache.get_or_refresh(clock, timedelta(seconds=30), fresh_after_release, timeout=1.0)
+    ).access_token == "after-lock"

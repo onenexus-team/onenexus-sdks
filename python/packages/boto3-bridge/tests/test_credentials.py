@@ -303,10 +303,16 @@ def test_bridge_uses_finite_default_timeout_observes_date_and_accepts_sdk() -> N
 
 
 def test_bridge_reuses_sdk_sync_http_client_without_closing_it() -> None:
-    observed: list[tuple[str, str | None]] = []
+    observed: list[tuple[str, str | None, str | None]] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        observed.append((str(request.url), request.headers.get("x-custom-ca")))
+        observed.append(
+            (
+                str(request.url),
+                request.headers.get("x-custom-ca"),
+                request.headers.get("authorization"),
+            )
+        )
         return httpx.Response(
             200,
             json={
@@ -319,7 +325,8 @@ def test_bridge_reuses_sdk_sync_http_client_without_closing_it() -> None:
 
     with httpx.Client(
         transport=httpx.MockTransport(handle),
-        headers={"X-Custom-CA": "corp-ca"},
+        auth=httpx.BasicAuth("basic-user", "basic-pass"),
+        headers={"X-Custom-CA": "corp-ca", "authorization": "Bearer default-shared"},
     ) as shared_sync_client:
         sdk = OneNexusSdk(
             endpoints={"cas": "https://auth.sdk.invalid"},
@@ -335,7 +342,9 @@ def test_bridge_reuses_sdk_sync_http_client_without_closing_it() -> None:
         metadata = bridge.refreshable_credentials.get_frozen_credentials()
 
         assert metadata.access_key == "AKIA-SDK"
-        assert observed == [("https://auth.sdk.invalid/api/AssumeS3Role", "corp-ca")]
+        assert observed == [
+            ("https://auth.sdk.invalid/api/AssumeS3Role", "corp-ca", "Bearer cas-at")
+        ]
         assert not shared_sync_client.is_closed
 
 

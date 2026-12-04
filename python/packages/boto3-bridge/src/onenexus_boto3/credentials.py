@@ -182,19 +182,23 @@ class WorkloadIdentityS3Credentials:
             "Authorization": f"{token.token_type} {token.access_token}",
         }
         if self._sdk is not None and self._transport is None and self._verify is True:
-            if self._explicit_timeout is not None:
-                response = self._sdk.sync_http_client.post(
+            request = (
+                self._sdk.sync_http_client.build_request(
+                    "POST",
                     url,
                     json=payload,
                     headers=headers,
                     timeout=self._explicit_timeout,
                 )
-            else:
-                response = self._sdk.sync_http_client.post(
+                if self._explicit_timeout is not None
+                else self._sdk.sync_http_client.build_request(
+                    "POST",
                     url,
                     json=payload,
                     headers=headers,
                 )
+            )
+            response = self._sdk.sync_http_client.send(request, auth=None)
         else:
             with httpx.Client(
                 verify=self._verify,

@@ -110,15 +110,31 @@ describe('ClientBase', () => {
                     expiresAt: new Date(2_000_000_000_000),
                 }),
         };
-        const legacyOptions = {
+        const legacyFetchRetry = {
             baseUrl: 'https://auth.acme.test',
             credentials,
             fetch: globalThis.fetch,
             retry: { limit: 0 },
         };
+        const legacyTimeout = {
+            baseUrl: 'https://auth.acme.test',
+            credentials,
+            timeout: 5_000,
+        };
+        const legacyLeeway = {
+            baseUrl: 'https://auth.acme.test',
+            credentials,
+            refreshLeewayMs: 10_000,
+        };
 
-        expect(() => new TestClient(legacyOptions as unknown as ServiceClientOptions)).toThrow(
-            /Service client option\(s\) 'fetch', 'retry' moved to OneNexusSdk/,
+        expect(() => new TestClient(legacyFetchRetry as unknown as ServiceClientOptions)).toThrow(
+            /'fetch' -> sdk\.fetch, 'retry' -> sdk\.maxRetries \/ sdk\.maxRetryDelayMs/,
+        );
+        expect(() => new TestClient(legacyTimeout as unknown as ServiceClientOptions)).toThrow(
+            /'timeout' -> sdk\.timeoutMs/,
+        );
+        expect(() => new TestClient(legacyLeeway as unknown as ServiceClientOptions)).toThrow(
+            /'refreshLeewayMs' -> sdk\.context\.refreshLeewayMs/,
         );
     });
 });

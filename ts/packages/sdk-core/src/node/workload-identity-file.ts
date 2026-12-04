@@ -129,9 +129,15 @@ export class WorkloadIdentityFileCredentials implements Credentials {
     }
 
     private async refresh(context: ClientContext): Promise<OidcTokenGrant> {
+        const deadline = deadlineSignal(this.sdk.timeoutMs);
         const tokenPath = this.config.tokenPath ?? DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH;
         // Read on every refresh — the runtime rotates the projection in place.
-        const identityToken = (await readFile(tokenPath, 'utf-8')).trim();
+        const identityToken = (
+            await readFile(tokenPath, {
+                encoding: 'utf-8',
+                ...(deadline !== undefined && { signal: deadline }),
+            })
+        ).trim();
         if (identityToken.length === 0) {
             throw new Error(`Workload identity token file '${tokenPath}' is empty.`);
         }
@@ -147,7 +153,7 @@ export class WorkloadIdentityFileCredentials implements Credentials {
             parameters['scope'] = this.config.scopes.join(' ');
         }
 
-        const fetch = oidcFetch(this.sdk.fetch, context.clock, deadlineSignal(this.sdk.timeoutMs));
+        const fetch = oidcFetch(this.sdk.fetch, context.clock, deadline);
         try {
             const tokenEndpoint = await this.tokenEndpoint.get(() =>
                 this.discoverTokenEndpoint(fetch),

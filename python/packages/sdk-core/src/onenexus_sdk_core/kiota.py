@@ -119,7 +119,11 @@ class _PlatformKiotaAdapter(HttpxRequestAdapter):
             )
             has_explicit_auth = request_info.headers.contains("authorization")
             allow_host = self._allowed_hosts.is_url_host_valid(str(base_request.url))
-            use_token = pinned_token is not None or (not has_explicit_auth and allow_host)
+            if pinned_token is not None and not allow_host:
+                raise ValueError(
+                    f"Host {base_request.url.host!r} is not in allowed_hosts for routed request."
+                )
+            use_token = allow_host and (pinned_token is not None or not has_explicit_auth)
 
             def build_request(token: AccessToken) -> httpx.Request:
                 headers = {
@@ -153,6 +157,7 @@ class _PlatformKiotaAdapter(HttpxRequestAdapter):
                 timeout=self._timeout,
                 pinned_token=effective_pinned,
                 allow_401_retry=use_token and pinned_token is None,
+                use_client_auth=not (use_token or has_explicit_auth),
                 sleep=self._sleep,
             )
 

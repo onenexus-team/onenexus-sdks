@@ -143,6 +143,8 @@ class TokenCache:
         clock: Clock,
         leeway: timedelta,
         refresher: Callable[[], Awaitable[tuple[AccessToken, timedelta | None]]],
+        *,
+        timeout: float | None = None,  # noqa: ASYNC109
     ) -> AccessToken:
         loop = asyncio.get_running_loop()
         leader = False
@@ -162,7 +164,7 @@ class TokenCache:
             shared.add_done_callback(_consume_future_exception)
             try:
                 task = loop.create_task(
-                    self._run_async_refresh(loop, clock, leeway, refresher)
+                    self._run_async_refresh(loop, clock, leeway, refresher, timeout=timeout)
                 )
             except BaseException as exc:
                 with self._state_lock:
@@ -199,6 +201,8 @@ class TokenCache:
         clock: Clock,
         leeway: timedelta,
         refresher: Callable[[], Awaitable[tuple[AccessToken, timedelta | None]]],
+        *,
+        timeout: float | None = None,  # noqa: ASYNC109
     ) -> AccessToken:
         gate = threading.Lock()
         abandoned = False
@@ -214,20 +218,21 @@ class TokenCache:
                 acquired = True
 
         try:
-            if self._refresh_lock.acquire(blocking=False):
-                acquired = True
-            else:
-                await asyncio.to_thread(_acquire_blocking)
-            with self._state_lock:
-                self._refresh_owner_loop = loop
-                fresh = self._fresh_locked(clock, leeway)
-                if fresh is not None:
-                    return fresh
-            token, lifetime = await refresher()
-            with self._state_lock:
-                self._cached = token
-                self._cached_lifetime = lifetime
-            return token
+            async with asyncio.timeout(timeout):
+                if self._refresh_lock.acquire(blocking=False):
+                    acquired = True
+                else:
+                    await asyncio.to_thread(_acquire_blocking)
+                with self._state_lock:
+                    self._refresh_owner_loop = loop
+                    fresh = self._fresh_locked(clock, leeway)
+                    if fresh is not None:
+                        return fresh
+                token, lifetime = await refresher()
+                with self._state_lock:
+                    self._cached = token
+                    self._cached_lifetime = lifetime
+                return token
         finally:
             with gate:
                 abandoned = True
@@ -317,28 +322,28 @@ def resolve_required_issuer(
     raise ValueError(f"{owner} requires issuer, sdk, or server_metadata.")
 
 
+def refresh_timeout(sdk: OneNexusSdk | None) -> float | None:
+    """Return the logical deadline (seconds) for one shared credential refresh."""
+    return sdk.timeout if sdk is not None else DEFAULT_TIMEOUT
+
+
 @asynccontextmanager
 async def async_oidc_http(
     sdk: OneNexusSdk | None,
     transport: httpx.AsyncBaseTransport | None,
 ) -> AsyncIterator[httpx.AsyncClient]:
-    """Borrow the SDK's shared async client or open a bounded standalone client.
-
-    Bounds the full async OIDC refresh (discovery + token exchange) with the
-    SDK's logical timeout independently of caller cancellation.
-    """
-    timeout = sdk.timeout if sdk is not None else DEFAULT_TIMEOUT
+    """Borrow the SDK's shared async client or open a bounded standalone client."""
+    if sdk is not None and transport is None:
+        yield sdk.http_client
+        return
+    timeout = refresh_timeout(sdk)
     connect_timeout = sdk.connect_timeout if sdk is not None else DEFAULT_CONNECT_TIMEOUT
-    async with asyncio.timeout(timeout):
-        if sdk is not None and transport is None:
-            yield sdk.http_client
-            return
-        async with httpx.AsyncClient(
-            transport=transport,
-            timeout=default_httpx_timeout(timeout, connect_timeout),
-            follow_redirects=False,
-        ) as client:
-            yield client
+    async with httpx.AsyncClient(
+        transport=transport,
+        timeout=default_httpx_timeout(timeout, connect_timeout),
+        follow_redirects=False,
+    ) as client:
+        yield client
 
 
 @contextmanager
@@ -350,7 +355,7 @@ def sync_oidc_http(
     if sdk is not None and sync_transport is None:
         yield sdk.sync_http_client
         return
-    timeout = sdk.timeout if sdk is not None else DEFAULT_TIMEOUT
+    timeout = refresh_timeout(sdk)
     connect_timeout = sdk.connect_timeout if sdk is not None else DEFAULT_CONNECT_TIMEOUT
     with httpx.Client(
         transport=sync_transport,

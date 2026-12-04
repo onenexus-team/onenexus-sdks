@@ -63,6 +63,35 @@ export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal | undefine
     });
 }
 
+/**
+ * Wait for a `Response`-producing promise while honoring `signal`, even if the
+ * underlying `fetch` or middleware ignores `signal`. Any response that arrives
+ * after abort has its body cancelled, and late rejections are suppressed.
+ */
+export async function raceAbortResponse(
+    promise: Promise<Response>,
+    signal: AbortSignal | undefined,
+): Promise<Response> {
+    let response: Response;
+    try {
+        response = await raceAbort(promise, signal);
+    } catch (error) {
+        if (signal?.aborted) {
+            void promise.then(
+                (lateResponse) => discardBody(lateResponse),
+                () => {},
+            );
+            throw abortReason(signal);
+        }
+        throw error;
+    }
+    if (signal?.aborted) {
+        discardBody(response);
+        throw abortReason(signal);
+    }
+    return response;
+}
+
 /** Wait `delayMs`, rejecting early with the abort reason when `signal` aborts. */
 export function sleep(delayMs: number, signal: AbortSignal | undefined): Promise<void> {
     if (signal?.aborted) return Promise.reject(abortReason(signal));

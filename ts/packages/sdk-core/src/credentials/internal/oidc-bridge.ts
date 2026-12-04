@@ -22,6 +22,7 @@ import {
     combineSignals,
     observeServerDate,
     raceAbort,
+    raceAbortResponse,
     validateEndpoint,
 } from '../../internal.js';
 import type { AccessToken, ClientContext, Clock } from '../credentials.js';
@@ -162,7 +163,10 @@ export function oidcFetch(
 ): (url: string, init: CustomFetchOptions) => Promise<Response> {
     return async (url, init) => {
         const signal = combineSignals(init.signal, deadline);
-        const response = await fetch(url, { ...(init as RequestInit), ...(signal && { signal }) });
+        const response = await raceAbortResponse(
+            fetch(url, { ...(init as RequestInit), ...(signal && { signal }) }),
+            signal,
+        );
         observeServerDate(clock, response);
         return response;
     };
@@ -173,10 +177,11 @@ export function oidcFetch(
  * payload so {@link toTokenGrant} validates the server's raw values.
  *
  * `openid-client` rejects explicit `null` for optional fields like
- * `refresh_token` and silently coerces string `expires_in` values into numbers.
- * Stripping clearable `null` fields only from the cloned response handed to
+ * `refresh_token`, requires `token_type` to be present, and silently coerces
+ * string `expires_in` values into numbers. Adjusting only clearable `null`
+ * fields and an omitted `token_type` on the cloned response handed to
  * `openid-client` keeps its HTTP/OAuth protocol checks intact while allowing
- * `toTokenGrant` to enforce strict types and `null` clearing on the raw body.
+ * `toTokenGrant` to enforce one consistent contract across all credential flows.
  */
 export async function runTokenGrant(
     configuration: Configuration,
@@ -204,13 +209,17 @@ export async function runTokenGrant(
         const hasClearableNull = CLEARABLE_NULL_FIELDS.some(
             (field) => Object.hasOwn(record, field) && record[field] === null,
         );
-        if (!hasClearableNull) {
+        const missingTokenType = !Object.hasOwn(record, 'token_type');
+        if (!hasClearableNull && !missingTokenType) {
             return cloneResponse(response, text);
         }
 
         const sanitized: Record<string, unknown> = { ...record };
         for (const field of CLEARABLE_NULL_FIELDS) {
             if (sanitized[field] === null) delete sanitized[field];
+        }
+        if (missingTokenType) {
+            sanitized['token_type'] = 'Bearer';
         }
         const headers = new Headers(response.headers);
         headers.delete('content-length');

@@ -55,7 +55,10 @@ class PrivateKeyJwtCredentials:
 
     async def resolve(self, context: ClientContext) -> AccessToken:
         return await self._cache.get_or_refresh(
-            context.clock, context.refresh_leeway, lambda: self._mint(context)
+            context.clock,
+            context.refresh_leeway,
+            lambda: self._mint(context),
+            timeout=_oidc.refresh_timeout(self._sdk),
         )
 
     def resolve_sync(self, context: ClientContext) -> AccessToken:

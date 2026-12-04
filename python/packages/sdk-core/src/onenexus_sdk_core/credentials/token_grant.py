@@ -77,7 +77,10 @@ class TokenGrantCredentials:
             self._refresh_leeway if self._refresh_leeway is not None else context.refresh_leeway
         )
         return await self._cache.get_or_refresh(
-            context.clock, leeway, lambda: self._refresh(context)
+            context.clock,
+            leeway,
+            lambda: self._refresh(context),
+            timeout=_oidc.refresh_timeout(self._sdk),
         )
 
     def resolve_sync(self, context: ClientContext) -> AccessToken:

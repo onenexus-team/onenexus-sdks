@@ -11,6 +11,7 @@ import {
     IDEMPOTENCY_KEY_PATTERN,
     observeServerDate,
     raceAbort,
+    raceAbortResponse,
     sleep as defaultSleep,
 } from '../internal.js';
 import {
@@ -147,17 +148,20 @@ export class PlatformTransportMiddleware implements Middleware {
 
             let response: Response;
             try {
-                response = await next.execute(
-                    targetUrl,
-                    {
-                        ...requestInit,
-                        headers: withAuthorizationHeader(
-                            requestInit.headers,
-                            `${token.tokenType} ${token.accessToken}`,
-                        ),
-                        ...(signal !== undefined && { signal }),
-                    },
-                    requestOptions,
+                response = await raceAbortResponse(
+                    next.execute(
+                        targetUrl,
+                        {
+                            ...requestInit,
+                            headers: withAuthorizationHeader(
+                                requestInit.headers,
+                                `${token.tokenType} ${token.accessToken}`,
+                            ),
+                            ...(signal !== undefined && { signal }),
+                        },
+                        requestOptions,
+                    ),
+                    signal,
                 );
             } catch (error) {
                 if (signal?.aborted) throw abortReason(signal);

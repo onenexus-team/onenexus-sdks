@@ -215,7 +215,7 @@ describe('PlatformTransportMiddleware resilience', () => {
         expect(sleeps).toEqual([2_000]);
     });
 
-    it('enforces one logical total timeout even when custom credentials ignore AbortSignal', async () => {
+    it('enforces one logical total timeout even when custom credentials or fetch ignore AbortSignal', async () => {
         // Initial credential resolution ignores signal
         const mwInitial = makeMiddleware(() => Promise.resolve(new Response('ok', { status: 200 })), {
             credentials: {
@@ -248,6 +248,38 @@ describe('PlatformTransportMiddleware resilience', () => {
         ).rejects.toMatchObject({
             name: 'TimeoutError',
         });
+
+        // Downstream fetch / middleware ignores signal and resolves late -> times out & cancels late body
+        let bodyCancelled = false;
+        let releaseLateResponse!: () => void;
+        const lateBodyCancelled = new Promise<void>((resolve) => {
+            releaseLateResponse = resolve;
+        });
+        const mwSlowFetch = makeMiddleware(
+            () =>
+                new Promise<Response>((resolve) => {
+                    setTimeout(() => {
+                        const stream = new ReadableStream({
+                            cancel() {
+                                bodyCancelled = true;
+                                releaseLateResponse();
+                            },
+                        });
+                        resolve(new Response(stream, { status: 200 }));
+                    }, 70);
+                }),
+            { timeoutMs: 15, maxRetries: 0 },
+        );
+
+        const started = Date.now();
+        await expect(
+            mwSlowFetch.execute('https://api.acme.test/op', { method: 'GET' }),
+        ).rejects.toMatchObject({
+            name: 'TimeoutError',
+        });
+        expect(Date.now() - started).toBeLessThan(65);
+        await lateBodyCancelled;
+        expect(bodyCancelled).toBe(true);
     });
 
     it('PlatformJsonSerializationWriter rejects NaN and Infinity scalars and nested untyped numbers', () => {
