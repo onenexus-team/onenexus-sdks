@@ -13,19 +13,19 @@
         "package": "pnpm run sync-version && pnpm -r run build && pnpm -r run test && pnpm -r --filter './packages/*' exec pnpm pack --pack-destination ../../.local-packages"
     },
     "devDependencies": {
-        "@aws-sdk/client-s3": "3.1068.0",
-        "@smithy/node-http-handler": "4.7.8",
-        "@types/node": "24.19.2",
-        "@vitest/coverage-v8": "5.0.4",
-        "eslint": "10.12.0",
-        "eslint-config-prettier": "10.1.8",
-        "jose": "6.2.3",
+        "@aws-sdk/client-s3": "3.1184.0",
+        "@smithy/node-http-handler": "4.14.2",
+        "@types/node": "24.19.4",
+        "@vitest/coverage-v8": "5.1.2",
+        "eslint": "10.16.0",
+        "eslint-config-prettier": "10.1.9",
+        "jose": "6.2.19",
         "msw": "2.15.0",
-        "prettier": "3.9.10",
+        "prettier": "3.10.1",
         "tsup": "9.0.0",
-        "tsx": "4.22.4",
+        "tsx": "4.23.15",
         "typescript": "6.0.3",
-        "typescript-eslint": "8.71.2",
-        "vitest": "5.0.4"
+        "typescript-eslint": "8.74.0",
+        "vitest": "5.1.2"
     }
 }

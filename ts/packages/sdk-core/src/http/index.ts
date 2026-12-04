@@ -23,10 +23,11 @@ export {
 } from './json-serialization.js';
 export { createKiotaAdapter, type CreateKiotaAdapterOptions } from './kiota-adapter.js';
 export {
+    IDEMPOTENCY_KEY_HEADER,
     type PlatformFetch,
     type PlatformMiddlewareFactory,
+    type PlatformMutationOptions,
     type PlatformRequestOptions,
-    type PlatformRetryOptions,
     REQUEST_SIGNAL_OPTION_KEY,
     RequestSignalOption,
     TOKEN_ROUTE_OPTION_KEY,

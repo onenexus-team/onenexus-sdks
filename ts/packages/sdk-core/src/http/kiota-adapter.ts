@@ -9,30 +9,20 @@ import {
     type Middleware,
 } from '@microsoft/kiota-http-fetchlibrary';
 
-import type { ClientContext, Credentials } from '../credentials/credentials.js';
 import {
     PlatformJsonParseNodeFactory,
     PlatformJsonSerializationWriterFactory,
 } from './json-serialization.js';
-import type {
-    PlatformFetch,
-    PlatformMiddlewareFactory,
-    PlatformRetryOptions,
-} from './options.js';
+import type { PlatformFetch, PlatformMiddlewareFactory } from './options.js';
 import { ProblemDetailsMiddleware } from './problem-middleware.js';
-import { PlatformTransportMiddleware } from './transport-middleware.js';
+import {
+    PlatformTransportMiddleware,
+    type PlatformTransportMiddlewareOptions,
+} from './transport-middleware.js';
 
 /** Configuration for {@link createKiotaAdapter}. */
-export interface CreateKiotaAdapterOptions {
+export interface CreateKiotaAdapterOptions extends PlatformTransportMiddlewareOptions {
     readonly baseUrl: string;
-    readonly credentials: Credentials;
-    readonly context: ClientContext;
-    /** Per-attempt timeout in milliseconds. Defaults to `30_000`. */
-    readonly timeout?: number;
-    /** Retry policy overrides. Defaults to `limit: 2`, `backoffLimitMs: 5_000`. */
-    readonly retry?: PlatformRetryOptions;
-    /** HTTP status codes that must never be retried by this adapter. */
-    readonly nonRetryableStatusCodes?: readonly number[];
     /** Custom Fetch implementation passed to `KiotaClientFactory.create`. */
     readonly fetch?: PlatformFetch;
     /**
@@ -55,15 +45,7 @@ export function createKiotaAdapter(config: CreateKiotaAdapterOptions): FetchRequ
     );
     const middlewares: Middleware[] = [
         new ProblemDetailsMiddleware(),
-        new PlatformTransportMiddleware({
-            credentials: config.credentials,
-            context: config.context,
-            ...(config.timeout !== undefined && { timeout: config.timeout }),
-            ...(config.retry !== undefined && { retry: config.retry }),
-            ...(config.nonRetryableStatusCodes !== undefined && {
-                nonRetryableStatusCodes: config.nonRetryableStatusCodes,
-            }),
-        }),
+        new PlatformTransportMiddleware(config),
         ...customMiddlewares,
     ];
 

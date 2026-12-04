@@ -4,7 +4,19 @@ import type { Middleware } from '@microsoft/kiota-http-fetchlibrary';
 import type { AccessToken, ClientContext, Credentials } from '../credentials/credentials.js';
 import { AuthenticationError, StaleCredentialsError } from '../credentials/credentials.js';
 import {
-    type PlatformRetryOptions,
+    abortReason,
+    combineSignals,
+    deadlineSignal,
+    discardBody,
+    IDEMPOTENCY_KEY_PATTERN,
+    isAbortError,
+    observeServerDate,
+    raceAbort,
+    raceAbortResponse,
+    sleep as defaultSleep,
+} from '../internal.js';
+import {
+    IDEMPOTENCY_KEY_HEADER,
     REQUEST_SIGNAL_OPTION_KEY,
     RequestSignalOption,
     TOKEN_ROUTE_OPTION_KEY,
@@ -12,42 +24,46 @@ import {
 } from './options.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-const DEFAULT_RETRY_LIMIT = 2;
-const DEFAULT_RETRY_BACKOFF_LIMIT_MS = 5_000;
-const DEFAULT_RETRY_BASE_DELAY_MS = 300;
-const RETRYABLE_STATUS_CODES: ReadonlySet<number> = new Set([401, 408, 429, 500, 502, 503, 504]);
+const DEFAULT_MAX_RETRIES = 2;
+const DEFAULT_MAX_RETRY_DELAY_MS = 5_000;
+const RETRY_BASE_DELAY_MS = 300;
+const RETRYABLE_STATUS_CODES: ReadonlySet<number> = new Set([408, 429, 500, 502, 503, 504]);
+const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 const RETRY_AFTER_SECONDS_PATTERN = /^\d+(?:\.\d+)?$/;
 
 /** Configuration for {@link PlatformTransportMiddleware}. */
 export interface PlatformTransportMiddlewareOptions {
     readonly credentials: Credentials;
     readonly context: ClientContext;
-    /** Per-attempt timeout in milliseconds. Defaults to `30_000`. Non-positive disables timeout. */
-    readonly timeout?: number;
-    /** Retry policy overrides. Defaults to `limit: 2`, `backoffLimitMs: 5_000`. */
-    readonly retry?: PlatformRetryOptions;
+    /**
+     * Total time budget in ms for one logical call: credential resolution,
+     * every attempt and every retry wait. Defaults to `30_000`; `Infinity`
+     * disables it.
+     */
+    readonly timeoutMs?: number;
+    /** Retries after the first attempt. Defaults to `2`. */
+    readonly maxRetries?: number;
+    /** Longest retry wait in ms; a longer `Retry-After` returns the response. Defaults to `5_000`. */
+    readonly maxRetryDelayMs?: number;
     /** HTTP status codes that must never be retried by this transport. */
     readonly nonRetryableStatusCodes?: readonly number[];
+    /** Retry wait. Defaults to a timer that rejects when `signal` aborts; replace in tests. */
+    readonly sleep?: (delayMs: number, signal: AbortSignal | undefined) => Promise<void>;
 }
 
 /**
  * Kiota middleware implementing the OneNexus HTTP transport contract:
  *
- * - Resolves {@link Credentials} inside the retry loop on every attempt and
- *   injects the `Authorization` header (re-resolving on `401` after observing
- *   the server's `Date` header so skew-aware clocks and token refresh recover
- *   automatically, and retrying transient credential-resolution failures).
- * - Fails fast on {@link AuthenticationError} and {@link StaleCredentialsError}.
- * - Supports per-operation {@link TokenRouteOption} to resolve one token,
- *   rewrite the request origin (e.g. regional `AssumeS3Role`), pin that token
- *   across non-auth retries, and skip configured status codes.
- * - Composes caller {@link AbortSignal} (from {@link RequestSignalOption} or
- *   `requestInit.signal`) with a per-attempt timeout.
- * - Retries transient statuses (`401`, `408`, `429`, `500`, `502`, `503`, `504`)
- *   and non-abort network errors across all HTTP methods (including `POST`) with
- *   full-jitter exponential backoff, honoring valid `Retry-After` headers
- *   (delta-seconds or HTTP-date) when within `backoffLimitMs` and surfacing the
- *   response directly when `Retry-After` exceeds `backoffLimitMs`.
+ * - One deadline (`timeoutMs`) bounds the whole logical call, combined with
+ *   the caller {@link AbortSignal}. A deadline abort surfaces as a `TimeoutError`.
+ * - Resolves {@link Credentials} per attempt; {@link AuthenticationError} and
+ *   {@link StaleCredentialsError} fail fast.
+ * - Records the server `Date` header of every response into the shared clock.
+ * - On `401`, retries at most once per call only if re-resolving credentials
+ *   produces a new token (never on routed requests).
+ * - Retries `408`, `429`, `500`, `502`, `503`, `504` and network errors on
+ *   replayable calls (safe methods or requests carrying `X-Nx1-Idempotency-Key`)
+ *   with full-jitter backoff and `Retry-After` support.
  */
 export class PlatformTransportMiddleware implements Middleware {
     next: Middleware | undefined;
@@ -56,19 +72,18 @@ export class PlatformTransportMiddleware implements Middleware {
     private readonly context: ClientContext;
     private readonly timeoutMs: number;
     private readonly maxRetries: number;
-    private readonly backoffLimitMs: number;
+    private readonly maxRetryDelayMs: number;
     private readonly nonRetryableStatusCodes: ReadonlySet<number>;
+    private readonly sleep: (delayMs: number, signal: AbortSignal | undefined) => Promise<void>;
 
     constructor(options: PlatformTransportMiddlewareOptions) {
         this.credentials = options.credentials;
         this.context = options.context;
-        this.timeoutMs = options.timeout ?? DEFAULT_TIMEOUT_MS;
-        this.maxRetries = Math.max(0, options.retry?.limit ?? DEFAULT_RETRY_LIMIT);
-        this.backoffLimitMs = Math.max(
-            0,
-            options.retry?.backoffLimitMs ?? DEFAULT_RETRY_BACKOFF_LIMIT_MS,
-        );
+        this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+        this.maxRetries = Math.max(0, options.maxRetries ?? DEFAULT_MAX_RETRIES);
+        this.maxRetryDelayMs = Math.max(0, options.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS);
         this.nonRetryableStatusCodes = new Set(options.nonRetryableStatusCodes);
+        this.sleep = options.sleep ?? defaultSleep;
     }
 
     async execute(
@@ -76,118 +91,132 @@ export class PlatformTransportMiddleware implements Middleware {
         requestInit: RequestInit,
         requestOptions?: Record<string, RequestOption>,
     ): Promise<Response> {
-        if (this.next === undefined) {
+        const next = this.next;
+        if (next === undefined) {
             throw new Error('PlatformTransportMiddleware requires a next middleware.');
         }
 
         const callerSignal = resolveCallerSignal(requestInit.signal, requestOptions);
-        if (callerSignal?.aborted) {
-            throw toAbortError(callerSignal);
-        }
+        if (callerSignal?.aborted) throw abortReason(callerSignal);
+        const signal = combineSignals(callerSignal, deadlineSignal(this.timeoutMs));
 
         const rawRoute = requestOptions?.[TOKEN_ROUTE_OPTION_KEY];
-        const tokenRoute = rawRoute instanceof TokenRouteOption ? rawRoute : undefined;
-
+        const route = rawRoute instanceof TokenRouteOption ? rawRoute : undefined;
         const nonRetryable =
-            tokenRoute?.nonRetryableStatusCodes !== undefined
-                ? new Set([...this.nonRetryableStatusCodes, ...tokenRoute.nonRetryableStatusCodes])
+            route?.nonRetryableStatusCodes !== undefined
+                ? new Set([...this.nonRetryableStatusCodes, ...route.nonRetryableStatusCodes])
                 : this.nonRetryableStatusCodes;
+        const idempotencyHeader = new Headers(requestInit.headers).get(IDEMPOTENCY_KEY_HEADER);
+        if (idempotencyHeader !== null && !IDEMPOTENCY_KEY_PATTERN.test(idempotencyHeader)) {
+            throw new TypeError(
+                'idempotencyKey must be 16–128 ASCII letters, digits, underscores, dots or hyphens.',
+            );
+        }
+        const replayable =
+            SAFE_METHODS.has((requestInit.method ?? 'GET').toUpperCase()) ||
+            idempotencyHeader !== null;
 
         let targetUrl = url;
         let pinnedToken: AccessToken | undefined;
+        let replacementToken: AccessToken | undefined;
+        let retriedUnauthorized = false;
 
         for (let attempt = 0; ; attempt += 1) {
-            if (callerSignal?.aborted) {
-                throw toAbortError(callerSignal);
-            }
-
-            const attemptSignal = composeAttemptSignal(callerSignal, this.timeoutMs);
-
             let token: AccessToken;
-            let resolvedNewPinnedToken = false;
-            try {
-                if (tokenRoute !== undefined) {
-                    if (pinnedToken === undefined) {
-                        token = await this.credentials.resolve(this.context, attemptSignal);
-                        resolvedNewPinnedToken = true;
-                    } else {
-                        token = pinnedToken;
+            if (pinnedToken !== undefined) {
+                token = pinnedToken;
+            } else if (replacementToken !== undefined) {
+                token = replacementToken;
+                replacementToken = undefined;
+            } else {
+                try {
+                    token = await raceAbort(
+                        this.credentials.resolve(this.context, signal),
+                        signal,
+                    );
+                } catch (error) {
+                    if (attempt >= this.maxRetries || isTerminalCredentialError(error, signal)) {
+                        throw error;
                     }
-                } else {
-                    token = await this.credentials.resolve(this.context, attemptSignal);
+                    await this.sleep(this.backoffMs(attempt), signal);
+                    continue;
                 }
-            } catch (error) {
-                if (
-                    attempt >= this.maxRetries ||
-                    isNonRetryableError(error, callerSignal, attemptSignal)
-                ) {
-                    throw error;
+                if (route !== undefined) {
+                    targetUrl = rewriteOrigin(url, route.selectOrigin(token.accessToken));
+                    pinnedToken = token;
                 }
-                await sleepWithAbort(
-                    computeRetryDelayMs(attempt + 1, this.backoffLimitMs),
-                    callerSignal,
-                );
-                continue;
             }
-
-            if (tokenRoute !== undefined && resolvedNewPinnedToken) {
-                targetUrl = rewriteOrigin(url, tokenRoute.selectOrigin(token.accessToken));
-                pinnedToken = token;
-            }
-
-            const headers = withAuthorizationHeader(
-                requestInit.headers,
-                `${token.tokenType} ${token.accessToken}`,
-            );
 
             let response: Response;
             try {
-                response = await this.next.execute(
-                    targetUrl,
-                    {
-                        ...requestInit,
-                        headers,
-                        ...(attemptSignal !== undefined && { signal: attemptSignal }),
-                    },
-                    requestOptions,
+                response = await raceAbortResponse(
+                    next.execute(
+                        targetUrl,
+                        {
+                            ...requestInit,
+                            headers: withAuthorizationHeader(
+                                requestInit.headers,
+                                `${token.tokenType} ${token.accessToken}`,
+                            ),
+                            ...(signal !== undefined && { signal }),
+                        },
+                        requestOptions,
+                    ),
+                    signal,
                 );
             } catch (error) {
-                if (
-                    attempt >= this.maxRetries ||
-                    isNonRetryableError(error, callerSignal, attemptSignal)
-                ) {
+                if (signal?.aborted) throw abortReason(signal);
+                if (attempt >= this.maxRetries || !replayable || isAbortError(error)) throw error;
+                await this.sleep(this.backoffMs(attempt), signal);
+                continue;
+            }
+
+            observeServerDate(this.context.clock, response);
+            if (
+                response.ok ||
+                attempt >= this.maxRetries ||
+                nonRetryable.has(response.status)
+            ) {
+                return response;
+            }
+
+            if (response.status === 401) {
+                if (route !== undefined || retriedUnauthorized) return response;
+                retriedUnauthorized = true;
+                let replacement: AccessToken;
+                try {
+                    replacement = await raceAbort(
+                        this.credentials.resolve(this.context, signal),
+                        signal,
+                    );
+                } catch (error) {
+                    discardBody(response);
                     throw error;
                 }
-                await sleepWithAbort(
-                    computeRetryDelayMs(attempt + 1, this.backoffLimitMs),
-                    callerSignal,
-                );
+                if (replacement.accessToken === token.accessToken) return response;
+                discardBody(response);
+                replacementToken = replacement;
                 continue;
             }
 
-            observeServerDate(this.context, response);
-
-            if (
-                attempt < this.maxRetries &&
-                RETRYABLE_STATUS_CODES.has(response.status) &&
-                !nonRetryable.has(response.status)
-            ) {
-                const retryAfterMs = parseRetryAfterMs(
-                    response.headers.get('retry-after'),
-                    this.context.clock.serverNow(),
-                );
-                if (retryAfterMs !== undefined && retryAfterMs > this.backoffLimitMs) {
-                    return response;
-                }
-                const delayMs =
-                    retryAfterMs ?? computeRetryDelayMs(attempt + 1, this.backoffLimitMs);
-                void response.body?.cancel();
-                await sleepWithAbort(delayMs, callerSignal);
-                continue;
-            }
-
-            return response;
+            if (!replayable || !RETRYABLE_STATUS_CODES.has(response.status)) return response;
+            const retryAfterMs = parseRetryAfterMs(
+                response.headers.get('retry-after'),
+                this.context.clock.serverNow(),
+            );
+            const delayMs = retryAfterMs ?? this.backoffMs(attempt);
+            if (delayMs > this.maxRetryDelayMs) return response;
+            discardBody(response);
+            await this.sleep(delayMs, signal);
         }
+    }
+
+    /** Full-jitter exponential backoff for zero-based retry `attempt`. */
+    private backoffMs(attempt: number): number {
+        return (
+            Math.random() *
+            Math.min(RETRY_BASE_DELAY_MS * 2 ** Math.min(attempt, 30), this.maxRetryDelayMs)
+        );
     }
 }
 
@@ -197,23 +226,7 @@ function resolveCallerSignal(
 ): AbortSignal | undefined {
     const rawOption = requestOptions?.[REQUEST_SIGNAL_OPTION_KEY];
     const optionSignal = rawOption instanceof RequestSignalOption ? rawOption.signal : undefined;
-    const baseSignal = initSignal ?? undefined;
-
-    if (baseSignal !== undefined && optionSignal !== undefined) {
-        return AbortSignal.any([baseSignal, optionSignal]);
-    }
-    return optionSignal ?? baseSignal;
-}
-
-function composeAttemptSignal(
-    callerSignal: AbortSignal | undefined,
-    timeoutMs: number,
-): AbortSignal | undefined {
-    const timeoutSignal = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
-    if (callerSignal !== undefined && timeoutSignal !== undefined) {
-        return AbortSignal.any([callerSignal, timeoutSignal]);
-    }
-    return callerSignal ?? timeoutSignal;
+    return combineSignals(initSignal, optionSignal);
 }
 
 function withAuthorizationHeader(
@@ -221,27 +234,9 @@ function withAuthorizationHeader(
     authorization: string,
 ): Record<string, string> {
     const result: Record<string, string> = {};
-
-    if (headersInit instanceof Headers) {
-        headersInit.forEach((value, key) => {
-            if (key.toLowerCase() !== 'authorization') {
-                result[key] = value;
-            }
-        });
-    } else if (Array.isArray(headersInit)) {
-        for (const [key, value] of headersInit) {
-            if (key.toLowerCase() !== 'authorization') {
-                result[key] = value;
-            }
-        }
-    } else if (headersInit !== undefined) {
-        for (const [key, value] of Object.entries(headersInit)) {
-            if (key.toLowerCase() !== 'authorization') {
-                result[key] = value;
-            }
-        }
-    }
-
+    new Headers(headersInit).forEach((value, key) => {
+        if (key !== 'authorization') result[key] = value;
+    });
     result['authorization'] = authorization;
     return result;
 }
@@ -252,21 +247,13 @@ function rewriteOrigin(url: string, targetOrigin: string): string {
     return `${origin.origin}${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
-function observeServerDate(context: ClientContext, response: Response): void {
-    const serverDateHeader = response.headers.get('date');
-    if (serverDateHeader === null) return;
-
-    context.clock.observeServerTime(new Date(serverDateHeader));
-}
-
 function parseRetryAfterMs(headerValue: string | null, nowMs: number): number | undefined {
     if (headerValue === null) return undefined;
     const trimmed = headerValue.trim();
     if (trimmed.length === 0) return undefined;
 
     if (RETRY_AFTER_SECONDS_PATTERN.test(trimmed)) {
-        const seconds = Number(trimmed);
-        return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1_000 : undefined;
+        return Number(trimmed) * 1_000;
     }
 
     const parsedDateMs = Date.parse(trimmed);
@@ -274,49 +261,11 @@ function parseRetryAfterMs(headerValue: string | null, nowMs: number): number | 
     return Math.max(0, parsedDateMs - nowMs);
 }
 
-function computeRetryDelayMs(attemptCount: number, backoffLimitMs: number): number {
-    const exponentialDelayMs = DEFAULT_RETRY_BASE_DELAY_MS * 2 ** (attemptCount - 1);
-    return Math.min(Math.random() * exponentialDelayMs, backoffLimitMs);
-}
-
-function isNonRetryableError(
-    error: unknown,
-    callerSignal: AbortSignal | undefined,
-    attemptSignal: AbortSignal | undefined,
-): boolean {
-    if (callerSignal?.aborted || attemptSignal?.aborted) return true;
-    if (error instanceof AuthenticationError || error instanceof StaleCredentialsError) return true;
-    if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
-        return true;
-    }
-    return false;
-}
-
-function toAbortError(signal: AbortSignal): Error {
-    const reason: unknown = signal.reason;
-    if (reason instanceof Error) return reason;
-    return new DOMException(
-        typeof reason === 'string' ? reason : 'The operation was aborted.',
-        'AbortError',
+function isTerminalCredentialError(error: unknown, signal: AbortSignal | undefined): boolean {
+    return (
+        signal?.aborted === true ||
+        error instanceof AuthenticationError ||
+        error instanceof StaleCredentialsError ||
+        isAbortError(error)
     );
-}
-
-function sleepWithAbort(delayMs: number, signal: AbortSignal | undefined): Promise<void> {
-    if (signal?.aborted) {
-        return Promise.reject(toAbortError(signal));
-    }
-    if (delayMs <= 0) {
-        return Promise.resolve();
-    }
-    return new Promise<void>((resolve, reject) => {
-        const onAbort = (): void => {
-            clearTimeout(timer);
-            reject(signal !== undefined ? toAbortError(signal) : new DOMException('Aborted', 'AbortError'));
-        };
-        const timer = setTimeout(() => {
-            signal?.removeEventListener('abort', onAbort);
-            resolve();
-        }, delayMs);
-        signal?.addEventListener('abort', onAbort, { once: true });
-    });
 }

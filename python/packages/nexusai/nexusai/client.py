@@ -1,7 +1,8 @@
 import httpx
 from onenexus_cas_client import CasClient
-from onenexus_sdk_core import ClientContext, Credentials, default_client_context
+from onenexus_sdk_core import ClientContext, Credentials, RetryConfig, default_client_context
 
+from ._internal.http import APIClient
 from .cas import (
     create_cas_client_with_credentials,
     credentials_from_token,
@@ -14,7 +15,6 @@ from .config import (
     normalize_api_base_url,
 )
 from .data_hub import DataHubClient
-from ._internal.http import APIClient
 from .inference import InferenceClient
 from .model_registry import ModelRegistryClient
 from .platform_catalog import PlatformCatalogClient
@@ -106,6 +106,8 @@ class OneNexusClient:
             return create_cas_client_with_credentials(
                 credentials,
                 base_url=self.cas_url,
+                context=self._context,
+                retry=RetryConfig(limit=0),
             )
 
         self.platform_catalog = PlatformCatalogClient(self._api)

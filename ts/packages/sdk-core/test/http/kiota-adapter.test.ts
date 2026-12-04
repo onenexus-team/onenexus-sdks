@@ -17,7 +17,7 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { ClientBase, type ClientBaseConfig } from '../../src/client-base.js';
+import { ClientBase, type ServiceClientOptions } from '../../src/client-base.js';
 import type { AccessToken, ClientContext, Credentials } from '../../src/credentials/credentials.js';
 import { AuthenticationError, StaleCredentialsError } from '../../src/credentials/credentials.js';
 import {
@@ -101,9 +101,13 @@ function postJsonRequest(
     path: string,
     body?: PingPayload,
     options?: readonly RequestOption[],
+    idempotencyKey?: string,
 ): RequestInformation {
     const info = new RequestInformation(HttpMethod.POST, `{+baseurl}${path}`);
     info.headers.tryAdd('Accept', 'application/json');
+    if (idempotencyKey !== undefined) {
+        info.headers.tryAdd('X-Nx1-Idempotency-Key', idempotencyKey);
+    }
     if (options !== undefined) {
         info.addRequestOptions([...options]);
     }
@@ -359,12 +363,12 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials,
             context,
-            retry: { limit: 1 },
+            maxRetries: 1,
         });
 
         await expect(
             adapter.send<PingPayload>(
-                postJsonRequest('/api/Op'),
+                postJsonRequest('/api/Op', undefined, undefined, 'retry-key-1234567890'),
                 createPingPayloadFromDiscriminatorValue,
                 undefined,
             ),
@@ -392,12 +396,13 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials,
             context,
-            retry: { limit: 2, backoffLimitMs: 400 },
+            maxRetries: 2,
+            maxRetryDelayMs: 400,
         });
 
         await expect(
             adapter.send<PingPayload>(
-                postJsonRequest('/api/Op'),
+                postJsonRequest('/api/Op', undefined, undefined, 'retry-key-1234567890'),
                 createPingPayloadFromDiscriminatorValue,
                 undefined,
             ),
@@ -437,7 +442,8 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials,
             context,
-            retry: { limit: 2, backoffLimitMs: 5_000 },
+            maxRetries: 2,
+            maxRetryDelayMs: 5_000,
         });
 
         await expect(
@@ -472,7 +478,7 @@ describe('createKiotaAdapter', () => {
         );
 
         const shortResult = await adapter.send<PingPayload>(
-            postJsonRequest('/api/ThrottledShort'),
+            postJsonRequest('/api/ThrottledShort', undefined, undefined, 'retry-key-1234567890'),
             createPingPayloadFromDiscriminatorValue,
             undefined,
         );
@@ -542,7 +548,8 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials: { resolve: standardResolve },
             context,
-            retry: { limit: 1, backoffLimitMs: 0 },
+            maxRetries: 1,
+            maxRetryDelayMs: 0,
         });
         const standardRes = await standardAdapter.send<PingPayload>(
             postJsonRequest('/api/Op'),
@@ -561,7 +568,8 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials: { resolve: routedResolve },
             context,
-            retry: { limit: 1, backoffLimitMs: 0 },
+            maxRetries: 1,
+            maxRetryDelayMs: 0,
         });
         const routedRes = await routedAdapter.send<PingPayload>(
             postJsonRequest('/api/Routed', undefined, [new TokenRouteOption(() => REGIONAL_URL, [401])]),
@@ -650,7 +658,7 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials,
             context,
-            retry: { limit: 0 },
+            maxRetries: 0,
         });
 
         await expect(
@@ -733,12 +741,13 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials,
             context,
-            retry: { limit: 2, backoffLimitMs: 0 },
+            maxRetries: 2,
+            maxRetryDelayMs: 0,
         });
 
         const routeOption = new TokenRouteOption(() => REGIONAL_URL, [401]);
         const result = await adapter.send<PingPayload>(
-            postJsonRequest('/api/Routed', { ok: true }, [routeOption]),
+            postJsonRequest('/api/Routed', { ok: true }, [routeOption], 'retry-key-1234567890'),
             createPingPayloadFromDiscriminatorValue,
             undefined,
         );
@@ -780,7 +789,8 @@ describe('createKiotaAdapter', () => {
             baseUrl: BASE_URL,
             credentials,
             context,
-            retry: { limit: 2, backoffLimitMs: 5_000 },
+            maxRetries: 2,
+            maxRetryDelayMs: 5_000,
         });
 
         // In-flight abort
@@ -804,9 +814,12 @@ describe('createKiotaAdapter', () => {
         const start = Date.now();
         await expect(
             adapter.send<PingPayload>(
-                postJsonRequest('/api/RetryBackoff', undefined, [
-                    new RequestSignalOption(backoffController.signal),
-                ]),
+                postJsonRequest(
+                    '/api/RetryBackoff',
+                    undefined,
+                    [new RequestSignalOption(backoffController.signal)],
+                    'retry-key-1234567890',
+                ),
                 createPingPayloadFromDiscriminatorValue,
                 undefined,
             ),
@@ -940,8 +953,8 @@ describe('PlatformJsonSerializationWriter & PlatformJsonParseNode', () => {
 
     it('ClientBase.required rejects both undefined and top-level JSON null responses', async () => {
         class TestClient extends ClientBase {
-            constructor(config: ClientBaseConfig) {
-                super(config);
+            constructor(config: ServiceClientOptions) {
+                super(config, { name: 'test' });
             }
 
             check<T extends Parsable>(value: T | null | undefined): Promise<T> {

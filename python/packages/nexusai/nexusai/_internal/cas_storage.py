@@ -11,6 +11,7 @@ from typing import Any, TypeVar
 import httpx
 from kiota_abstractions.api_error import APIError
 from onenexus_cas_client import AssumeS3RoleRequest, AssumeS3RoleResponse, CasClient
+from onenexus_sdk_core import PlatformError
 
 from ..retry import RetryPolicy
 
@@ -99,6 +100,8 @@ def _should_retry(
         return False
     if isinstance(error, (httpx.TransportError, TimeoutError, ConnectionError)):
         return True
+    if isinstance(error, PlatformError):
+        return error.status in {408, 429} or error.status >= 500
     if isinstance(error, APIError):
         status = error.response_status_code
         return status in {408, 429} or (status is not None and status >= 500)
@@ -117,16 +120,18 @@ def _retry_delay(error: Exception, policy: RetryPolicy, attempt: int) -> float:
 
 
 def _retry_after(error: Exception) -> float | None:
-    if not isinstance(error, APIError) or not error.response_headers:
-        return None
-    value = next(
-        (
-            header_value
-            for header_name, header_value in error.response_headers.items()
-            if header_name.lower() == "retry-after"
-        ),
-        None,
-    )
+    value: str | None = None
+    if isinstance(error, PlatformError):
+        value = error.retry_after
+    elif isinstance(error, APIError) and error.response_headers:
+        value = next(
+            (
+                header_value
+                for header_name, header_value in error.response_headers.items()
+                if header_name.lower() == "retry-after"
+            ),
+            None,
+        )
     if not value:
         return None
     try:

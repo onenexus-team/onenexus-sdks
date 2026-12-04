@@ -1,7 +1,11 @@
 import {
+    CAS_SERVICE_NAME,
     ClientBase,
-    type ClientBaseConfig,
+    DEFAULT_CAS_ENDPOINT,
+    paginateByCursor,
+    type PlatformMutationOptions,
     type PlatformRequestOptions,
+    type ServiceClientOptions,
 } from '@onenexus-team/sdk-core';
 
 import {
@@ -31,6 +35,7 @@ import type {
     ListTenantsResponse,
     ListTenantUsersRequest,
     ListTenantUsersResponse,
+    PlatformUserSummary,
     ProvisionS3DefaultAccountResponse,
     RemoveTenantUserRequest,
     ResendInvitationRequest,
@@ -46,6 +51,8 @@ import type {
     UnsuspendTenantRequest,
     UnsuspendTenantResponse,
     UnsuspendTenantUserRequest,
+    TenantSummary,
+    TenantUserSummary,
     UnsuspendTenantUserResponse,
 } from './generated/public-models.js';
 
@@ -54,10 +61,6 @@ import type {
  * The endpoints still post a JSON object; this is the canonical `{}` payload.
  */
 const EMPTY_S3_REQUEST: EmptyS3Request = {};
-
-const createIdempotencyHeaders = (): Record<string, string> => ({
-    'X-Nx1-Idempotency-Key': globalThis.crypto.randomUUID(),
-});
 
 /**
  * Construction-time configuration for {@link CasSupportClient}.
@@ -71,7 +74,7 @@ const createIdempotencyHeaders = (): Record<string, string> => ({
  * leeway (`refreshLeewayMs`), and optional custom `fetch` / Kiota `middlewares`
  * are inherited from {@link ClientBaseConfig}.
  */
-export type CasSupportClientConfig = ClientBaseConfig;
+export type CasSupportClientConfig = ServiceClientOptions;
 
 /**
  * Per-call options accepted by every {@link CasSupportClient} method.
@@ -81,6 +84,9 @@ export type CasSupportClientConfig = ClientBaseConfig;
  * can be added without changing every method signature.
  */
 export type CasSupportRequestOptions = PlatformRequestOptions;
+
+/** Per-call options accepted by mutating {@link CasSupportClient} methods. */
+export type CasSupportMutationOptions = PlatformMutationOptions;
 
 /**
  * Typed client for the Central Auth Service Support API `/support-api/*` RPC
@@ -125,10 +131,19 @@ export type CasSupportRequestOptions = PlatformRequestOptions;
  * ```
  */
 export class CasSupportClient extends ClientBase {
+    /** Service catalog key used to resolve the CAS support endpoint when `baseUrl` is omitted. */
+    static readonly serviceName = 'cas-support';
+    /** Default CAS support endpoint used when no override or catalog entry is configured. */
+    static readonly defaultEndpoint = DEFAULT_CAS_ENDPOINT;
+
     private readonly api: CasSupportGeneratedClient;
 
     constructor(config: CasSupportClientConfig) {
-        super(config);
+        super(config, {
+            name: CasSupportClient.serviceName,
+            fallbackName: CAS_SERVICE_NAME,
+            defaultEndpoint: CasSupportClient.defaultEndpoint,
+        });
         this.api = createCasSupportGeneratedClient(this.adapter);
     }
 
@@ -141,12 +156,12 @@ export class CasSupportClient extends ClientBase {
      */
     createTenant = (
         req: CreateTenantRequest,
-        options?: CasSupportRequestOptions,
+        options?: CasSupportMutationOptions,
     ): Promise<CreateTenantResponse> =>
         this.required<CreateTenantResponse>(
             this.api.supportApi.createTenant.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -247,12 +262,12 @@ export class CasSupportClient extends ClientBase {
      */
     addTenantUser = (
         req: AddTenantUserRequest,
-        options?: CasSupportRequestOptions,
+        options?: CasSupportMutationOptions,
     ): Promise<CreateUserResponse> =>
         this.required<CreateUserResponse>(
             this.api.supportApi.addTenantUser.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -263,12 +278,12 @@ export class CasSupportClient extends ClientBase {
      */
     resendInvitation = (
         req: ResendInvitationRequest,
-        options?: CasSupportRequestOptions,
+        options?: CasSupportMutationOptions,
     ): Promise<ResendInvitationResponse> =>
         this.required<ResendInvitationResponse>(
             this.api.supportApi.resendInvitation.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -279,12 +294,12 @@ export class CasSupportClient extends ClientBase {
      */
     suspendTenant = (
         req: SuspendTenantRequest,
-        options?: CasSupportRequestOptions,
+        options?: CasSupportMutationOptions,
     ): Promise<SuspendTenantResponse> =>
         this.required<SuspendTenantResponse>(
             this.api.supportApi.suspendTenant.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -295,12 +310,12 @@ export class CasSupportClient extends ClientBase {
      */
     unsuspendTenant = (
         req: UnsuspendTenantRequest,
-        options?: CasSupportRequestOptions,
+        options?: CasSupportMutationOptions,
     ): Promise<UnsuspendTenantResponse> =>
         this.required<UnsuspendTenantResponse>(
             this.api.supportApi.unsuspendTenant.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -317,11 +332,11 @@ export class CasSupportClient extends ClientBase {
      */
     resetTenantSignInPolicy = (
         req: ResetTenantSignInPolicyRequest,
-        options?: CasSupportRequestOptions,
+        options?: CasSupportMutationOptions,
     ): Promise<void> =>
         this.api.supportApi.resetTenantSignInPolicy.post(
             req,
-            this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            this.mutationConfig(options),
         );
 
     /**
@@ -336,12 +351,12 @@ export class CasSupportClient extends ClientBase {
      */
     suspendTenantUser = (
         req: SuspendTenantUserRequest,
-        options?: CasSupportRequestOptions,
+        options?: CasSupportMutationOptions,
     ): Promise<SuspendTenantUserResponse> =>
         this.required<SuspendTenantUserResponse>(
             this.api.supportApi.suspendTenantUser.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -355,12 +370,12 @@ export class CasSupportClient extends ClientBase {
      */
     unsuspendTenantUser = (
         req: UnsuspendTenantUserRequest,
-        options?: CasSupportRequestOptions,
+        options?: CasSupportMutationOptions,
     ): Promise<UnsuspendTenantUserResponse> =>
         this.required<UnsuspendTenantUserResponse>(
             this.api.supportApi.unsuspendTenantUser.post(
                 req,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -378,11 +393,11 @@ export class CasSupportClient extends ClientBase {
      */
     removeTenantUser = (
         req: RemoveTenantUserRequest,
-        options?: CasSupportRequestOptions,
+        options?: CasSupportMutationOptions,
     ): Promise<void> =>
         this.api.supportApi.removeTenantUser.post(
             req,
-            this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            this.mutationConfig(options),
         );
 
     // -- Accounts ------------------------------------------------------------
@@ -410,10 +425,10 @@ export class CasSupportClient extends ClientBase {
      *
      * @see POST /support-api/DeleteAccount
      */
-    deleteAccount = (req: DeleteAccountRequest, options?: CasSupportRequestOptions): Promise<void> =>
+    deleteAccount = (req: DeleteAccountRequest, options?: CasSupportMutationOptions): Promise<void> =>
         this.api.supportApi.deleteAccount.post(
             req,
-            this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+            this.mutationConfig(options),
         );
 
     // -- Authorization diagnostics -----------------------------------------
@@ -460,12 +475,12 @@ export class CasSupportClient extends ClientBase {
      * @see POST /support-api/ProvisionS3DefaultAccount
      */
     provisionS3DefaultAccount = (
-        options?: CasSupportRequestOptions,
+        options?: CasSupportMutationOptions,
     ): Promise<ProvisionS3DefaultAccountResponse> =>
         this.required<ProvisionS3DefaultAccountResponse>(
             this.api.supportApi.provisionS3DefaultAccount.post(
                 EMPTY_S3_REQUEST,
-                this.requestConfig(options, { headers: createIdempotencyHeaders() }),
+                this.mutationConfig(options),
             ),
         );
 
@@ -478,4 +493,54 @@ export class CasSupportClient extends ClientBase {
         this.required<ListS3AccountsResponse>(
             this.api.supportApi.listS3Accounts.post(EMPTY_S3_REQUEST, this.requestConfig(options)),
         );
+
+    // -- Auto-paging iterators ------------------------------------------------
+
+    /** Iterate every tenant matching `req` across all pages. */
+    listAllTenants = (
+        req: ListTenantsRequest = {},
+        options?: CasSupportRequestOptions,
+    ): AsyncIterableIterator<TenantSummary> =>
+        paginateByCursor({
+            request: req,
+            setCursor: (copy, cursor) => {
+                copy.after = cursor ?? null;
+                copy.before = null;
+            },
+            readPage: (pageReq) => this.listTenants(pageReq, options),
+            items: (page) => page.items,
+            nextCursor: (page) => page.after,
+        });
+
+    /** Iterate every user in a tenant across all pages. */
+    listAllTenantUsers = (
+        req: ListTenantUsersRequest,
+        options?: CasSupportRequestOptions,
+    ): AsyncIterableIterator<TenantUserSummary> =>
+        paginateByCursor({
+            request: req,
+            setCursor: (copy, cursor) => {
+                copy.after = cursor ?? null;
+                copy.before = null;
+            },
+            readPage: (pageReq) => this.listTenantUsers(pageReq, options),
+            items: (page) => page.items,
+            nextCursor: (page) => page.after,
+        });
+
+    /** Iterate every user matching a search query across all pages. */
+    searchAllUsers = (
+        req: SearchUsersRequest,
+        options?: CasSupportRequestOptions,
+    ): AsyncIterableIterator<PlatformUserSummary> =>
+        paginateByCursor({
+            request: req,
+            setCursor: (copy, cursor) => {
+                copy.after = cursor ?? null;
+                copy.before = null;
+            },
+            readPage: (pageReq) => this.searchUsers(pageReq, options),
+            items: (page) => page.items,
+            nextCursor: (page) => page.after,
+        });
 }

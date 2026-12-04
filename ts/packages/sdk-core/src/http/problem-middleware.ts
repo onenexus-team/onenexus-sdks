@@ -1,6 +1,7 @@
 import type { RequestOption } from '@microsoft/kiota-abstractions';
 import type { Middleware } from '@microsoft/kiota-http-fetchlibrary';
 
+import { discardBody } from '../internal.js';
 import { HttpResponseError, parseResponseError } from './errors.js';
 
 /**
@@ -31,7 +32,7 @@ export class ProblemDetailsMiddleware implements Middleware {
 
         const platformError = await parseResponseError(response);
         if (platformError !== undefined) {
-            void response.body?.cancel();
+            discardBody(response);
             throw platformError;
         }
 

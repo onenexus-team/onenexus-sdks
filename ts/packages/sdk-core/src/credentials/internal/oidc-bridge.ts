@@ -6,80 +6,371 @@
  * Not part of the public API.
  */
 
-import type { TokenEndpointResponse } from 'openid-client';
+import {
+    allowInsecureRequests,
+    type ClientAuth,
+    Configuration,
+    customFetch,
+    type CustomFetchOptions,
+    discovery,
+    type ServerMetadata,
+} from 'openid-client';
 
-import type { AccessToken, Clock } from '../credentials.js';
+import type { PlatformFetch } from '../../http/options.js';
+import {
+    abortReason,
+    combineSignals,
+    observeServerDate,
+    raceAbort,
+    raceAbortResponse,
+    validateEndpoint,
+} from '../../internal.js';
+import type { AccessToken, ClientContext, Clock } from '../credentials.js';
 
-/**
- * Token-endpoint response converted into the SDK's domain shape.
- *
- * `token` is the value used for API access. The other fields are grant
- * metadata consumed by credential implementations such as TokenGrantCredentials.
- */
-export interface OidcTokenGrant {
-    readonly token: AccessToken;
-    readonly refreshToken?: string;
-    readonly idToken?: string;
+/** Fallback lifetime when the server omits `expires_in` (RFC 6749 §5.1 leaves it optional). */
+const DEFAULT_LIFETIME_SECONDS = 3_600;
+
+/** Optional token-response fields that callers may clear via explicit JSON `null`. */
+const CLEARABLE_NULL_FIELDS = ['refresh_token', 'id_token', 'scope'] as const;
+
+/** OAuth error codes meaning the credential itself was rejected; retrying cannot help. */
+const REJECTED_GRANT_ERRORS: ReadonlySet<string> = new Set([
+    'invalid_grant',
+    'invalid_client',
+    'unauthorized_client',
+    'invalid_scope',
+    'unsupported_grant_type',
+]);
+
+/** Grant metadata carried between refreshes. */
+export interface GrantMetadata {
+    readonly refreshToken?: string | undefined;
+    readonly idToken?: string | undefined;
     readonly scopes: readonly string[];
 }
 
 /**
- * Convert openid-client's `TokenEndpointResponse` (relative `expires_in`,
- * space-separated `scope` string, snake_case fields) into the platform's token
- * grant shape. The access token itself stays narrow; refresh token, ID token,
- * and scopes remain grant metadata for credential implementations.
- *
- * The fallback expiry (1 hour) applies when the server omits `expires_in` —
- * matches the OAuth 2.0 default per RFC 6749 §5.1.
+ * Token-endpoint response converted into the SDK's domain shape.
  */
-export function toTokenGrant(response: TokenEndpointResponse, clock: Clock): OidcTokenGrant {
-    const now = clock.serverNow();
-    const expiresInMs = response.expires_in !== undefined ? response.expires_in * 1000 : 3_600_000;
-    const expiresAt = new Date(now + expiresInMs);
-
-    return {
-        token: {
-            accessToken: response.access_token,
-            tokenType: 'Bearer',
-            expiresAt,
-        },
-        scopes: response.scope ? response.scope.split(' ') : [],
-        // Conditional spreads — `exactOptionalPropertyTypes` rejects `: undefined`.
-        ...(response.refresh_token !== undefined && { refreshToken: response.refresh_token }),
-        ...(response.id_token !== undefined && { idToken: response.id_token }),
-    };
-}
-
-/** Convert a token-endpoint response to just the API access token. */
-export function toAccessToken(response: TokenEndpointResponse, clock: Clock): AccessToken {
-    return toTokenGrant(response, clock).token;
+export interface OidcTokenGrant extends GrantMetadata {
+    readonly token: AccessToken;
+    readonly lifetimeMs: number;
 }
 
 /**
- * Whether `token` should be considered expired for refresh purposes. Uses a
- * 30-second leeway so a refresh kicks off before the token actually expires —
- * avoiding the race where the token expires mid-flight between resolve() and
- * the downstream request.
+ * Validate a token-endpoint JSON body and convert it into an {@link OidcTokenGrant}.
+ *
+ * Field names are matched exactly (RFC 6749 names are case-sensitive):
+ * - `access_token` must be a non-empty string.
+ * - `token_type` must be `Bearer` (any case); omitted means `Bearer`.
+ * - `expires_in` must be a finite positive number; omitted means one hour.
+ * - `refresh_token`, `id_token`, `scope`: omitted keeps `prior`; explicit `null` clears.
  */
-export function isNearExpiry(token: AccessToken, clock: Clock, leewayMs = 30_000): boolean {
-    return token.expiresAt.getTime() - clock.serverNow() <= leewayMs;
+export function toTokenGrant(response: object, clock: Clock, prior?: GrantMetadata): OidcTokenGrant {
+    const body = response as Readonly<Record<string, unknown>>;
+
+    const accessToken = Object.hasOwn(body, 'access_token') ? body['access_token'] : undefined;
+    if (typeof accessToken !== 'string' || accessToken.trim().length === 0) {
+        throw invalidField('access_token');
+    }
+    if (Object.hasOwn(body, 'token_type')) {
+        const tokenType = body['token_type'];
+        if (typeof tokenType !== 'string' || tokenType.toLowerCase() !== 'bearer') {
+            throw invalidField('token_type');
+        }
+    }
+
+    let lifetimeSeconds = DEFAULT_LIFETIME_SECONDS;
+    if (Object.hasOwn(body, 'expires_in')) {
+        const expiresIn = body['expires_in'];
+        if (typeof expiresIn !== 'number' || !Number.isFinite(expiresIn) || expiresIn <= 0) {
+            throw invalidField('expires_in');
+        }
+        lifetimeSeconds = expiresIn;
+    }
+    const lifetimeMs = lifetimeSeconds * 1_000;
+    const expiresAt = new Date(clock.serverNow() + lifetimeMs);
+    if (Number.isNaN(expiresAt.getTime())) throw invalidField('expires_in');
+
+    return {
+        token: { accessToken, tokenType: 'Bearer', expiresAt },
+        lifetimeMs,
+        refreshToken: optionalString(body, 'refresh_token', prior?.refreshToken),
+        idToken: optionalString(body, 'id_token', prior?.idToken),
+        scopes: scopesOf(body, prior?.scopes ?? []),
+    };
 }
 
-/** Whether an error shape represents a 401 authentication rejection. */
-export function isUnauthorizedError(error: unknown): boolean {
-    if (error === null || typeof error !== 'object') return false;
+function optionalString(
+    body: Readonly<Record<string, unknown>>,
+    name: string,
+    prior: string | undefined,
+): string | undefined {
+    if (!Object.hasOwn(body, name)) return prior;
+    const value = body[name];
+    if (value === null) return undefined;
+    if (typeof value !== 'string') throw invalidField(name);
+    return value;
+}
+
+function scopesOf(
+    body: Readonly<Record<string, unknown>>,
+    prior: readonly string[],
+): readonly string[] {
+    if (!Object.hasOwn(body, 'scope')) return prior;
+    const value = body['scope'];
+    if (value === null) return [];
+    if (typeof value !== 'string') throw invalidField('scope');
+    return value.split(' ').filter((scope) => scope.length > 0);
+}
+
+function invalidField(name: string): Error {
+    return new Error(`The token endpoint returned an invalid "${name}".`);
+}
+
+/**
+ * Whether an error means the auth server rejected the credential itself: HTTP
+ * `401`/`403`, or an OAuth error such as `invalid_grant` / `invalid_client`.
+ */
+export function isUnauthorizedError(error: unknown, depth = 0): boolean {
+    if (error === null || typeof error !== 'object' || depth > 8) return false;
 
     const candidate = error as {
         readonly status?: unknown;
         readonly statusCode?: unknown;
         readonly response?: { readonly status?: unknown };
+        readonly error?: unknown;
         readonly cause?: unknown;
     };
-
+    const status = candidate.status ?? candidate.statusCode ?? candidate.response?.status;
     return (
-        candidate.status === 401 ||
-        candidate.statusCode === 401 ||
-        candidate.response?.status === 401 ||
-        (candidate.cause !== undefined && isUnauthorizedError(candidate.cause))
+        status === 401 ||
+        status === 403 ||
+        (typeof candidate.error === 'string' &&
+            REJECTED_GRANT_ERRORS.has(candidate.error.toLowerCase())) ||
+        isUnauthorizedError(candidate.cause, depth + 1)
     );
+}
+
+/**
+ * Fetch used for OIDC calls during one refresh: bounded by the refresh
+ * `deadline`, and recording every response's `Date` header (rejections included).
+ */
+export function oidcFetch(
+    fetch: PlatformFetch,
+    clock: Clock,
+    deadline: AbortSignal | undefined,
+): (url: string, init: CustomFetchOptions) => Promise<Response> {
+    return async (url, init) => {
+        const signal = combineSignals(init.signal, deadline);
+        const response = await raceAbortResponse(
+            fetch(url, { ...(init as RequestInit), ...(signal && { signal }) }),
+            signal,
+        );
+        observeServerDate(clock, response);
+        return response;
+    };
+}
+
+/**
+ * Execute an `openid-client` token grant while capturing the original JSON
+ * payload so {@link toTokenGrant} validates the server's raw values.
+ *
+ * `openid-client` rejects explicit `null` for optional fields like
+ * `refresh_token`, requires `token_type` to be present, and silently coerces
+ * string `expires_in` values into numbers. Adjusting only clearable `null`
+ * fields and an omitted `token_type` on the cloned response handed to
+ * `openid-client` keeps its HTTP/OAuth protocol checks intact while allowing
+ * `toTokenGrant` to enforce one consistent contract across all credential flows.
+ */
+export async function runTokenGrant(
+    configuration: Configuration,
+    baseFetch: ReturnType<typeof oidcFetch>,
+    execute: () => Promise<object>,
+): Promise<object> {
+    let rawBody: object | undefined;
+    configuration[customFetch] = async (url, init) => {
+        const response = await baseFetch(url, init);
+        if (!response.ok) return response;
+
+        const text = await response.text();
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(text);
+        } catch {
+            return cloneResponse(response, text);
+        }
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return cloneResponse(response, text);
+        }
+
+        rawBody = parsed;
+        const record = parsed as Record<string, unknown>;
+        const hasClearableNull = CLEARABLE_NULL_FIELDS.some(
+            (field) => Object.hasOwn(record, field) && record[field] === null,
+        );
+        const missingTokenType = !Object.hasOwn(record, 'token_type');
+        if (!hasClearableNull && !missingTokenType) {
+            return cloneResponse(response, text);
+        }
+
+        const sanitized: Record<string, unknown> = { ...record };
+        for (const field of CLEARABLE_NULL_FIELDS) {
+            if (sanitized[field] === null) delete sanitized[field];
+        }
+        if (missingTokenType) {
+            sanitized['token_type'] = 'Bearer';
+        }
+        const headers = new Headers(response.headers);
+        headers.delete('content-length');
+        return new Response(JSON.stringify(sanitized), {
+            status: response.status,
+            statusText: response.statusText,
+            headers,
+        });
+    };
+
+    const validated = await execute();
+    return rawBody ?? validated;
+}
+
+function cloneResponse(response: Response, bodyText: string): Response {
+    return new Response(bodyText, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+    });
+}
+
+/** Build an `openid-client` Configuration from pre-resolved metadata or OIDC discovery. */
+export async function buildOidcConfiguration(options: {
+    readonly serverMetadata?: ServerMetadata | undefined;
+    readonly resolveIssuer: () => string;
+    readonly clientId: string;
+    readonly clientAuth: ClientAuth;
+    readonly timeoutMs: number;
+    readonly fetch: ReturnType<typeof oidcFetch>;
+}): Promise<Configuration> {
+    const timeout = Number.isFinite(options.timeoutMs)
+        ? Math.max(1, Math.ceil(options.timeoutMs / 1_000))
+        : undefined;
+    if (options.serverMetadata) {
+        const issuerUrl = new URL(validateEndpoint(options.serverMetadata.issuer, 'issuer'));
+        const tokenEndpoint = options.serverMetadata.token_endpoint;
+        const tokenUrl =
+            tokenEndpoint !== undefined
+                ? new URL(validateEndpoint(tokenEndpoint, 'token_endpoint'))
+                : undefined;
+        const configuration = new Configuration(
+            options.serverMetadata,
+            options.clientId,
+            undefined,
+            options.clientAuth,
+        );
+        if (issuerUrl.protocol === 'http:' || tokenUrl?.protocol === 'http:') {
+            allowInsecureRequests(configuration);
+        }
+        if (timeout !== undefined) configuration.timeout = timeout;
+        return configuration;
+    }
+
+    const issuerUrl = new URL(options.resolveIssuer());
+    const allowLoopbackHttp = issuerUrl.protocol === 'http:';
+    const configuration = await discovery(
+        issuerUrl,
+        options.clientId,
+        undefined,
+        options.clientAuth,
+        {
+            [customFetch]: options.fetch,
+            ...(timeout !== undefined && { timeout }),
+            ...(allowLoopbackHttp && { execute: [allowInsecureRequests] }),
+        },
+    );
+    const discoveredTokenEndpoint = configuration.serverMetadata().token_endpoint;
+    if (typeof discoveredTokenEndpoint === 'string') {
+        validateEndpoint(discoveredTokenEndpoint, 'token_endpoint');
+    }
+    return configuration;
+}
+
+/**
+ * A lazily started promise that is forgotten when it rejects, so a failed
+ * discovery is retried on the next call instead of being cached forever.
+ */
+export class RetryableLazy<T> {
+    private promise: Promise<T> | undefined;
+
+    get(start: () => Promise<T>): Promise<T> {
+        if (this.promise === undefined) {
+            const started = start();
+            this.promise = started;
+            started.catch(() => {
+                if (this.promise === started) this.promise = undefined;
+            });
+        }
+        return this.promise;
+    }
+}
+
+interface CachedToken {
+    readonly token: AccessToken;
+    readonly lifetimeMs?: number | undefined;
+}
+
+/**
+ * Cached access token plus single-flight refresh, shared by every built-in
+ * credential.
+ */
+export class TokenCache {
+    private cached: CachedToken | undefined;
+    private inFlight: Promise<AccessToken> | undefined;
+
+    constructor(initial?: AccessToken) {
+        if (initial !== undefined) this.cached = { token: initial };
+    }
+
+    get token(): AccessToken | undefined {
+        return this.cached?.token;
+    }
+
+    /**
+     * The cached token if it is outside the refresh window (`min(leewayMs, lifetime / 2)`).
+     */
+    fresh(context: ClientContext, leewayMs: number): AccessToken | undefined {
+        if (this.cached === undefined) return undefined;
+        const { token, lifetimeMs } = this.cached;
+        const leeway = lifetimeMs === undefined ? leewayMs : Math.min(leewayMs, lifetimeMs / 2);
+        return token.expiresAt.getTime() - context.clock.serverNow() > leeway ? token : undefined;
+    }
+
+    resolve(
+        context: ClientContext,
+        leewayMs: number,
+        signal: AbortSignal | undefined,
+        refresh: () => Promise<CachedToken>,
+    ): Promise<AccessToken> {
+        if (signal?.aborted) return Promise.reject(abortReason(signal));
+        const fresh = this.fresh(context, leewayMs);
+        if (fresh !== undefined) return Promise.resolve(fresh);
+
+        if (this.inFlight === undefined) {
+            const started: Promise<AccessToken> = Promise.resolve()
+                .then(refresh)
+                .then(
+                    (result) => {
+                        this.cached = result;
+                        if (this.inFlight === started) this.inFlight = undefined;
+                        return result.token;
+                    },
+                    (error: unknown) => {
+                        if (this.inFlight === started) this.inFlight = undefined;
+                        throw error;
+                    },
+                );
+            started.catch(() => {});
+            this.inFlight = started;
+        }
+        return raceAbort(this.inFlight, signal);
+    }
 }

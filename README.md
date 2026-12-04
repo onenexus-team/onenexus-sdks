@@ -96,13 +96,14 @@ The current CAS specs and generated clients do not use `X-Api-Version`.
 
 Mutation operations that require `X-Nx1-Idempotency-Key` receive a new key from
 the hand-written client wrapper. The same key is retained for transport retries
-within that call. A separate method invocation gets a new key by default. The
-.NET clients also accept an explicit key to replay the same logical request. There is no
-`clientToken` request-body field for these operations.
+within that call. A separate method invocation gets a new key by default. All
+three language SDKs (.NET, TypeScript, and Python) also accept an explicit key
+to replay the same logical request. There is no `clientToken` request-body field
+for these operations.
 
-Applications construct a client with a service URL and credentials, then call
-its typed methods. This **TypeScript** function performs the request above using
-credentials supplied by the application:
+Applications construct a client with a service URL and credentials (or via a
+shared `OneNexusSdk` host), then call its typed methods. This **TypeScript**
+function performs the request above using credentials supplied by the application:
 
 ```typescript
 import { CasClient, type CreateUserRequest, type CreateUserResponse } from '@onenexus-team/cas-client';
@@ -272,13 +273,14 @@ resolve(context: ClientContext, signal?: AbortSignal): Promise<AccessToken>
 Active implementations cache tokens and coordinate concurrent refreshes so
 callers share one refresh. `ClientContext` supplies the clock used for expiry
 decisions. Python credentials expose both async `resolve(context)` and
-`resolve_sync(context)` for synchronous integrations such as boto3, with separate
-locks for async and sync refreshes.
+`resolve_sync(context)` for synchronous integrations such as boto3, coordinating
+async and sync refreshes so they do not race.
 
-TypeScript service calls accept an `AbortSignal` for the API request. Built-in
-credential implementations currently ignore that signal during token discovery
-and refresh, so cancellation does not stop token acquisition. Python async
-credentials use normal asyncio task cancellation.
+TypeScript service calls and built-in credentials honor the caller's
+`AbortSignal` during discovery, refresh, and API requests, while keeping a
+shared in-flight refresh alive for other callers if one caller aborts. Python
+async credentials use normal `asyncio` task cancellation with the same
+caller-isolated single-flight semantics.
 
 There is no credential cache-invalidation hook. Resolving again can refresh a
 token that has become stale, but does not force replacement of a still-live token
@@ -286,17 +288,15 @@ that the server has revoked.
 
 TypeScript clients use the shared Kiota `FetchRequestAdapter` with custom
 platform middleware (`ProblemDetailsMiddleware` and `PlatformTransportMiddleware`).
-Its default policy retries twice for statuses `401`, `408`, `429`, `500`, `502`,
-`503`, and `504` (plus transient network errors), with exponential backoff and
-full jitter capped at 5 seconds. Constructors expose `retry.limit`,
-`retry.backoffLimitMs`, `fetch`, and `middlewares`. `AssumeS3Role` resolves one
-token for both routing and authorization and does not retry `401` responses.
-
-Python `CasClient` uses Kiota's request adapter with HTTPX and generated error
-models. It does not use Python `ClientBase` or expose the TypeScript retry
-options. Its default HTTP client has no general status-code retry middleware;
-callers can supply a configured `http_client`. Python `ClientBase` is a separate
-core building block with `RetryConfig` and platform error mapping.
+Python clients (`ClientBase` and Kiota-backed clients like `CasClient`) share the
+same `onenexus_sdk_core.http.transport` pipeline (`send_authorized_request`).
+Both default to a `30s` logical request timeout, up to 2 retries with exponential
+backoff and full jitter capped at 5 seconds (`Retry-After` honored when within
+the backoff cap), `401` retry only when re-resolving credentials produces a new
+token, and replay-safe retry gating (`GET`/`HEAD`/`OPTIONS` or requests carrying
+`X-Nx1-Idempotency-Key`, plus pre-transmission connection failures in Python).
+`AssumeS3Role` resolves one token for both routing and authorization and does not
+retry `401` responses.
 
 Two credential errors are part of the contract:
 
@@ -309,18 +309,17 @@ Two credential errors are part of the contract:
 #### `ClientContext` and `Clock`
 
 Each service client owns a `ClientContext` containing a clock corrected by
-observed server time and a preemptive refresh window, defaulting to 30 seconds.
-TypeScript uses `clock.serverNow()` and `refreshLeewayMs`; Python uses
-`clock.server_now()` and a `timedelta` named `refresh_leeway`. The TypeScript
-Kiota middleware and Python Kiota adapter record response `Date` headers in this clock.
+observed server time and a preemptive refresh window, defaulting to 30 seconds
+(clamped to half the token lifetime for short-lived tokens). TypeScript uses
+`clock.serverNow()` and `refreshLeewayMs`; Python uses `clock.server_now()` and
+a `timedelta` named `refresh_leeway`. Both languages' transports and OIDC
+exchanges record response `Date` headers in this clock, including on error
+responses.
 
-TypeScript `ClientBase` creates the context and Kiota `FetchRequestAdapter`. Its
-constructors accept `context`, a `refreshLeewayMs` override, and optional custom
-`fetch` or extra Kiota `middlewares`. Python `CasClient` accepts
-`context=ClientContext(refresh_leeway=timedelta(...))` and creates its Kiota
-adapter separately. Both languages' `TokenGrantCredentials` also accept a
-credential-specific refresh-window override. Clients can share a context to
-share clock observations.
+Applications can share a `ClientContext`, HTTP transport, retry defaults, and
+service endpoint catalog across credentials and service clients via `OneNexusSdk`
+(available in .NET, TypeScript, and Python). Both languages'
+`TokenGrantCredentials` also accept a credential-specific refresh-window override.
 
 ---
 

@@ -420,6 +420,9 @@ export class PlatformJsonSerializationWriter implements SerializationWriter {
             this.writeStringValue(key, value as unknown as string);
             return;
         }
+        if (!Number.isFinite(value)) {
+            throw new RangeError('JSON does not support non-finite numbers.');
+        }
         this.writeRawJson(key, `${value}`);
     };
 
@@ -544,7 +547,7 @@ export class PlatformJsonSerializationWriter implements SerializationWriter {
             isRealUntypedNode(value)
         ) {
             const plain = unwrapUntyped(value);
-            this.writeRawJson(key, JSON.stringify(plain));
+            this.writeRawJson(key, stringifyFiniteJson(plain));
             return;
         }
         if (key !== undefined) {
@@ -631,7 +634,7 @@ export class PlatformJsonSerializationWriter implements SerializationWriter {
             this.writeCollectionOfPrimitiveValues(key, value);
         } else if (typeof value === 'object') {
             const plain = unwrapUntyped(value);
-            this.writeRawJson(key, JSON.stringify(plain));
+            this.writeRawJson(key, stringifyFiniteJson(plain));
         } else {
             throw new Error(`encountered unknown value type during serialization ${typeof value}`);
         }
@@ -653,4 +656,13 @@ export class PlatformJsonSerializationWriterFactory implements SerializationWrit
         }
         return new PlatformJsonSerializationWriter();
     }
+}
+
+function stringifyFiniteJson(value: unknown): string {
+    return JSON.stringify(value, (_key, item: unknown) => {
+        if (typeof item === 'number' && !Number.isFinite(item)) {
+            throw new RangeError('JSON does not support non-finite numbers.');
+        }
+        return item;
+    });
 }

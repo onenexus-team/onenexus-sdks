@@ -6,6 +6,8 @@
  * from it. Both are always present and consistent.
  */
 
+import { getResponseSignal, isResponseAbortError } from '../internal.js';
+
 /**
  * Initialiser for {@link PlatformError}. Mirrors the RFC 9457 member names
  * plus the platform-specific `code`, `requestId`, and `fieldErrors`
@@ -86,23 +88,25 @@ export class AlreadyExistsError extends PlatformError {}
 export class FailedPreconditionError extends PlatformError {}
 /** `code = "resource_exhausted"` (HTTP 429). */
 export class ResourceExhaustedError extends PlatformError {}
-/** `code = "unavailable"` (HTTP 503). */
+/** `code = "unavailable"` (HTTP 502/503/504). */
 export class UnavailableError extends PlatformError {}
 /** `code = "internal"` (HTTP 500). Catch-all server failure. */
 export class InternalError extends PlatformError {}
 
-/** Code → subclass constructor lookup. */
-const CODE_TO_CLASS: Readonly<Record<string, new (init: PlatformErrorInit) => PlatformError>> = {
-    invalid_argument: InvalidArgumentError,
-    unauthenticated: UnauthenticatedError,
-    forbidden: ForbiddenError,
-    not_found: NotFoundError,
-    already_exists: AlreadyExistsError,
-    failed_precondition: FailedPreconditionError,
-    resource_exhausted: ResourceExhaustedError,
-    unavailable: UnavailableError,
-    internal: InternalError,
-};
+type PlatformErrorCtor = new (init: PlatformErrorInit) => PlatformError;
+
+/** Code → subclass constructor lookup. Uses a `Map` so prototype keys such as `toString` never collide. */
+const CODE_TO_CLASS: ReadonlyMap<string, PlatformErrorCtor> = new Map<string, PlatformErrorCtor>([
+    ['invalid_argument', InvalidArgumentError],
+    ['unauthenticated', UnauthenticatedError],
+    ['forbidden', ForbiddenError],
+    ['not_found', NotFoundError],
+    ['already_exists', AlreadyExistsError],
+    ['failed_precondition', FailedPreconditionError],
+    ['resource_exhausted', ResourceExhaustedError],
+    ['unavailable', UnavailableError],
+    ['internal', InternalError],
+]);
 
 /** HTTP status → fallback code when the body has no `code` extension. */
 function statusToCode(status: number): string {
@@ -112,32 +116,39 @@ function statusToCode(status: number): string {
     if (status === 404) return 'not_found';
     if (status === 409) return 'already_exists';
     if (status === 429) return 'resource_exhausted';
-    if (status >= 500 && status < 600) return status === 503 ? 'unavailable' : 'internal';
+    if (status === 502 || status === 503 || status === 504) return 'unavailable';
     return 'internal';
 }
 
-interface ProblemDetailsBody {
-    readonly type?: string;
-    readonly title?: string;
-    readonly status?: number;
-    readonly detail?: string;
-    readonly instance?: string;
-    readonly code?: string;
-    readonly requestId?: string;
-    readonly errors?: Record<string, string[]>;
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null;
+function optionalString(body: Record<string, unknown>, key: string): string | undefined {
+    if (!Object.hasOwn(body, key)) return undefined;
+    const value = body[key];
+    return typeof value === 'string' ? value : undefined;
 }
 
-function isProblemDetails(value: unknown): value is ProblemDetailsBody {
-    // Per RFC 9457, the minimum we need to recognise a Problem Details body is
-    // an object. All members are optional in the spec. We additionally require
-    // at least one of `code`, `title`, `detail`, or `type` to avoid
-    // mis-identifying empty `{}` bodies as Problem Details.
-    if (!isObject(value)) return false;
-    return 'code' in value || 'title' in value || 'detail' in value || 'type' in value;
+function parseFieldErrors(
+    value: unknown,
+): Readonly<Record<string, readonly string[]>> | undefined {
+    if (!isPlainObject(value)) return undefined;
+    const result: Record<string, string[]> = {};
+    let hasEntry = false;
+    for (const [field, raw] of Object.entries(value)) {
+        if (Array.isArray(raw)) {
+            const messages = raw.filter((item): item is string => typeof item === 'string');
+            if (messages.length > 0) {
+                result[field] = messages;
+                hasEntry = true;
+            }
+        } else if (typeof raw === 'string') {
+            result[field] = [raw];
+            hasEntry = true;
+        }
+    }
+    return hasEntry ? result : undefined;
 }
 
 /**
@@ -150,34 +161,49 @@ function isProblemDetails(value: unknown): value is ProblemDetailsBody {
  * reads from `response.clone()`.
  */
 export async function parseResponseError(response: Response): Promise<PlatformError | undefined> {
-    const contentType = response.headers.get('content-type') ?? '';
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
     const isProblemJson =
         contentType.includes('application/problem+json') ||
         contentType.includes('application/json');
 
     if (!isProblemJson) return undefined;
 
+    const signal = getResponseSignal(response);
     let body: unknown;
     try {
         body = await response.clone().json();
-    } catch {
+    } catch (error) {
+        if (isResponseAbortError(error, signal)) throw error;
         return undefined;
     }
 
-    if (!isProblemDetails(body)) return undefined;
+    if (!isPlainObject(body)) return undefined;
 
-    const code = body.code ?? statusToCode(response.status);
-    const Ctor = CODE_TO_CLASS[code] ?? PlatformError;
+    const rawCode = optionalString(body, 'code');
+    const title = optionalString(body, 'title');
+    const detail = optionalString(body, 'detail');
+    const type = optionalString(body, 'type');
+
+    // Require at least one string RFC 9457/platform member to avoid misidentifying `{}` or unrelated JSON.
+    if (rawCode === undefined && title === undefined && detail === undefined && type === undefined) {
+        return undefined;
+    }
+
+    const code = rawCode ?? statusToCode(response.status);
+    const Ctor = CODE_TO_CLASS.get(code.toLowerCase()) ?? PlatformError;
+    const rawStatus = Object.hasOwn(body, 'status') ? body['status'] : undefined;
+    const status =
+        typeof rawStatus === 'number' && Number.isInteger(rawStatus) ? rawStatus : response.status;
 
     const init: PlatformErrorInit = {
         code,
-        status: body.status ?? response.status,
-        detail: body.detail ?? body.title ?? `HTTP ${response.status.toString()}`,
-        type: body.type,
-        title: body.title,
-        instance: body.instance,
-        requestId: body.requestId,
-        fieldErrors: body.errors,
+        status,
+        detail: detail ?? title ?? `HTTP ${response.status.toString()}`,
+        type,
+        title,
+        instance: optionalString(body, 'instance'),
+        requestId: optionalString(body, 'requestId'),
+        fieldErrors: Object.hasOwn(body, 'errors') ? parseFieldErrors(body['errors']) : undefined,
     };
     return new Ctor(init);
 }

@@ -7,6 +7,9 @@ export const REQUEST_SIGNAL_OPTION_KEY = 'onenexus.requestSignal';
 /** Key for {@link TokenRouteOption} in Kiota's `requestOptions` map. */
 export const TOKEN_ROUTE_OPTION_KEY = 'onenexus.tokenRoute';
 
+/** Header carrying the idempotency key of a mutating operation. */
+export const IDEMPOTENCY_KEY_HEADER = 'X-Nx1-Idempotency-Key';
+
 /**
  * Carries a per-call caller {@link AbortSignal} through Kiota's
  * `RequestConfiguration.options` into {@link PlatformTransportMiddleware}.
@@ -27,7 +30,8 @@ export class RequestSignalOption implements RequestOption {
  * Per-operation Kiota {@link RequestOption} that resolves credentials once,
  * derives the target origin from the access token (for example regional CAS
  * routing for `AssumeS3Role`), pins that token across any retries, and
- * optionally disables retries for selected HTTP status codes (such as `401`).
+ * optionally disables retries for selected HTTP status codes. A routed `401`
+ * is never retried.
  */
 export class TokenRouteOption implements RequestOption {
     readonly selectOrigin: (accessToken: string) => string;
@@ -44,24 +48,6 @@ export class TokenRouteOption implements RequestOption {
     getKey(): string {
         return TOKEN_ROUTE_OPTION_KEY;
     }
-}
-
-/**
- * Retry policy configuration for {@link PlatformTransportMiddleware}.
- *
- * Retry delay uses exponential backoff with full jitter
- * (`Math.min(Math.random() * 300 * 2 ** (attempt - 1), backoffLimitMs)`),
- * or honors a valid `Retry-After` response header when within `backoffLimitMs`.
- */
-export interface PlatformRetryOptions {
-    /** Maximum number of retry attempts after the initial try. Defaults to `2`. */
-    readonly limit?: number;
-    /**
-     * Upper bound on per-retry wait delay in milliseconds. Defaults to `5_000`.
-     * When a server responds with a `Retry-After` delay exceeding this bound,
-     * the response is surfaced directly without retrying.
-     */
-    readonly backoffLimitMs?: number;
 }
 
 /** Fetch implementation accepted by Kiota's `KiotaClientFactory.create`. */
@@ -81,4 +67,15 @@ export type PlatformMiddlewareFactory = () => Middleware;
 export interface PlatformRequestOptions {
     /** Optional abort signal to cancel the in-flight request or retry wait. */
     readonly signal?: AbortSignal;
+}
+
+/** Per-call options accepted by mutating operations. */
+export interface PlatformMutationOptions extends PlatformRequestOptions {
+    /**
+     * Idempotency key sent as `X-Nx1-Idempotency-Key`: 16–128 ASCII letters,
+     * digits, `_`, `.` or `-`. Generated once per call when omitted and reused
+     * by automatic retries. Pass the same key when you repeat a call yourself
+     * (for example after a timeout) so the service applies it at most once.
+     */
+    readonly idempotencyKey?: string;
 }

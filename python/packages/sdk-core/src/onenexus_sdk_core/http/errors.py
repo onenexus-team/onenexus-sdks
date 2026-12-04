@@ -1,7 +1,7 @@
 """Typed error hierarchy mapped from RFC 9457 Problem Details responses.
 
 Mirrors the ``PlatformError`` family in ``@onenexus/sdk-core``. Each non-2xx
-response from a platform API carries a ``application/problem+json`` body with a
+response from a platform API carries an ``application/problem+json`` body with a
 machine-readable ``code``; :func:`parse_platform_error` maps that code (falling
 back to the HTTP status) to the matching :class:`PlatformError` subclass.
 """
@@ -25,6 +25,10 @@ class PlatformError(Exception):
         detail: str | None = None,
         request_id: str | None = None,
         field_errors: dict[str, list[str]] | None = None,
+        problem_type: str | None = None,
+        title: str | None = None,
+        instance: str | None = None,
+        retry_after: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status = status
@@ -32,6 +36,10 @@ class PlatformError(Exception):
         self.detail = detail
         self.request_id = request_id
         self.field_errors = field_errors
+        self.problem_type = problem_type
+        self.title = title
+        self.instance = instance
+        self.retry_after = retry_after
 
 
 class InvalidArgumentError(PlatformError):
@@ -63,7 +71,7 @@ class ResourceExhaustedError(PlatformError):
 
 
 class UnavailableError(PlatformError):
-    """The service is temporarily unavailable (HTTP 503)."""
+    """The service is temporarily unavailable (HTTP 502/503/504)."""
 
 
 class InternalError(PlatformError):
@@ -92,7 +100,9 @@ _STATUS_MAP: dict[int, type[PlatformError]] = {
     412: FailedPreconditionError,
     422: FailedPreconditionError,
     429: ResourceExhaustedError,
+    502: UnavailableError,
     503: UnavailableError,
+    504: UnavailableError,
 }
 
 
@@ -104,8 +114,11 @@ def parse_platform_error(response: httpx.Response) -> PlatformError:
     detail = _opt_str(body.get("detail"))
     request_id = _opt_str(body.get("requestId"))
     title = _opt_str(body.get("title"))
+    problem_type = _opt_str(body.get("type"))
+    instance = _opt_str(body.get("instance"))
+    retry_after = response.headers.get("retry-after")
 
-    error_cls = _CODE_MAP.get(code or "") or _STATUS_MAP.get(status)
+    error_cls = _CODE_MAP.get((code or "").lower()) or _STATUS_MAP.get(status)
     if error_cls is None:
         error_cls = InternalError if status >= 500 else PlatformError
 
@@ -118,10 +131,22 @@ def parse_platform_error(response: httpx.Response) -> PlatformError:
         detail=detail,
         request_id=request_id,
         field_errors=field_errors,
+        problem_type=problem_type,
+        title=title,
+        instance=instance,
+        retry_after=retry_after,
     )
 
 
 def _read_problem_body(response: httpx.Response) -> dict[str, Any]:
+    content_type = response.headers.get("content-type")
+    if content_type is not None:
+        media_type = content_type.split(";", 1)[0].strip().lower()
+        is_json = media_type in {"", "application/problem+json", "application/json"} or (
+            media_type.endswith("+json")
+        )
+        if not is_json:
+            return {}
     try:
         body = response.json()
     except ValueError:
@@ -135,8 +160,14 @@ def _read_field_errors(body: dict[str, Any]) -> dict[str, list[str]] | None:
         return None
     result: dict[str, list[str]] = {}
     for key, value in errors.items():
-        if isinstance(value, list):
-            result[str(key)] = [str(item) for item in value]
+        if not isinstance(key, str):
+            continue
+        if isinstance(value, str):
+            result[key] = [value]
+        elif isinstance(value, list):
+            messages = [item for item in value if isinstance(item, str)]
+            if messages:
+                result[key] = messages
     return result or None
 
 

@@ -1,4 +1,7 @@
-const REGION_LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+const REGION_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const BASE64URL_SEGMENT = /^[A-Za-z0-9_-]+$/;
+const MAX_JWT_PAYLOAD_LENGTH = 16_384;
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
 interface Origin {
     readonly protocol: 'http:' | 'https:';
@@ -22,7 +25,7 @@ export function resolveAssumeS3RoleBaseUrl(globalBaseUrl: string, accessToken: s
     const claims = parseJwtClaims(accessToken);
     if (claims === undefined) return globalOrigin.canonical;
 
-    const issuer = claims.iss;
+    const issuer = Object.hasOwn(claims, 'iss') ? claims['iss'] : undefined;
     const issuerOrigin = typeof issuer === 'string' ? parseOrigin(issuer) : undefined;
     if (issuerOrigin === undefined) {
         throw new TypeError('CAS access token contains an invalid issuer.');
@@ -66,17 +69,31 @@ function parseJwtClaims(accessToken: string): Record<string, unknown> | undefine
     const parts = accessToken.split('.');
     if (parts.length !== 3) return undefined;
 
-    const payload = parts[1];
-    if (payload === undefined) return undefined;
+    const [header, payload, signature] = parts;
+    if (
+        header === undefined ||
+        payload === undefined ||
+        signature === undefined ||
+        header.length === 0 ||
+        payload.length === 0 ||
+        signature.length === 0 ||
+        payload.length > MAX_JWT_PAYLOAD_LENGTH ||
+        payload.length % 4 === 1 ||
+        !BASE64URL_SEGMENT.test(header) ||
+        !BASE64URL_SEGMENT.test(payload) ||
+        !BASE64URL_SEGMENT.test(signature)
+    ) {
+        return undefined;
+    }
 
-    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/').padEnd(
-        payload.length + ((4 - (payload.length % 4)) % 4),
-        '=',
-    );
+    const base64 = payload
+        .replace(/-/g, '+')
+        .replace(/_/g, '/')
+        .padEnd(payload.length + ((4 - (payload.length % 4)) % 4), '=');
     try {
         const binary = globalThis.atob(base64);
         const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-        const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
+        const value: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
         return value !== null && typeof value === 'object' && !Array.isArray(value)
             ? (value as Record<string, unknown>)
             : undefined;

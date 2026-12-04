@@ -45,6 +45,7 @@ class CasAuthTest(unittest.TestCase):
             credentials=credentials,
             context=None,
             http_client=None,
+            retry=None,
         )
 
     def test_decode_jwt_payload_without_verifying_signature(self):
