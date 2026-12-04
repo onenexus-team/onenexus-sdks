@@ -17,8 +17,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, vi 
 
 import { CasClient } from '../src/client.js';
 import {
-    DirectoryIntent,
-    SignInPolicy,
     UserLifecycleState,
     UserLifecycleStateObject,
     type CreateUserRequest,
@@ -120,6 +118,7 @@ describe('CasClient', () => {
                         displayName: 'Nguyễn Văn An',
                         kind: 'Member',
                         emailConfirmed: true,
+                        managedDomain: 'acme.test',
                         status: 'Suspended',
                         createdAt: createdAtIso,
                     },
@@ -136,6 +135,7 @@ describe('CasClient', () => {
                         displayName: 'Nguyễn Văn An',
                         kind: 'Member',
                         emailConfirmed: true,
+                        managedDomain: 'acme.test',
                         status: UserLifecycleState.Suspended,
                         createdAt: new Date(createdAtIso),
                     },
@@ -560,34 +560,39 @@ describe('CasClient', () => {
             ]);
         });
 
-        it('binds company-directory methods to their generated RPC operations', async () => {
+        it('binds company sign-in methods to their generated RPC operations', async () => {
             const changeId = '0193fabc-1234-7def-abcd-1234567890b0';
             const userId = '0193fabc-1234-7def-abcd-1234567890b1';
+            const organizationId = '0193fabc-1234-7def-abcd-1234567890b2';
             const identity = `microsoft:3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01:${userId}`;
             const expiresAtIso = '2026-12-03T10:10:00Z';
             const continueAt = `https://auth.onenexus.test/t/confirm-change/${changeId}`;
             const wireChange = {
                 changeId,
-                description: 'Connect a Microsoft directory to Acme?',
+                description: 'Take Acme Prod out of the organization Acme?',
                 expiresAt: expiresAtIso,
                 passkeyRequest: null,
                 continueAt,
             };
             const expectedChange = {
                 changeId,
-                description: 'Connect a Microsoft directory to Acme?',
+                description: 'Take Acme Prod out of the organization Acme?',
                 expiresAt: new Date(expiresAtIso),
                 passkeyRequest: null,
                 continueAt,
             };
             const pinnedAtIso = '2026-12-03T09:00:00Z';
             const wireLinks = {
-                signInRule: 'Directory',
-                directory: {
-                    provider: 'microsoft',
-                    id: '3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01',
-                    name: 'acme.example',
+                organization: {
+                    id: organizationId,
+                    name: 'Acme',
+                    directory: {
+                        provider: 'microsoft',
+                        id: '3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01',
+                        name: 'acme.example',
+                    },
                 },
+                ownersManagedElsewhere: true,
                 items: [
                     {
                         userId,
@@ -613,8 +618,7 @@ describe('CasClient', () => {
                 });
             server.use(
                 ...[
-                    'ConnectTenantDirectory',
-                    'SetSignInRule',
+                    'LeaveOrganization',
                     'ApproveDirectoryLink',
                     'RejectDirectoryLink',
                     'ClearDirectoryPin',
@@ -624,34 +628,28 @@ describe('CasClient', () => {
 
             const cas = new CasClient({ baseUrl: BASE_URL, credentials: staticCreds() });
             const link = { userId, identity };
-            expect(
-                await cas.connectTenantDirectory({
-                    provider: 'microsoft',
-                    intent: DirectoryIntent.ConnectAndRequire,
-                }),
-            ).toEqual(expectedChange);
-            expect(await cas.setSignInRule({ rule: SignInPolicy.Any })).toEqual(expectedChange);
+            expect(await cas.leaveOrganization({ organizationId })).toEqual(expectedChange);
             expect(await cas.approveDirectoryLink(link)).toEqual(expectedChange);
             expect(await cas.rejectDirectoryLink(link)).toEqual(expectedChange);
             expect(await cas.clearDirectoryPin(link)).toEqual(expectedChange);
             const links = await cas.listDirectoryLinks({ limit: 50 });
-            expect(links.signInRule).toBe(SignInPolicy.Directory);
-            expect(links.directory?.id).toBe('3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01');
+            expect(links.organization?.id).toBe(organizationId);
+            expect(links.organization?.directory.id).toBe('3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01');
+            expect(links.ownersManagedElsewhere).toBe(true);
             expect(links.items[0]?.identity).toBe(identity);
             expect(links.items[0]?.pinnedAt).toEqual(new Date(pinnedAtIso));
             expect(links.after).toBe('cursor-2');
             expect(observed).toEqual([
-                'ConnectTenantDirectory:{"intent":"ConnectAndRequire","provider":"microsoft"}',
-                'SetSignInRule:{"rule":"Any"}',
+                `LeaveOrganization:{"organizationId":"${organizationId}"}`,
                 `ApproveDirectoryLink:{"identity":"${identity}","userId":"${userId}"}`,
                 `RejectDirectoryLink:{"identity":"${identity}","userId":"${userId}"}`,
                 `ClearDirectoryPin:{"identity":"${identity}","userId":"${userId}"}`,
                 'ListDirectoryLinks:{"limit":50}',
             ]);
             // Every change carries its own key; the read carries none.
-            expect(new Set(keys.slice(0, 5)).size).toBe(5);
-            expect(keys.slice(0, 5).every((key) => key !== null)).toBe(true);
-            expect(keys[5]).toBeNull();
+            expect(new Set(keys.slice(0, 4)).size).toBe(4);
+            expect(keys.slice(0, 4).every((key) => key !== null)).toBe(true);
+            expect(keys[4]).toBeNull();
         });
 
         it('binds authorization policy methods to their generated RPC operations', async () => {

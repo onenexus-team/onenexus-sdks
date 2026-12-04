@@ -19,7 +19,12 @@ import {
     type CasSupportGeneratedClient,
 } from './generated/casSupportGeneratedClient.js';
 import type {
+    AddOrganizationAdminRequest,
     AddTenantUserRequest,
+    ClearManagedIdentityRequest,
+    ClearOrganizationPinRequest,
+    CreateOrganizationRequest,
+    CreateOrganizationResponse,
     CreateTenantRequest,
     CreateTenantResponse,
     CreateUserResponse,
@@ -28,15 +33,21 @@ import type {
     DescribeAccountResponse,
     DescribeTenantRequest,
     DescribeTenantResponse,
+    DisconnectOrganizationDirectoryRequest,
     EmptyS3Request,
     EvaluateAuthorizationResponse as GeneratedEvaluateAuthorizationResponse,
+    ListOrganizationsRequest,
+    ListOrganizationsResponse,
     ListS3AccountsResponse,
     ListTenantsRequest,
     ListTenantsResponse,
     ListTenantUsersRequest,
     ListTenantUsersResponse,
+    MoveOrganizationDomainRequest,
     PlatformUserSummary,
     ProvisionS3DefaultAccountResponse,
+    RecoverOrganizationRequest,
+    RemoveOrganizationRequest,
     RemoveTenantUserRequest,
     ResendInvitationRequest,
     ResendInvitationResponse,
@@ -44,6 +55,8 @@ import type {
     S3DefaultAccountResponse,
     SearchUsersRequest,
     SearchUsersResponse,
+    StopOrganizationDomainRequest,
+    SupportOrganization,
     SuspendTenantRequest,
     SuspendTenantResponse,
     SuspendTenantUserRequest,
@@ -320,13 +333,17 @@ export class CasSupportClient extends ClientBase {
         );
 
     /**
-     * Sets a tenant's sign-in rule back to "any method" and disconnects its directory, for a
-     * tenant whose owners can no longer sign in through it.
+     * Takes a tenant out of its organization, back to "any method", for a tenant under an
+     * organization no owner can pass.
      *
-     * Every directory identity pinned or waiting on the tenant's users is cleared, and its owners'
-     * open changes end. Every owner is emailed. This lowers the tenant's protection, so confirm the
-     * request through a second channel first. A repeat succeeds and emails the owners again; an
-     * unknown tenant is a 404 (`NotFoundError`). Automatic retries reuse the same idempotency key.
+     * Pass `membershipVersion` as {@link describeTenant} showed it: a tenant that moved since is
+     * refused (409, `FailedPreconditionError`), so a repeat never undoes a later move. Every
+     * directory identity pinned or waiting on the tenant's users is cleared, and its owners' open
+     * changes end. It touches no domain; when a managed domain's directory is down, pair it with
+     * {@link stopOrganizationDomain}. Every owner and every admin of the organization is emailed.
+     * This lowers the tenant's protection, so confirm the request through a second channel first.
+     * An unknown tenant is a 404 (`NotFoundError`). Automatic retries reuse the same idempotency
+     * key.
      *
      * @see POST /support-api/ResetTenantSignInPolicy
      */
@@ -400,7 +417,190 @@ export class CasSupportClient extends ClientBase {
             this.mutationConfig(options),
         );
 
+    // -- Organizations -------------------------------------------------------
+
+    /**
+     * Creates an organization on a company's request and invites its first admin by address.
+     *
+     * The organization decides nothing about anyone's account until it proves a domain, and holds
+     * no tenant until an owner moves one under it. Pass your own `idempotencyKey` when you repeat
+     * the call yourself: the same key returns the same organization and invites nobody again, and
+     * the key with another request is refused (409, `AlreadyExistsError`).
+     *
+     * @see POST /support-api/CreateOrganization
+     */
+    createOrganization = (
+        req: CreateOrganizationRequest,
+        options?: CasSupportMutationOptions,
+    ): Promise<CreateOrganizationResponse> =>
+        this.required<CreateOrganizationResponse>(
+            this.api.supportApi.createOrganization.post(
+                req,
+                this.mutationConfig(options),
+            ),
+        );
+
+    /**
+     * Finds organizations, with their admins, domain managers and tenant counts.
+     *
+     * `query` is a complete organization id, an address (the organizations its account has a
+     * role in), or the start of a name; omit it to page through all. Addresses are personal data:
+     * CAS records each look. Send one returned cursor at a time.
+     *
+     * @see POST /support-api/ListOrganizations
+     */
+    listOrganizations = (
+        req: ListOrganizationsRequest = {},
+        options?: CasSupportRequestOptions,
+    ): Promise<ListOrganizationsResponse> =>
+        this.required<ListOrganizationsResponse>(
+            this.api.supportApi.listOrganizations.post(req, this.requestConfig(options)),
+        );
+
+    /**
+     * Invites an admin the company names, when no admin can act. The address accepts by the
+     * emailed link, like any other role, and every admin is emailed.
+     *
+     * An unknown organization is a 404 (`NotFoundError`); an address whose account has accepted
+     * a role there already is a 409 (`AlreadyExistsError`), and an organization at its limit of
+     * people with a role is a 409 (`FailedPreconditionError`).
+     *
+     * @see POST /support-api/AddOrganizationAdmin
+     */
+    addOrganizationAdmin = (
+        req: AddOrganizationAdminRequest,
+        options?: CasSupportRequestOptions,
+    ): Promise<void> =>
+        this.api.supportApi.addOrganizationAdmin.post(
+            req,
+            this.requestConfig(options),
+        );
+
+    /**
+     * Clears an admin's pinned directory identity, when that person's directory account was
+     * replaced and no admin can. Pass the role's `version` as {@link listOrganizations} showed
+     * it; a pin made since is kept, and the call is a 404 (`NotFoundError`).
+     *
+     * @see POST /support-api/ClearOrganizationPin
+     */
+    clearOrganizationPin = (
+        req: ClearOrganizationPinRequest,
+        options?: CasSupportRequestOptions,
+    ): Promise<void> =>
+        this.api.supportApi.clearOrganizationPin.post(
+            req,
+            this.requestConfig(options),
+        );
+
+    /**
+     * Recovers an organization that was taken over, or whose directory is lost, in one step.
+     *
+     * Every role goes but the accepted ones in `keepAccountIds`, the organization's open changes
+     * end, and the admin the company names is invited. Pass your own `idempotencyKey` when you
+     * repeat the call yourself: the same key changes nothing, even after the new admin accepted.
+     * A 409 is either that key bound to another recovery (`AlreadyExistsError`), or a named admin
+     * whose kept role is not an admin's, or kept roles that leave no place for the invitation
+     * (`FailedPreconditionError`).
+     *
+     * @see POST /support-api/RecoverOrganization
+     */
+    recoverOrganization = (
+        req: RecoverOrganizationRequest,
+        options?: CasSupportMutationOptions,
+    ): Promise<void> =>
+        this.api.supportApi.recoverOrganization.post(
+            req,
+            this.mutationConfig(options),
+        );
+
+    /**
+     * Disconnects an organization's directory, after recovery. Name the directory as
+     * {@link listOrganizations} showed it. A tenant under the organization, a domain managed
+     * through it, or another directory connected since, is a 409 (`FailedPreconditionError`).
+     *
+     * @see POST /support-api/DisconnectOrganizationDirectory
+     */
+    disconnectOrganizationDirectory = (
+        req: DisconnectOrganizationDirectoryRequest,
+        options?: CasSupportRequestOptions,
+    ): Promise<void> =>
+        this.api.supportApi.disconnectOrganizationDirectory.post(
+            req,
+            this.requestConfig(options),
+        );
+
+    /**
+     * Removes an organization that holds no domain and has no tenant under it; otherwise a 409
+     * (`FailedPreconditionError`). Every role in it ends.
+     *
+     * @see POST /support-api/RemoveOrganization
+     */
+    removeOrganization = (
+        req: RemoveOrganizationRequest,
+        options?: CasSupportRequestOptions,
+    ): Promise<void> =>
+        this.api.supportApi.removeOrganization.post(
+            req,
+            this.requestConfig(options),
+        );
+
+    /**
+     * Stops managing one named domain, or removes it with `remove`, when no admin can act.
+     *
+     * Its accounts lose their recorded directory identities and sign in with any method they have
+     * again; the organization's admins are emailed. A domain no organization holds is a 404
+     * (`NotFoundError`).
+     *
+     * @see POST /support-api/StopOrganizationDomain
+     */
+    stopOrganizationDomain = (
+        req: StopOrganizationDomainRequest,
+        options?: CasSupportRequestOptions,
+    ): Promise<void> =>
+        this.api.supportApi.stopOrganizationDomain.post(
+            req,
+            this.requestConfig(options),
+        );
+
+    /**
+     * Moves a held domain that is not managed to the organization whose own value is now
+     * published. CAS reads that value in DNS again. The admins of both organizations are emailed.
+     *
+     * An organization with no live request for the domain is a 404 (`NotFoundError`); a value not
+     * published, a domain no other organization holds, or a managed domain is a 409
+     * (`FailedPreconditionError`).
+     *
+     * @see POST /support-api/MoveOrganizationDomain
+     */
+    moveOrganizationDomain = (
+        req: MoveOrganizationDomainRequest,
+        options?: CasSupportRequestOptions,
+    ): Promise<void> =>
+        this.api.supportApi.moveOrganizationDomain.post(
+            req,
+            this.requestConfig(options),
+        );
+
     // -- Accounts ------------------------------------------------------------
+
+    /**
+     * Clears one account's wrongly recorded managed directory identity and signs the account out
+     * everywhere.
+     *
+     * Only once whatever chose the identity is corrected, otherwise the next sign-in records it
+     * again. An account with none recorded succeeds without change; an unknown account is a 404
+     * (`NotFoundError`).
+     *
+     * @see POST /support-api/ClearManagedIdentity
+     */
+    clearManagedIdentity = (
+        req: ClearManagedIdentityRequest,
+        options?: CasSupportRequestOptions,
+    ): Promise<void> =>
+        this.api.supportApi.clearManagedIdentity.post(
+            req,
+            this.requestConfig(options),
+        );
 
     /**
      * Finds the account that has an address: its id, the person's name, and how many of its users
@@ -525,6 +725,21 @@ export class CasSupportClient extends ClientBase {
             },
             readPage: (pageReq) => this.listTenantUsers(pageReq, options),
             items: (page) => page.items,
+            nextCursor: (page) => page.after,
+        });
+
+    /** Iterate every organization matching `req` across all pages. */
+    listAllOrganizations = (
+        req: ListOrganizationsRequest = {},
+        options?: CasSupportRequestOptions,
+    ): AsyncIterableIterator<SupportOrganization> =>
+        paginateByCursor({
+            request: req,
+            setCursor: (copy, cursor) => {
+                copy.after = cursor ?? null;
+            },
+            readPage: (pageReq) => this.listOrganizations(pageReq, options),
+            items: (page) => page.organizations,
             nextCursor: (page) => page.after,
         });
 

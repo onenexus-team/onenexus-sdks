@@ -383,27 +383,24 @@ public sealed class CasClient
     public Task ConfirmChangeAsync(ConfirmChangeRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
         _api.Api.ConfirmChange.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken);
 
-    /// <summary>Asks to connect, require or replace the caller's tenant's Google or Microsoft directory; the caller confirms it at <c>ContinueAt</c>.</summary>
-    public Task<ChangeConfirmationResponse> ConnectTenantDirectoryAsync(ConnectTenantDirectoryRequest request, CancellationToken cancellationToken = default) =>
-        ConnectTenantDirectoryAsync(request, idempotencyKey: null, cancellationToken);
+    /// <summary>Asks to take the caller's tenant out of the organization it is under, back to "any method"; the caller confirms it at <c>ContinueAt</c> through the organization's directory.</summary>
+    /// <remarks>
+    /// Name the organization <see cref="ListDirectoryLinksAsync"/> showed. Putting a tenant under an organization has no
+    /// operation here: it starts on CAS's own "Set up company sign-in" page, <c>/t/tenant/{tenantId}/organization</c>.
+    /// </remarks>
+    public Task<ChangeConfirmationResponse> LeaveOrganizationAsync(LeaveOrganizationRequest request, CancellationToken cancellationToken = default) =>
+        LeaveOrganizationAsync(request, idempotencyKey: null, cancellationToken);
 
-    /// <summary>Asks to connect, require or replace the caller's tenant's Google or Microsoft directory; the caller confirms it at <c>ContinueAt</c>.</summary>
+    /// <summary>Asks to take the caller's tenant out of the organization it is under, back to "any method"; the caller confirms it at <c>ContinueAt</c> through the organization's directory.</summary>
     /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
-    public Task<ChangeConfirmationResponse> ConnectTenantDirectoryAsync(ConnectTenantDirectoryRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+    public Task<ChangeConfirmationResponse> LeaveOrganizationAsync(LeaveOrganizationRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
         ServiceTransport.RequiredAsync(
-            _api.Api.ConnectTenantDirectory.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
+            _api.Api.LeaveOrganization.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
 
-    /// <summary>Asks to set the caller's tenant back to "any method"; the caller confirms it at <c>ContinueAt</c> through the directory.</summary>
-    public Task<ChangeConfirmationResponse> SetSignInRuleAsync(SetSignInRuleRequest request, CancellationToken cancellationToken = default) =>
-        SetSignInRuleAsync(request, idempotencyKey: null, cancellationToken);
-
-    /// <summary>Asks to set the caller's tenant back to "any method"; the caller confirms it at <c>ContinueAt</c> through the directory.</summary>
-    /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
-    public Task<ChangeConfirmationResponse> SetSignInRuleAsync(SetSignInRuleRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
-        ServiceTransport.RequiredAsync(
-            _api.Api.SetSignInRule.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
-
-    /// <summary>Lists the caller's tenant's sign-in rule, its directory, and a page of its live users with their directory identities.</summary>
+    /// <summary>
+    /// Lists the organization the caller's tenant is under (<see langword="null"/> for "any method"), whether every active owner
+    /// is managed through a domain held elsewhere, and a page of its live users with their directory identities.
+    /// </summary>
     public Task<ListDirectoryLinksResponse> ListDirectoryLinksAsync(ListDirectoryLinksRequest? request = null, CancellationToken cancellationToken = default) =>
         ServiceTransport.RequiredAsync(
             _api.Api.ListDirectoryLinks.PostAsync(request ?? new ListDirectoryLinksRequest(), cancellationToken: cancellationToken));
@@ -411,7 +408,7 @@ public sealed class CasClient
     /// <summary>Lists every live user of the caller's tenant with their directory identity, following cursors through all pages.</summary>
     /// <remarks>
     /// Pages hold up to 200 items. <c>Limit</c>, <c>After</c> and <c>Before</c> are ignored, and <paramref name="request"/> is not modified.
-    /// The tenant's rule and directory are on each page of <see cref="ListDirectoryLinksAsync"/>, not here.
+    /// The tenant's organization and the owners' warning are on each page of <see cref="ListDirectoryLinksAsync"/>, not here.
     /// </remarks>
     public IAsyncEnumerable<DirectoryLink> ListAllDirectoryLinksAsync(ListDirectoryLinksRequest? request = null, CancellationToken cancellationToken = default) =>
         Paging.ByCursorAsync(request ?? new ListDirectoryLinksRequest(), ListDirectoryLinksRequest.CreateFromDiscriminatorValue,

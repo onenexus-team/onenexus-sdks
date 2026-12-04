@@ -493,7 +493,7 @@ describe('CasSupportClient', () => {
             expect(result.status).toBe('Active');
         });
 
-        it('resetTenantSignInPolicy POSTs the tenant ID with a key and resolves on 204', async () => {
+        it('resetTenantSignInPolicy POSTs the tenant ID and membership version with a key and resolves on 204', async () => {
             let observedBody: unknown;
             let observedKey: string | null = null;
             server.use(
@@ -505,10 +505,108 @@ describe('CasSupportClient', () => {
             );
 
             const support = new CasSupportClient({ baseUrl: BASE_URL, credentials: staticCreds() });
-            await expect(support.resetTenantSignInPolicy({ tenantId: TENANT_ID })).resolves.toBeUndefined();
+            await expect(
+                support.resetTenantSignInPolicy({ tenantId: TENANT_ID, membershipVersion: 3 }),
+            ).resolves.toBeUndefined();
 
-            expect(observedBody).toEqual({ tenantId: TENANT_ID });
+            expect(observedBody).toEqual({ tenantId: TENANT_ID, membershipVersion: 3 });
             expect(observedKey).toMatch(/^[a-zA-Z0-9_.-]{16,128}$/);
+        });
+
+        it('binds organization and managed-domain methods to their generated RPC operations', async () => {
+            const organizationId = '0193fabc-1234-7def-abcd-1234567890b2';
+            const accountId = '0193fabc-1234-7def-abcd-1234567890b3';
+            const observed: string[] = [];
+            const keys: (string | null)[] = [];
+            const handle = (operation: string, reply: () => Response) =>
+                http.post(`${BASE_URL}/support-api/${operation}`, async ({ request }) => {
+                    keys.push(request.headers.get('x-nx1-idempotency-key'));
+                    observed.push(`${operation}:${JSON.stringify(await request.json())}`);
+                    return reply();
+                });
+            server.use(
+                handle('CreateOrganization', () => HttpResponse.json({ organizationId })),
+                handle('ListOrganizations', () =>
+                    HttpResponse.json({
+                        organizations: [
+                            {
+                                organizationId,
+                                name: 'Acme',
+                                directoryProvider: 'microsoft',
+                                directoryId: '3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01',
+                                directoryName: 'acme.example',
+                                createdAt: '2026-12-04T09:00:00Z',
+                                tenantCount: 2,
+                                roles: [
+                                    {
+                                        accountId,
+                                        email: 'linh@acme.example',
+                                        displayName: 'Linh',
+                                        role: 'Admin',
+                                        accepted: true,
+                                        pinned: true,
+                                        version: 4,
+                                    },
+                                ],
+                            },
+                        ],
+                        after: null,
+                    }),
+                ),
+                ...[
+                    'AddOrganizationAdmin',
+                    'ClearOrganizationPin',
+                    'RecoverOrganization',
+                    'DisconnectOrganizationDirectory',
+                    'RemoveOrganization',
+                    'StopOrganizationDomain',
+                    'MoveOrganizationDomain',
+                    'ClearManagedIdentity',
+                ].map((operation) => handle(operation, () => new HttpResponse(null, { status: 204 }))),
+            );
+
+            const support = new CasSupportClient({ baseUrl: BASE_URL, credentials: staticCreds() });
+            const created = await support.createOrganization(
+                { name: 'Acme', adminEmail: 'linh@acme.example' },
+                { idempotencyKey: 'create-acme-0000000001' },
+            );
+            expect(created.organizationId).toBe(organizationId);
+            const page = await support.listOrganizations({ query: 'Acme', limit: 10 });
+            expect(page.organizations[0]?.roles[0]?.version).toBe(4);
+            expect(page.organizations[0]?.tenantCount).toBe(2);
+            await support.addOrganizationAdmin({ organizationId, email: 'an@acme.example' });
+            await support.clearOrganizationPin({ organizationId, accountId, version: 4 });
+            await support.recoverOrganization({
+                organizationId,
+                adminEmail: 'an@acme.example',
+                keepAccountIds: [accountId],
+            });
+            await support.disconnectOrganizationDirectory({
+                organizationId,
+                directoryId: '3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01',
+            });
+            await support.removeOrganization({ organizationId });
+            await support.stopOrganizationDomain({ domain: 'acme.example', remove: true });
+            await support.moveOrganizationDomain({ domain: 'acme.example', organizationId });
+            await support.clearManagedIdentity({ accountId });
+
+            expect(observed).toEqual([
+                'CreateOrganization:{"adminEmail":"linh@acme.example","name":"Acme"}',
+                'ListOrganizations:{"limit":10,"query":"Acme"}',
+                `AddOrganizationAdmin:{"email":"an@acme.example","organizationId":"${organizationId}"}`,
+                `ClearOrganizationPin:{"accountId":"${accountId}","organizationId":"${organizationId}","version":4}`,
+                `RecoverOrganization:{"adminEmail":"an@acme.example","keepAccountIds":["${accountId}"],"organizationId":"${organizationId}"}`,
+                `DisconnectOrganizationDirectory:{"directoryId":"3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01","organizationId":"${organizationId}"}`,
+                `RemoveOrganization:{"organizationId":"${organizationId}"}`,
+                'StopOrganizationDomain:{"domain":"acme.example","remove":true}',
+                `MoveOrganizationDomain:{"domain":"acme.example","organizationId":"${organizationId}"}`,
+                `ClearManagedIdentity:{"accountId":"${accountId}"}`,
+            ]);
+            // Only creation and recovery take a key, as the contract declares: the caller's as given,
+            // or one of the client's own. The read and the other changes send none.
+            expect(keys[0]).toBe('create-acme-0000000001');
+            expect(keys[4]).toMatch(/^[a-zA-Z0-9_.-]{16,128}$/);
+            expect(keys.filter((_, index) => index !== 0 && index !== 4)).toEqual(Array(8).fill(null));
         });
 
         it('evaluateAuthorization serializes plain JSON context (including getValue and quoted keys) and preserves Object.prototype attribute names', async () => {
@@ -948,6 +1046,39 @@ describe('CasSupportClient', () => {
                 ids.push(tenant.tenantId);
             }
             expect(ids).toEqual(['0193fabc-1234-7def-abcd-123456789001', '0193fabc-1234-7def-abcd-123456789002']);
+        });
+
+        it('listAllOrganizations iterates multiple pages', async () => {
+            const organization = (organizationId: string, name: string) => ({
+                organizationId,
+                name,
+                createdAt: '2026-12-04T09:00:00Z',
+                tenantCount: 0,
+                roles: [],
+            });
+            const cursors: (string | null | undefined)[] = [];
+            server.use(
+                http.post(`${BASE_URL}/support-api/ListOrganizations`, async ({ request }) => {
+                    const body = (await request.json()) as { after?: string | null };
+                    cursors.push(body.after);
+                    return HttpResponse.json(
+                        body.after
+                            ? { organizations: [organization('0193fabc-1234-7def-abcd-123456789012', 'O2')], after: null }
+                            : {
+                                  organizations: [organization('0193fabc-1234-7def-abcd-123456789011', 'O1')],
+                                  after: '0193fabc-1234-7def-abcd-123456789011',
+                              },
+                    );
+                }),
+            );
+
+            const support = new CasSupportClient({ baseUrl: BASE_URL, credentials: staticCreds() });
+            const names: string[] = [];
+            for await (const organization of support.listAllOrganizations({ limit: 1 })) {
+                names.push(organization.name);
+            }
+            expect(names).toEqual(['O1', 'O2']);
+            expect(cursors).toEqual([null, '0193fabc-1234-7def-abcd-123456789011']);
         });
     });
 });

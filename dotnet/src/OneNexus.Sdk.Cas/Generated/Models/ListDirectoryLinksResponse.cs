@@ -31,14 +31,6 @@ namespace OneNexus.Sdk.Cas.Models
 #else
         public string Before { get; set; }
 #endif
-        /// <summary>The directory property</summary>
-#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
-#nullable enable
-        public global::OneNexus.Sdk.Cas.Models.TenantDirectory? Directory { get; set; }
-#nullable restore
-#else
-        public global::OneNexus.Sdk.Cas.Models.TenantDirectory Directory { get; set; }
-#endif
         /// <summary>The tenant&apos;s live users with their directory identities, ordered by user id.</summary>
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
 #nullable enable
@@ -47,8 +39,16 @@ namespace OneNexus.Sdk.Cas.Models
 #else
         public List<global::OneNexus.Sdk.Cas.Models.DirectoryLink> Items { get; set; }
 #endif
-        /// <summary>The tenant&apos;s sign-in rule (federated-sign-in.md, &quot;The company&apos;s rule is enforced at the tenant&apos;s door&quot;).</summary>
-        public global::OneNexus.Sdk.Cas.Models.SignInPolicy SignInRule { get; set; }
+        /// <summary>The organization property</summary>
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
+#nullable enable
+        public global::OneNexus.Sdk.Cas.Models.TenantOrganization? Organization { get; set; }
+#nullable restore
+#else
+        public global::OneNexus.Sdk.Cas.Models.TenantOrganization Organization { get; set; }
+#endif
+        /// <summary>Whether every active owner of the tenant is managed through a domainheld by an organization other than the tenant&apos;s own, or, for a tenantunder none, managed at all: if those directories stop letting them in,no owner can act.</summary>
+        public bool OwnersManagedElsewhere { get; set; }
         /// <summary>
         /// Creates a new instance of the appropriate class based on discriminator value
         /// </summary>
@@ -57,7 +57,6 @@ namespace OneNexus.Sdk.Cas.Models
         public static global::OneNexus.Sdk.Cas.Models.ListDirectoryLinksResponse CreateFromDiscriminatorValue(IParseNode parseNode)
         {
             if(ReferenceEquals(parseNode, null)) throw new ArgumentNullException(nameof(parseNode));
-            if (parseNode.GetChildNode("signInRule") is not { } __enumNode_0 || __enumNode_0.GetStringValue() is not ("Any" or "Directory") || __enumNode_0.GetEnumValue<global::OneNexus.Sdk.Cas.Models.SignInPolicy>() is not { } __enum_0 || !global::System.Enum.IsDefined(__enum_0)) throw new global::System.InvalidOperationException("Missing, null, or unrecognized value for required enum property 'SignInRule'.");
             return new global::OneNexus.Sdk.Cas.Models.ListDirectoryLinksResponse();
         }
         /// <summary>
@@ -70,9 +69,9 @@ namespace OneNexus.Sdk.Cas.Models
             {
                 { "after", n => { After = n.GetStringValue(); } },
                 { "before", n => { Before = n.GetStringValue(); } },
-                { "directory", n => { Directory = n.GetObjectValue<global::OneNexus.Sdk.Cas.Models.TenantDirectory>(global::OneNexus.Sdk.Cas.Models.TenantDirectory.CreateFromDiscriminatorValue); } },
                 { "items", n => { if (n.GetCollectionOfObjectValues<global::OneNexus.Sdk.Cas.Models.DirectoryLink>(global::OneNexus.Sdk.Cas.Models.DirectoryLink.CreateFromDiscriminatorValue)?.AsList() is { } v) Items = v; } },
-                { "signInRule", n => { SignInRule = n.GetStringValue() is ("Any" or "Directory") && n.GetEnumValue<global::OneNexus.Sdk.Cas.Models.SignInPolicy>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'SignInRule'."); } },
+                { "organization", n => { Organization = n.GetObjectValue<global::OneNexus.Sdk.Cas.Models.TenantOrganization>(global::OneNexus.Sdk.Cas.Models.TenantOrganization.CreateFromDiscriminatorValue); } },
+                { "ownersManagedElsewhere", n => { if (n.GetBoolValue() is { } v) OwnersManagedElsewhere = v; } },
             };
         }
         /// <summary>
@@ -84,9 +83,9 @@ namespace OneNexus.Sdk.Cas.Models
             if(ReferenceEquals(writer, null)) throw new ArgumentNullException(nameof(writer));
             writer.WriteStringValue("after", After);
             writer.WriteStringValue("before", Before);
-            writer.WriteObjectValue<global::OneNexus.Sdk.Cas.Models.TenantDirectory>("directory", Directory);
             writer.WriteCollectionOfObjectValues<global::OneNexus.Sdk.Cas.Models.DirectoryLink>("items", Items);
-            writer.WriteEnumValue<global::OneNexus.Sdk.Cas.Models.SignInPolicy>("signInRule", SignInRule);
+            writer.WriteObjectValue<global::OneNexus.Sdk.Cas.Models.TenantOrganization>("organization", Organization);
+            writer.WriteBoolValue("ownersManagedElsewhere", OwnersManagedElsewhere);
         }
     }
 }

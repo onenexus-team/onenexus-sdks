@@ -11,7 +11,7 @@ import { type BaseRequestBuilder, type Parsable, type ParsableFactory, type Requ
  */
 export interface DeleteAccountRequestBuilder extends BaseRequestBuilder<DeleteAccountRequestBuilder> {
     /**
-     * For a person who asked for their personal data to be deleted, oncesupport has confirmed it is them. The account goes, and with it itsaddress and sign-in state, so the address no longer appears in CAS'stables; the code requests for it go with the next daily clean-up. Itsdeleted users keep their ids for audit and lose the link and theperson's name. Refused while any of its users is invited, active orsuspended: remove those from their tenants first. The account is namedby the id `DescribeAccount` returned, so a repeat answers 404.
+     * For a person who asked for their personal data to be deleted, oncesupport has confirmed it is them. The account goes, and with it itsaddress and sign-in state, so the address no longer appears in CAS'stables; the code requests for it go with the next daily clean-up. Itsdeleted users keep their ids for audit and lose the link and theperson's name. Refused while any of its users is invited, active orsuspended: remove those from their tenants first; and while it is anorganization's last accepted admin. Its other organization roles gowith it. The account is named by the id `DescribeAccount`returned, so a repeat answers 404.
      * @param body Request body for `POST /support-api/DeleteAccount`.
      * @param requestConfiguration Configuration for the request such as headers, query parameters, and middleware options.
      * @throws {ValidationProblemDetails} error when the service returns a 400 status code
@@ -22,7 +22,7 @@ export interface DeleteAccountRequestBuilder extends BaseRequestBuilder<DeleteAc
      */
      post(body: DeleteAccountRequest, requestConfiguration?: RequestConfiguration<object> | undefined) : Promise<void>;
     /**
-     * For a person who asked for their personal data to be deleted, oncesupport has confirmed it is them. The account goes, and with it itsaddress and sign-in state, so the address no longer appears in CAS'stables; the code requests for it go with the next daily clean-up. Itsdeleted users keep their ids for audit and lose the link and theperson's name. Refused while any of its users is invited, active orsuspended: remove those from their tenants first. The account is namedby the id `DescribeAccount` returned, so a repeat answers 404.
+     * For a person who asked for their personal data to be deleted, oncesupport has confirmed it is them. The account goes, and with it itsaddress and sign-in state, so the address no longer appears in CAS'stables; the code requests for it go with the next daily clean-up. Itsdeleted users keep their ids for audit and lose the link and theperson's name. Refused while any of its users is invited, active orsuspended: remove those from their tenants first; and while it is anorganization's last accepted admin. Its other organization roles gowith it. The account is named by the id `DescribeAccount`returned, so a repeat answers 404.
      * @param body Request body for `POST /support-api/DeleteAccount`.
      * @param requestConfiguration Configuration for the request such as headers, query parameters, and middleware options.
      * @returns {RequestInformation}

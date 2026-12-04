@@ -34,7 +34,7 @@ namespace OneNexus.Sdk.Cas.Support.SupportApi.DeleteAccount
         {
         }
         /// <summary>
-        /// For a person who asked for their personal data to be deleted, oncesupport has confirmed it is them. The account goes, and with it itsaddress and sign-in state, so the address no longer appears in CAS&apos;stables; the code requests for it go with the next daily clean-up. Itsdeleted users keep their ids for audit and lose the link and theperson&apos;s name. Refused while any of its users is invited, active orsuspended: remove those from their tenants first. The account is namedby the id `DescribeAccount` returned, so a repeat answers 404.
+        /// For a person who asked for their personal data to be deleted, oncesupport has confirmed it is them. The account goes, and with it itsaddress and sign-in state, so the address no longer appears in CAS&apos;stables; the code requests for it go with the next daily clean-up. Itsdeleted users keep their ids for audit and lose the link and theperson&apos;s name. Refused while any of its users is invited, active orsuspended: remove those from their tenants first; and while it is anorganization&apos;s last accepted admin. Its other organization roles gowith it. The account is named by the id `DescribeAccount`returned, so a repeat answers 404.
         /// </summary>
         /// <param name="body">Request body for `POST /support-api/DeleteAccount`.</param>
         /// <param name="cancellationToken">Cancellation token to use when cancelling requests</param>
@@ -66,7 +66,7 @@ namespace OneNexus.Sdk.Cas.Support.SupportApi.DeleteAccount
             await RequestAdapter.SendNoContentAsync(requestInfo, errorMapping, cancellationToken).ConfigureAwait(false);
         }
         /// <summary>
-        /// For a person who asked for their personal data to be deleted, oncesupport has confirmed it is them. The account goes, and with it itsaddress and sign-in state, so the address no longer appears in CAS&apos;stables; the code requests for it go with the next daily clean-up. Itsdeleted users keep their ids for audit and lose the link and theperson&apos;s name. Refused while any of its users is invited, active orsuspended: remove those from their tenants first. The account is namedby the id `DescribeAccount` returned, so a repeat answers 404.
+        /// For a person who asked for their personal data to be deleted, oncesupport has confirmed it is them. The account goes, and with it itsaddress and sign-in state, so the address no longer appears in CAS&apos;stables; the code requests for it go with the next daily clean-up. Itsdeleted users keep their ids for audit and lose the link and theperson&apos;s name. Refused while any of its users is invited, active orsuspended: remove those from their tenants first; and while it is anorganization&apos;s last accepted admin. Its other organization roles gowith it. The account is named by the id `DescribeAccount`returned, so a repeat answers 404.
         /// </summary>
         /// <returns>A <see cref="RequestInformation"/></returns>
         /// <param name="body">Request body for `POST /support-api/DeleteAccount`.</param>

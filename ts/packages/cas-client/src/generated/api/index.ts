@@ -18,8 +18,6 @@ import { ClearDirectoryPinRequestBuilderRequestsMetadata, type ClearDirectoryPin
 // @ts-ignore
 import { ConfirmChangeRequestBuilderRequestsMetadata, type ConfirmChangeRequestBuilder } from './confirmChange/index.js';
 // @ts-ignore
-import { ConnectTenantDirectoryRequestBuilderRequestsMetadata, type ConnectTenantDirectoryRequestBuilder } from './connectTenantDirectory/index.js';
-// @ts-ignore
 import { CreateRoleRequestBuilderRequestsMetadata, type CreateRoleRequestBuilder } from './createRole/index.js';
 // @ts-ignore
 import { CreateServiceClientRequestBuilderRequestsMetadata, type CreateServiceClientRequestBuilder } from './createServiceClient/index.js';
@@ -35,6 +33,8 @@ import { DetachPolicyFromRoleRequestBuilderRequestsMetadata, type DetachPolicyFr
 import { DisableServiceClientRequestBuilderRequestsMetadata, type DisableServiceClientRequestBuilder } from './disableServiceClient/index.js';
 // @ts-ignore
 import { GetPolicyRequestBuilderRequestsMetadata, type GetPolicyRequestBuilder } from './getPolicy/index.js';
+// @ts-ignore
+import { LeaveOrganizationRequestBuilderRequestsMetadata, type LeaveOrganizationRequestBuilder } from './leaveOrganization/index.js';
 // @ts-ignore
 import { ListDirectoryLinksRequestBuilderRequestsMetadata, type ListDirectoryLinksRequestBuilder } from './listDirectoryLinks/index.js';
 // @ts-ignore
@@ -71,8 +71,6 @@ import { RemoveUserRequestBuilderRequestsMetadata, type RemoveUserRequestBuilder
 import { ResendUserInvitationRequestBuilderRequestsMetadata, type ResendUserInvitationRequestBuilder } from './resendUserInvitation/index.js';
 // @ts-ignore
 import { SendChangeCodeRequestBuilderRequestsMetadata, type SendChangeCodeRequestBuilder } from './sendChangeCode/index.js';
-// @ts-ignore
-import { SetSignInRuleRequestBuilderRequestsMetadata, type SetSignInRuleRequestBuilder } from './setSignInRule/index.js';
 // @ts-ignore
 import { SuspendUserRequestBuilderRequestsMetadata, type SuspendUserRequestBuilder } from './suspendUser/index.js';
 // @ts-ignore
@@ -121,10 +119,6 @@ export interface ApiRequestBuilder extends BaseRequestBuilder<ApiRequestBuilder>
      */
     get confirmChange(): ConfirmChangeRequestBuilder;
     /**
-     * The ConnectTenantDirectory property
-     */
-    get connectTenantDirectory(): ConnectTenantDirectoryRequestBuilder;
-    /**
      * The CreateRole property
      */
     get createRole(): CreateRoleRequestBuilder;
@@ -156,6 +150,10 @@ export interface ApiRequestBuilder extends BaseRequestBuilder<ApiRequestBuilder>
      * The GetPolicy property
      */
     get getPolicy(): GetPolicyRequestBuilder;
+    /**
+     * The LeaveOrganization property
+     */
+    get leaveOrganization(): LeaveOrganizationRequestBuilder;
     /**
      * The ListDirectoryLinks property
      */
@@ -229,10 +227,6 @@ export interface ApiRequestBuilder extends BaseRequestBuilder<ApiRequestBuilder>
      */
     get sendChangeCode(): SendChangeCodeRequestBuilder;
     /**
-     * The SetSignInRule property
-     */
-    get setSignInRule(): SetSignInRuleRequestBuilder;
-    /**
      * The SuspendUser property
      */
     get suspendUser(): SuspendUserRequestBuilder;
@@ -281,9 +275,6 @@ export const ApiRequestBuilderNavigationMetadata: Record<Exclude<keyof ApiReques
     confirmChange: {
         requestsMetadata: ConfirmChangeRequestBuilderRequestsMetadata,
     },
-    connectTenantDirectory: {
-        requestsMetadata: ConnectTenantDirectoryRequestBuilderRequestsMetadata,
-    },
     createRole: {
         requestsMetadata: CreateRoleRequestBuilderRequestsMetadata,
     },
@@ -307,6 +298,9 @@ export const ApiRequestBuilderNavigationMetadata: Record<Exclude<keyof ApiReques
     },
     getPolicy: {
         requestsMetadata: GetPolicyRequestBuilderRequestsMetadata,
+    },
+    leaveOrganization: {
+        requestsMetadata: LeaveOrganizationRequestBuilderRequestsMetadata,
     },
     listDirectoryLinks: {
         requestsMetadata: ListDirectoryLinksRequestBuilderRequestsMetadata,
@@ -361,9 +355,6 @@ export const ApiRequestBuilderNavigationMetadata: Record<Exclude<keyof ApiReques
     },
     sendChangeCode: {
         requestsMetadata: SendChangeCodeRequestBuilderRequestsMetadata,
-    },
-    setSignInRule: {
-        requestsMetadata: SetSignInRuleRequestBuilderRequestsMetadata,
     },
     suspendUser: {
         requestsMetadata: SuspendUserRequestBuilderRequestsMetadata,

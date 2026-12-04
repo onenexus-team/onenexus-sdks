@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from .attach_policy_to_role.attach_policy_to_role_request_builder import AttachPolicyToRoleRequestBuilder
     from .clear_directory_pin.clear_directory_pin_request_builder import ClearDirectoryPinRequestBuilder
     from .confirm_change.confirm_change_request_builder import ConfirmChangeRequestBuilder
-    from .connect_tenant_directory.connect_tenant_directory_request_builder import ConnectTenantDirectoryRequestBuilder
     from .create_role.create_role_request_builder import CreateRoleRequestBuilder
     from .create_service_client.create_service_client_request_builder import CreateServiceClientRequestBuilder
     from .create_user.create_user_request_builder import CreateUserRequestBuilder
@@ -23,6 +22,7 @@ if TYPE_CHECKING:
     from .detach_policy_from_role.detach_policy_from_role_request_builder import DetachPolicyFromRoleRequestBuilder
     from .disable_service_client.disable_service_client_request_builder import DisableServiceClientRequestBuilder
     from .get_policy.get_policy_request_builder import GetPolicyRequestBuilder
+    from .leave_organization.leave_organization_request_builder import LeaveOrganizationRequestBuilder
     from .list_directory_links.list_directory_links_request_builder import ListDirectoryLinksRequestBuilder
     from .list_my_tenants.list_my_tenants_request_builder import ListMyTenantsRequestBuilder
     from .list_policies.list_policies_request_builder import ListPoliciesRequestBuilder
@@ -41,7 +41,6 @@ if TYPE_CHECKING:
     from .remove_user.remove_user_request_builder import RemoveUserRequestBuilder
     from .resend_user_invitation.resend_user_invitation_request_builder import ResendUserInvitationRequestBuilder
     from .send_change_code.send_change_code_request_builder import SendChangeCodeRequestBuilder
-    from .set_sign_in_rule.set_sign_in_rule_request_builder import SetSignInRuleRequestBuilder
     from .suspend_user.suspend_user_request_builder import SuspendUserRequestBuilder
     from .unsuspend_user.unsuspend_user_request_builder import UnsuspendUserRequestBuilder
     from .update_policy.update_policy_request_builder import UpdatePolicyRequestBuilder
@@ -133,15 +132,6 @@ class ApiRequestBuilder(BaseRequestBuilder):
         return ConfirmChangeRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
-    def connect_tenant_directory(self) -> ConnectTenantDirectoryRequestBuilder:
-        """
-        The ConnectTenantDirectory property
-        """
-        from .connect_tenant_directory.connect_tenant_directory_request_builder import ConnectTenantDirectoryRequestBuilder
-
-        return ConnectTenantDirectoryRequestBuilder(self.request_adapter, self.path_parameters)
-    
-    @property
     def create_role(self) -> CreateRoleRequestBuilder:
         """
         The CreateRole property
@@ -212,6 +202,15 @@ class ApiRequestBuilder(BaseRequestBuilder):
         from .get_policy.get_policy_request_builder import GetPolicyRequestBuilder
 
         return GetPolicyRequestBuilder(self.request_adapter, self.path_parameters)
+    
+    @property
+    def leave_organization(self) -> LeaveOrganizationRequestBuilder:
+        """
+        The LeaveOrganization property
+        """
+        from .leave_organization.leave_organization_request_builder import LeaveOrganizationRequestBuilder
+
+        return LeaveOrganizationRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
     def list_directory_links(self) -> ListDirectoryLinksRequestBuilder:
@@ -374,15 +373,6 @@ class ApiRequestBuilder(BaseRequestBuilder):
         from .send_change_code.send_change_code_request_builder import SendChangeCodeRequestBuilder
 
         return SendChangeCodeRequestBuilder(self.request_adapter, self.path_parameters)
-    
-    @property
-    def set_sign_in_rule(self) -> SetSignInRuleRequestBuilder:
-        """
-        The SetSignInRule property
-        """
-        from .set_sign_in_rule.set_sign_in_rule_request_builder import SetSignInRuleRequestBuilder
-
-        return SetSignInRuleRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
     def suspend_user(self) -> SuspendUserRequestBuilder:

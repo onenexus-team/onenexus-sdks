@@ -15,7 +15,9 @@ namespace OneNexus.Sdk.Cas.Support.Models
     [global::System.CodeDom.Compiler.GeneratedCode("Kiota", "1.0.0")]
     public partial class ResetTenantSignInPolicyRequest : IParsable
     {
-        /// <summary>The tenant whose rule goes back to &quot;any method&quot; and whose directory is disconnected.</summary>
+        /// <summary>The tenant&apos;s membership version as `DescribeTenant` showed it. Thereset acts only while it is unchanged, so a retry after the tenant movedagain changes nothing.</summary>
+        public int MembershipVersion { get; set; }
+        /// <summary>The tenant to take out of its organization, back to &quot;any method&quot;.</summary>
         public Guid TenantId { get; set; }
         /// <summary>
         /// Creates a new instance of the appropriate class based on discriminator value
@@ -35,6 +37,7 @@ namespace OneNexus.Sdk.Cas.Support.Models
         {
             return new Dictionary<string, Action<IParseNode>>
             {
+                { "membershipVersion", n => { if (n.GetIntValue() is { } v) MembershipVersion = v; } },
                 { "tenantId", n => { if (n.GetGuidValue() is { } v) TenantId = v; } },
             };
         }
@@ -45,6 +48,7 @@ namespace OneNexus.Sdk.Cas.Support.Models
         public virtual void Serialize(ISerializationWriter writer)
         {
             if(ReferenceEquals(writer, null)) throw new ArgumentNullException(nameof(writer));
+            writer.WriteIntValue("membershipVersion", MembershipVersion);
             writer.WriteGuidValue("tenantId", TenantId);
         }
     }

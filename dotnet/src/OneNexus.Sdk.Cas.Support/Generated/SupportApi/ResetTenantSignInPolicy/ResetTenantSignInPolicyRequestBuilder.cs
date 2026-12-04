@@ -34,7 +34,7 @@ namespace OneNexus.Sdk.Cas.Support.SupportApi.ResetTenantSignInPolicy
         {
         }
         /// <summary>
-        /// For a directory tenant no owner can pass. Every directory identity pinnedon its users is cleared, waiting ones included, and its owners&apos; openchanges end, so none confirmed before the reset finishes after it. Everyowner is emailed. This lowers the tenant&apos;s protection on request: therunbook confirms the request through a second channel, and when a stolenmailbox made the switch, pairs it with SuspendTenantUser for the user whomade it and every owner added since.
+        /// For a tenant under an organization no owner can pass. Every directoryidentity pinned on its users is cleared, waiting ones included, itsmembership version moves on, and its owners&apos; open changes end, so noneconfirmed before the reset finishes after it. It touches no domain: whenthe owners cannot reach their accounts because a managed domain&apos;sdirectory is down, the runbook pairs it with StopOrganizationDomain.Every owner of the tenant and every admin of the organization isemailed. This lowers the tenant&apos;s protection on the tenant&apos;s ownrequest: the runbook confirms it through a second channel, never on theorganization&apos;s word alone, and when a stolen mailbox moved the tenant,pairs it with SuspendTenantUser for the user who moved it and everyowner added since.
         /// </summary>
         /// <param name="body">Request body for `POST /support-api/ResetTenantSignInPolicy`.</param>
         /// <param name="cancellationToken">Cancellation token to use when cancelling requests</param>
@@ -42,6 +42,7 @@ namespace OneNexus.Sdk.Cas.Support.SupportApi.ResetTenantSignInPolicy
         /// <exception cref="global::OneNexus.Sdk.Cas.Support.Models.ValidationProblemDetails">When receiving a 400 status code</exception>
         /// <exception cref="global::OneNexus.Sdk.Cas.Support.Models.ProblemDetails">When receiving a 403 status code</exception>
         /// <exception cref="global::OneNexus.Sdk.Cas.Support.Models.ProblemDetails">When receiving a 404 status code</exception>
+        /// <exception cref="global::OneNexus.Sdk.Cas.Support.Models.ProblemDetails">When receiving a 409 status code</exception>
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
 #nullable enable
         public async Task PostAsync(global::OneNexus.Sdk.Cas.Support.Models.ResetTenantSignInPolicyRequest body, Action<RequestConfiguration<DefaultQueryParameters>>? requestConfiguration = default, CancellationToken cancellationToken = default)
@@ -58,11 +59,12 @@ namespace OneNexus.Sdk.Cas.Support.SupportApi.ResetTenantSignInPolicy
                 { "400", global::OneNexus.Sdk.Cas.Support.Models.ValidationProblemDetails.CreateFromDiscriminatorValue },
                 { "403", global::OneNexus.Sdk.Cas.Support.Models.ProblemDetails.CreateFromDiscriminatorValue },
                 { "404", global::OneNexus.Sdk.Cas.Support.Models.ProblemDetails.CreateFromDiscriminatorValue },
+                { "409", global::OneNexus.Sdk.Cas.Support.Models.ProblemDetails.CreateFromDiscriminatorValue },
             };
             await RequestAdapter.SendNoContentAsync(requestInfo, errorMapping, cancellationToken).ConfigureAwait(false);
         }
         /// <summary>
-        /// For a directory tenant no owner can pass. Every directory identity pinnedon its users is cleared, waiting ones included, and its owners&apos; openchanges end, so none confirmed before the reset finishes after it. Everyowner is emailed. This lowers the tenant&apos;s protection on request: therunbook confirms the request through a second channel, and when a stolenmailbox made the switch, pairs it with SuspendTenantUser for the user whomade it and every owner added since.
+        /// For a tenant under an organization no owner can pass. Every directoryidentity pinned on its users is cleared, waiting ones included, itsmembership version moves on, and its owners&apos; open changes end, so noneconfirmed before the reset finishes after it. It touches no domain: whenthe owners cannot reach their accounts because a managed domain&apos;sdirectory is down, the runbook pairs it with StopOrganizationDomain.Every owner of the tenant and every admin of the organization isemailed. This lowers the tenant&apos;s protection on the tenant&apos;s ownrequest: the runbook confirms it through a second channel, never on theorganization&apos;s word alone, and when a stolen mailbox moved the tenant,pairs it with SuspendTenantUser for the user who moved it and everyowner added since.
         /// </summary>
         /// <returns>A <see cref="RequestInformation"/></returns>
         /// <param name="body">Request body for `POST /support-api/ResetTenantSignInPolicy`.</param>

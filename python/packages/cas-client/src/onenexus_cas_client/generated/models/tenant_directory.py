@@ -9,7 +9,7 @@ from typing import Any, Optional, TYPE_CHECKING, Union
 @dataclass(kw_only=True)
 class TenantDirectory(Parsable):
     """
-    A tenant's connected directory.
+    An organization's connected directory.
     """
     # The Workspace domain (`hd`) or the Entra directory id (`tid`).
     id: str

@@ -135,14 +135,72 @@ public sealed class CasSupportClient
         ServiceTransport.RequiredAsync(
             _api.SupportApi.UnsuspendTenant.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
 
-    /// <summary>Sets a tenant's sign-in rule back to "any method" and disconnects its directory, clearing every pin and emailing every owner.</summary>
+    /// <summary>
+    /// Takes a tenant out of its organization, back to "any method", clearing every pin and emailing every owner and the
+    /// organization's admins. Acts only while the tenant's membership version is the one given.
+    /// </summary>
     public Task ResetTenantSignInPolicyAsync(ResetTenantSignInPolicyRequest request, CancellationToken cancellationToken = default) =>
         ResetTenantSignInPolicyAsync(request, idempotencyKey: null, cancellationToken);
 
-    /// <summary>Sets a tenant's sign-in rule back to "any method" and disconnects its directory, clearing every pin and emailing every owner.</summary>
+    /// <summary>
+    /// Takes a tenant out of its organization, back to "any method", clearing every pin and emailing every owner and the
+    /// organization's admins. Acts only while the tenant's membership version is the one given.
+    /// </summary>
     /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
     public Task ResetTenantSignInPolicyAsync(ResetTenantSignInPolicyRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
         _api.SupportApi.ResetTenantSignInPolicy.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken);
+
+    /// <summary>Creates an organization on a company's request and invites its first admin by address.</summary>
+    public Task<CreateOrganizationResponse> CreateOrganizationAsync(CreateOrganizationRequest request, CancellationToken cancellationToken = default) =>
+        CreateOrganizationAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Creates an organization on a company's request and invites its first admin by address.</summary>
+    /// <remarks>The same key returns the same organization and invites nobody again; supply it when repeating this request.</remarks>
+    public Task<CreateOrganizationResponse> CreateOrganizationAsync(CreateOrganizationRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.SupportApi.CreateOrganization.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
+
+    /// <summary>Finds organizations by id, by an address with a role in them, or by the start of a name, with their roles and tenant counts.</summary>
+    public Task<ListOrganizationsResponse> ListOrganizationsAsync(ListOrganizationsRequest? request = null, CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.SupportApi.ListOrganizations.PostAsync(request ?? new ListOrganizationsRequest(), cancellationToken: cancellationToken));
+
+    /// <summary>Invites an admin the company names, when no admin can act.</summary>
+    public Task AddOrganizationAdminAsync(AddOrganizationAdminRequest request, CancellationToken cancellationToken = default) =>
+        _api.SupportApi.AddOrganizationAdmin.PostAsync(request, cancellationToken: cancellationToken);
+
+    /// <summary>Clears an admin's pinned directory identity at the role version <see cref="ListOrganizationsAsync"/> showed.</summary>
+    public Task ClearOrganizationPinAsync(ClearOrganizationPinRequest request, CancellationToken cancellationToken = default) =>
+        _api.SupportApi.ClearOrganizationPin.PostAsync(request, cancellationToken: cancellationToken);
+
+    /// <summary>Recovers a taken-over organization in one step: every role but the kept accepted ones goes, and the named admin is invited.</summary>
+    public Task RecoverOrganizationAsync(RecoverOrganizationRequest request, CancellationToken cancellationToken = default) =>
+        RecoverOrganizationAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Recovers a taken-over organization in one step: every role but the kept accepted ones goes, and the named admin is invited.</summary>
+    /// <remarks>The same key changes nothing again, even after the new admin accepted; supply it when repeating this request.</remarks>
+    public Task RecoverOrganizationAsync(RecoverOrganizationRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+        _api.SupportApi.RecoverOrganization.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken);
+
+    /// <summary>Disconnects an organization's directory once no tenant is under it and no domain is managed through it.</summary>
+    public Task DisconnectOrganizationDirectoryAsync(DisconnectOrganizationDirectoryRequest request, CancellationToken cancellationToken = default) =>
+        _api.SupportApi.DisconnectOrganizationDirectory.PostAsync(request, cancellationToken: cancellationToken);
+
+    /// <summary>Removes an organization that holds no domain and has no tenant under it.</summary>
+    public Task RemoveOrganizationAsync(RemoveOrganizationRequest request, CancellationToken cancellationToken = default) =>
+        _api.SupportApi.RemoveOrganization.PostAsync(request, cancellationToken: cancellationToken);
+
+    /// <summary>Stops managing one named domain, or removes it, when no admin can act; its accounts sign in with any method they have again.</summary>
+    public Task StopOrganizationDomainAsync(StopOrganizationDomainRequest request, CancellationToken cancellationToken = default) =>
+        _api.SupportApi.StopOrganizationDomain.PostAsync(request, cancellationToken: cancellationToken);
+
+    /// <summary>Moves a held domain that is not managed to the organization whose own value is now published in DNS.</summary>
+    public Task MoveOrganizationDomainAsync(MoveOrganizationDomainRequest request, CancellationToken cancellationToken = default) =>
+        _api.SupportApi.MoveOrganizationDomain.PostAsync(request, cancellationToken: cancellationToken);
+
+    /// <summary>Clears one account's wrongly recorded managed directory identity and signs the account out everywhere.</summary>
+    public Task ClearManagedIdentityAsync(ClearManagedIdentityRequest request, CancellationToken cancellationToken = default) =>
+        _api.SupportApi.ClearManagedIdentity.PostAsync(request, cancellationToken: cancellationToken);
 
     /// <summary>Suspends an active user.</summary>
     public Task<SuspendTenantUserResponse> SuspendTenantUserAsync(SuspendTenantUserRequest request, CancellationToken cancellationToken = default) =>

@@ -24,6 +24,18 @@ namespace OneNexus.Sdk.Cas.Support.Models
 #else
         public string DisplayName { get; set; }
 #endif
+        /// <summary>Moves on with every move under an organization, leave and reset. Passit to `ResetTenantSignInPolicy`, so a retried reset cannot undo amove made after it.</summary>
+        public int MembershipVersion { get; set; }
+        /// <summary>The organization the tenant is under, whose directory it requires; `null` for any method.</summary>
+        public Guid? OrganizationId { get; set; }
+        /// <summary>That organization&apos;s name.</summary>
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
+#nullable enable
+        public string? OrganizationName { get; set; }
+#nullable restore
+#else
+        public string OrganizationName { get; set; }
+#endif
         /// <summary>Lifecycle status.</summary>
         public global::OneNexus.Sdk.Cas.Support.Models.TenantStatus Status { get; set; }
         /// <summary>The tenant&apos;s ID.</summary>
@@ -49,6 +61,9 @@ namespace OneNexus.Sdk.Cas.Support.Models
             {
                 { "createdAt", n => { if (n.GetDateTimeOffsetValue() is { } v) CreatedAt = v; } },
                 { "displayName", n => { if (n.GetStringValue() is { } v) DisplayName = v; } },
+                { "membershipVersion", n => { if (n.GetIntValue() is { } v) MembershipVersion = v; } },
+                { "organizationId", n => { OrganizationId = n.GetGuidValue(); } },
+                { "organizationName", n => { OrganizationName = n.GetStringValue(); } },
                 { "status", n => { Status = n.GetStringValue() is ("Active" or "Suspended" or "Provisioning" or "Deleted") && n.GetEnumValue<global::OneNexus.Sdk.Cas.Support.Models.TenantStatus>() is { } v && global::System.Enum.IsDefined(v) ? v : throw new global::System.InvalidOperationException("Unrecognized or null value for required enum property 'Status'."); } },
                 { "tenantId", n => { if (n.GetGuidValue() is { } v) TenantId = v; } },
             };
@@ -62,6 +77,9 @@ namespace OneNexus.Sdk.Cas.Support.Models
             if(ReferenceEquals(writer, null)) throw new ArgumentNullException(nameof(writer));
             writer.WriteDateTimeOffsetValue("createdAt", CreatedAt);
             writer.WriteStringValue("displayName", DisplayName);
+            writer.WriteIntValue("membershipVersion", MembershipVersion);
+            writer.WriteGuidValue("organizationId", OrganizationId);
+            writer.WriteStringValue("organizationName", OrganizationName);
             writer.WriteEnumValue<global::OneNexus.Sdk.Cas.Support.Models.TenantStatus>("status", Status);
             writer.WriteGuidValue("tenantId", TenantId);
         }

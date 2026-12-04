@@ -52,7 +52,6 @@ from .generated.models.authorization_relationship_removed_response import (
 from .generated.models.authorization_role_assignment import AuthorizationRoleAssignment
 from .generated.models.change_confirmation_response import ChangeConfirmationResponse
 from .generated.models.confirm_change_request import ConfirmChangeRequest
-from .generated.models.connect_tenant_directory_request import ConnectTenantDirectoryRequest
 from .generated.models.create_authorization_role_request import CreateAuthorizationRoleRequest
 from .generated.models.create_authorization_role_response import CreateAuthorizationRoleResponse
 from .generated.models.create_service_client_request import CreateServiceClientRequest
@@ -72,6 +71,7 @@ from .generated.models.empty_s3_request import EmptyS3Request
 from .generated.models.empty_service_client_request import EmptyServiceClientRequest
 from .generated.models.get_policy_request import GetPolicyRequest
 from .generated.models.get_policy_response import GetPolicyResponse
+from .generated.models.leave_organization_request import LeaveOrganizationRequest
 from .generated.models.list_authorization_roles_request import ListAuthorizationRolesRequest
 from .generated.models.list_authorization_roles_response import ListAuthorizationRolesResponse
 from .generated.models.list_directory_links_request import ListDirectoryLinksRequest
@@ -97,7 +97,6 @@ from .generated.models.remove_service_client_key_response import RemoveServiceCl
 from .generated.models.remove_user_request import RemoveUserRequest
 from .generated.models.resend_user_invitation_request import ResendUserInvitationRequest
 from .generated.models.send_change_code_request import SendChangeCodeRequest
-from .generated.models.set_sign_in_rule_request import SetSignInRuleRequest
 from .generated.models.suspend_user_request import SuspendUserRequest
 from .generated.models.suspend_user_response import SuspendUserResponse
 from .generated.models.tenant_owner_change_request import TenantOwnerChangeRequest
@@ -421,58 +420,38 @@ class CasClient:
             request, _idempotency_request_configuration(idempotency_key)
         )
 
-    async def connect_tenant_directory(
+    async def leave_organization(
         self,
-        request: ConnectTenantDirectoryRequest,
+        request: LeaveOrganizationRequest,
         *,
         idempotency_key: str | None = None,
     ) -> ChangeConfirmationResponse:
-        """Ask to connect a Google or Microsoft directory to the caller's tenant, to require
-        it, or to replace it.
+        """Ask to take the caller's tenant out of its organization, back to "any method".
 
-        The caller must be an active owner of a tenant whose rule is "any method". ``Connect``
-        and ``ConnectAndRequire`` need a tenant with no directory, ``Replace`` one with a
-        directory, whose pins it clears, and ``Require`` the connected directory's provider;
-        otherwise CAS refuses (409). The change comes back with ``continue_at``: send the person
-        there, with a ``returnUrl`` on your own address. CAS confirms it there and ends with a
-        sign-in at the provider, which names the directory and pins the caller's identity.
+        Name the organization :meth:`list_directory_links` showed the tenant under; a tenant
+        under another one, or none, is refused (409). Leaving clears every directory link in the
+        tenant. The change comes back with ``continue_at``: send the person there, with a
+        ``returnUrl`` on your own address, where the caller confirms it through the
+        organization's directory. Only the tenant's owners can take it out. Putting a tenant
+        under an organization has no operation here: it starts on CAS's own "Set up company
+        sign-in" page, ``/t/tenant/{tenantId}/organization``.
 
-        API operation: ``POST /api/ConnectTenantDirectory``.
+        API operation: ``POST /api/LeaveOrganization``.
         """
-        response = await self._client.api.connect_tenant_directory.post(
+        response = await self._client.api.leave_organization.post(
             request, _idempotency_request_configuration(idempotency_key)
         )
         if response is None:
-            raise RuntimeError("CAS ConnectTenantDirectory returned no response body")
-        return response
-
-    async def set_sign_in_rule(
-        self,
-        request: SetSignInRuleRequest,
-        *,
-        idempotency_key: str | None = None,
-    ) -> ChangeConfirmationResponse:
-        """Ask to set the caller's tenant back to "any method".
-
-        Only ``Any``, and only from a tenant whose rule is its directory; a tenant on "any
-        method" already is refused (409). The directory stays connected and its pins stay. The
-        change comes back with ``continue_at``, where the caller confirms it by signing in
-        through the directory.
-
-        API operation: ``POST /api/SetSignInRule``.
-        """
-        response = await self._client.api.set_sign_in_rule.post(
-            request, _idempotency_request_configuration(idempotency_key)
-        )
-        if response is None:
-            raise RuntimeError("CAS SetSignInRule returned no response body")
+            raise RuntimeError("CAS LeaveOrganization returned no response body")
         return response
 
     async def list_directory_links(
         self, request: ListDirectoryLinksRequest | None = None
     ) -> ListDirectoryLinksResponse:
-        """List the caller's tenant's sign-in rule, its directory, and a page of its live users
-        with their directory identities: pinned, waiting for an owner, or none yet.
+        """List the organization the caller's tenant is under (``None`` for "any method"),
+        whether every active owner is managed through a domain held elsewhere, and a page of
+        the tenant's live users with their directory identities: pinned, waiting for an owner,
+        or none yet.
 
         Owner only. It changes nothing, so it needs no confirmation. Send one returned cursor
         at a time.
@@ -1084,7 +1063,6 @@ __all__ = [
     "CasClient",
     "ChangeConfirmationResponse",
     "ConfirmChangeRequest",
-    "ConnectTenantDirectoryRequest",
     "CreateAuthorizationRoleRequest",
     "CreateAuthorizationRoleResponse",
     "CreateServiceClientRequest",
@@ -1101,6 +1079,7 @@ __all__ = [
     "DisableServiceClientResponse",
     "GetPolicyRequest",
     "GetPolicyResponse",
+    "LeaveOrganizationRequest",
     "ListAuthorizationRolesRequest",
     "ListAuthorizationRolesResponse",
     "ListDirectoryLinksRequest",
@@ -1125,7 +1104,6 @@ __all__ = [
     "RemoveUserRequest",
     "ResendUserInvitationRequest",
     "SendChangeCodeRequest",
-    "SetSignInRuleRequest",
     "SuspendUserRequest",
     "SuspendUserResponse",
     "TenantOwnerChangeRequest",

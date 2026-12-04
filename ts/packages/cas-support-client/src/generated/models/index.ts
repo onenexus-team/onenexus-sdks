@@ -8,6 +8,19 @@
 import { createUntypedNodeFromDiscriminatorValue, type AdditionalDataHolder, type ApiError, type Guid, type Parsable, type ParseNode, type SerializationWriter, type UntypedNode } from '@microsoft/kiota-abstractions';
 
 /**
+ * Request body for `POST /support-api/AddOrganizationAdmin`.
+ */
+export interface AddOrganizationAdminRequest extends Parsable {
+    /**
+     * The address the company names; it accepts by the emailed link.
+     */
+    email: string;
+    /**
+     * The organizationId property
+     */
+    organizationId: Guid;
+}
+/**
  * Request body for `POST /support-api/AddTenantUser`.
  */
 export interface AddTenantUserRequest extends Parsable {
@@ -69,6 +82,41 @@ export interface CedarDiagnosticEntityUid extends Parsable {
     type: string;
 }
 /**
+ * Request body for `POST /support-api/ClearManagedIdentity`.
+ */
+export interface ClearManagedIdentityRequest extends Parsable {
+    /**
+     * The account, as `DescribeAccount` returns it.
+     */
+    accountId: Guid;
+}
+/**
+ * Request body for `POST /support-api/ClearOrganizationPin`.
+ */
+export interface ClearOrganizationPinRequest extends Parsable {
+    /**
+     * The admin whose pinned directory identity is cleared.
+     */
+    accountId: Guid;
+    /**
+     * The organizationId property
+     */
+    organizationId: Guid;
+    /**
+     * The role's version as `ListOrganizations` showed it; a pin made since is kept.
+     */
+    version: number | string;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {AddOrganizationAdminRequest}
+ */
+// @ts-ignore
+export function createAddOrganizationAdminRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoAddOrganizationAdminRequest;
+}
+/**
  * Creates a new instance of the appropriate class based on discriminator value
  * @param parseNode The parse node to use to read the discriminator value and create the object
  * @returns {AddTenantUserRequest}
@@ -112,6 +160,42 @@ export function createCedarDiagnosticEntityFromDiscriminatorValue(parseNode: Par
 // @ts-ignore
 export function createCedarDiagnosticEntityUidFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
     return deserializeIntoCedarDiagnosticEntityUid;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {ClearManagedIdentityRequest}
+ */
+// @ts-ignore
+export function createClearManagedIdentityRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoClearManagedIdentityRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {ClearOrganizationPinRequest}
+ */
+// @ts-ignore
+export function createClearOrganizationPinRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoClearOrganizationPinRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {CreateOrganizationRequest}
+ */
+// @ts-ignore
+export function createCreateOrganizationRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoCreateOrganizationRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {CreateOrganizationResponse}
+ */
+// @ts-ignore
+export function createCreateOrganizationResponseFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoCreateOrganizationResponse;
 }
 /**
  * Creates a new instance of the appropriate class based on discriminator value
@@ -188,6 +272,15 @@ export function createDescribeTenantResponseFromDiscriminatorValue(parseNode: Pa
 /**
  * Creates a new instance of the appropriate class based on discriminator value
  * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {DisconnectOrganizationDirectoryRequest}
+ */
+// @ts-ignore
+export function createDisconnectOrganizationDirectoryRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoDisconnectOrganizationDirectoryRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
  * @returns {EmptyS3Request}
  */
 // @ts-ignore
@@ -211,6 +304,24 @@ export function createEvaluateAuthorizationRequestFromDiscriminatorValue(parseNo
 // @ts-ignore
 export function createEvaluateAuthorizationResponseFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
     return deserializeIntoEvaluateAuthorizationResponse;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {ListOrganizationsRequest}
+ */
+// @ts-ignore
+export function createListOrganizationsRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoListOrganizationsRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {ListOrganizationsResponse}
+ */
+// @ts-ignore
+export function createListOrganizationsResponseFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoListOrganizationsResponse;
 }
 /**
  * Creates a new instance of the appropriate class based on discriminator value
@@ -260,6 +371,37 @@ export function createListTenantUsersResponseFromDiscriminatorValue(parseNode: P
 /**
  * Creates a new instance of the appropriate class based on discriminator value
  * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {MoveOrganizationDomainRequest}
+ */
+// @ts-ignore
+export function createMoveOrganizationDomainRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoMoveOrganizationDomainRequest;
+}
+/**
+ * Request body for `POST /support-api/CreateOrganization`.
+ */
+export interface CreateOrganizationRequest extends Parsable {
+    /**
+     * The address the company names as its first admin, who accepts by the emailed link.
+     */
+    adminEmail: string;
+    /**
+     * The company's name, at most 200 characters.
+     */
+    name: string;
+}
+/**
+ * Response body for `POST /support-api/CreateOrganization`.
+ */
+export interface CreateOrganizationResponse extends Parsable {
+    /**
+     * The organizationId property
+     */
+    organizationId: Guid;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
  * @returns {PlatformUserSummary}
  */
 // @ts-ignore
@@ -283,6 +425,24 @@ export function createProblemDetailsFromDiscriminatorValue(parseNode: ParseNode 
 // @ts-ignore
 export function createProvisionS3DefaultAccountResponseFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
     return deserializeIntoProvisionS3DefaultAccountResponse;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {RecoverOrganizationRequest}
+ */
+// @ts-ignore
+export function createRecoverOrganizationRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoRecoverOrganizationRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {RemoveOrganizationRequest}
+ */
+// @ts-ignore
+export function createRemoveOrganizationRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoRemoveOrganizationRequest;
 }
 /**
  * Creates a new instance of the appropriate class based on discriminator value
@@ -373,6 +533,33 @@ export function createSearchUsersRequestFromDiscriminatorValue(parseNode: ParseN
 // @ts-ignore
 export function createSearchUsersResponseFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
     return deserializeIntoSearchUsersResponse;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {StopOrganizationDomainRequest}
+ */
+// @ts-ignore
+export function createStopOrganizationDomainRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoStopOrganizationDomainRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {SupportOrganization}
+ */
+// @ts-ignore
+export function createSupportOrganizationFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoSupportOrganization;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {SupportOrganizationRole}
+ */
+// @ts-ignore
+export function createSupportOrganizationRoleFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoSupportOrganizationRole;
 }
 /**
  * Creates a new instance of the appropriate class based on discriminator value
@@ -590,6 +777,18 @@ export interface DescribeTenantResponse extends Parsable {
 }
 /**
  * The deserialization information for the current model
+ * @param AddOrganizationAdminRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoAddOrganizationAdminRequest(addOrganizationAdminRequest: Partial<AddOrganizationAdminRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "email": n => { addOrganizationAdminRequest.email = n.getStringValue(); },
+        "organizationId": n => { addOrganizationAdminRequest.organizationId = n.getGuidValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
  * @param AddTenantUserRequest The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -645,6 +844,53 @@ export function deserializeIntoCedarDiagnosticEntityUid(cedarDiagnosticEntityUid
     return {
         "id": n => { cedarDiagnosticEntityUid.id = n.getStringValue(); },
         "type": n => { cedarDiagnosticEntityUid.type = n.getStringValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param ClearManagedIdentityRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoClearManagedIdentityRequest(clearManagedIdentityRequest: Partial<ClearManagedIdentityRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "accountId": n => { clearManagedIdentityRequest.accountId = n.getGuidValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param ClearOrganizationPinRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoClearOrganizationPinRequest(clearOrganizationPinRequest: Partial<ClearOrganizationPinRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "accountId": n => { clearOrganizationPinRequest.accountId = n.getGuidValue(); },
+        "organizationId": n => { clearOrganizationPinRequest.organizationId = n.getGuidValue(); },
+        "version": n => { clearOrganizationPinRequest.version = n.getNumberValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param CreateOrganizationRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoCreateOrganizationRequest(createOrganizationRequest: Partial<CreateOrganizationRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "adminEmail": n => { createOrganizationRequest.adminEmail = n.getStringValue(); },
+        "name": n => { createOrganizationRequest.name = n.getStringValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param CreateOrganizationResponse The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoCreateOrganizationResponse(createOrganizationResponse: Partial<CreateOrganizationResponse> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "organizationId": n => { createOrganizationResponse.organizationId = n.getGuidValue(); },
     }
 }
 /**
@@ -741,6 +987,18 @@ export function deserializeIntoDescribeTenantResponse(describeTenantResponse: Pa
 }
 /**
  * The deserialization information for the current model
+ * @param DisconnectOrganizationDirectoryRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoDisconnectOrganizationDirectoryRequest(disconnectOrganizationDirectoryRequest: Partial<DisconnectOrganizationDirectoryRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "directoryId": n => { disconnectOrganizationDirectoryRequest.directoryId = n.getStringValue(); },
+        "organizationId": n => { disconnectOrganizationDirectoryRequest.organizationId = n.getGuidValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
  * @param EmptyS3Request The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -775,6 +1033,31 @@ export function deserializeIntoEvaluateAuthorizationResponse(evaluateAuthorizati
         "authorizationGeneration": n => { evaluateAuthorizationResponse.authorizationGeneration = n.getStringValue(); },
         "cedarEntities": n => { evaluateAuthorizationResponse.cedarEntities = n.getCollectionOfObjectValues<CedarDiagnosticEntity>(createCedarDiagnosticEntityFromDiscriminatorValue); },
         "reasonCode": n => { evaluateAuthorizationResponse.reasonCode = n.getStringValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param ListOrganizationsRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoListOrganizationsRequest(listOrganizationsRequest: Partial<ListOrganizationsRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "after": n => { listOrganizationsRequest.after = n.getStringValue(); },
+        "limit": n => { listOrganizationsRequest.limit = n.getNumberValue(); },
+        "query": n => { listOrganizationsRequest.query = n.getStringValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param ListOrganizationsResponse The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoListOrganizationsResponse(listOrganizationsResponse: Partial<ListOrganizationsResponse> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "after": n => { listOrganizationsResponse.after = n.getStringValue(); },
+        "organizations": n => { listOrganizationsResponse.organizations = n.getCollectionOfObjectValues<SupportOrganization>(createSupportOrganizationFromDiscriminatorValue); },
     }
 }
 /**
@@ -846,6 +1129,18 @@ export function deserializeIntoListTenantUsersResponse(listTenantUsersResponse: 
 }
 /**
  * The deserialization information for the current model
+ * @param MoveOrganizationDomainRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoMoveOrganizationDomainRequest(moveOrganizationDomainRequest: Partial<MoveOrganizationDomainRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "domain": n => { moveOrganizationDomainRequest.domain = n.getStringValue(); },
+        "organizationId": n => { moveOrganizationDomainRequest.organizationId = n.getGuidValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
  * @param PlatformUserSummary The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -885,6 +1180,30 @@ export function deserializeIntoProvisionS3DefaultAccountResponse(provisionS3Defa
     return {
         "account": n => { provisionS3DefaultAccountResponse.account = n.getObjectValue<S3Account>(createS3AccountFromDiscriminatorValue); },
         "rootUser": n => { provisionS3DefaultAccountResponse.rootUser = n.getObjectValue<S3RootUser>(createS3RootUserFromDiscriminatorValue); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param RecoverOrganizationRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoRecoverOrganizationRequest(recoverOrganizationRequest: Partial<RecoverOrganizationRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "adminEmail": n => { recoverOrganizationRequest.adminEmail = n.getStringValue(); },
+        "keepAccountIds": n => { recoverOrganizationRequest.keepAccountIds = n.getCollectionOfPrimitiveValues<Guid>("string"); },
+        "organizationId": n => { recoverOrganizationRequest.organizationId = n.getGuidValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param RemoveOrganizationRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoRemoveOrganizationRequest(removeOrganizationRequest: Partial<RemoveOrganizationRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "organizationId": n => { removeOrganizationRequest.organizationId = n.getGuidValue(); },
     }
 }
 /**
@@ -930,6 +1249,7 @@ export function deserializeIntoResendInvitationResponse(resendInvitationResponse
 // @ts-ignore
 export function deserializeIntoResetTenantSignInPolicyRequest(resetTenantSignInPolicyRequest: Partial<ResetTenantSignInPolicyRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
     return {
+        "membershipVersion": n => { resetTenantSignInPolicyRequest.membershipVersion = n.getNumberValue(); },
         "tenantId": n => { resetTenantSignInPolicyRequest.tenantId = n.getGuidValue(); },
     }
 }
@@ -1015,6 +1335,53 @@ export function deserializeIntoSearchUsersResponse(searchUsersResponse: Partial<
 }
 /**
  * The deserialization information for the current model
+ * @param StopOrganizationDomainRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoStopOrganizationDomainRequest(stopOrganizationDomainRequest: Partial<StopOrganizationDomainRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "domain": n => { stopOrganizationDomainRequest.domain = n.getStringValue(); },
+        "remove": n => { stopOrganizationDomainRequest.remove = n.getBooleanValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param SupportOrganization The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoSupportOrganization(supportOrganization: Partial<SupportOrganization> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "createdAt": n => { supportOrganization.createdAt = n.getDateValue(); },
+        "directoryId": n => { supportOrganization.directoryId = n.getStringValue(); },
+        "directoryName": n => { supportOrganization.directoryName = n.getStringValue(); },
+        "directoryProvider": n => { supportOrganization.directoryProvider = n.getStringValue(); },
+        "name": n => { supportOrganization.name = n.getStringValue(); },
+        "organizationId": n => { supportOrganization.organizationId = n.getGuidValue(); },
+        "roles": n => { supportOrganization.roles = n.getCollectionOfObjectValues<SupportOrganizationRole>(createSupportOrganizationRoleFromDiscriminatorValue); },
+        "tenantCount": n => { supportOrganization.tenantCount = n.getNumberValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
+ * @param SupportOrganizationRole The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoSupportOrganizationRole(supportOrganizationRole: Partial<SupportOrganizationRole> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "accepted": n => { supportOrganizationRole.accepted = n.getBooleanValue(); },
+        "accountId": n => { supportOrganizationRole.accountId = n.getGuidValue(); },
+        "displayName": n => { supportOrganizationRole.displayName = n.getStringValue(); },
+        "email": n => { supportOrganizationRole.email = n.getStringValue(); },
+        "pinned": n => { supportOrganizationRole.pinned = n.getBooleanValue(); },
+        "role": n => { supportOrganizationRole.role = n.getEnumValue<OrganizationRoleKind>(OrganizationRoleKindObject); },
+        "version": n => { supportOrganizationRole.version = n.getNumberValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
  * @param SuspendTenantRequest The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -1069,6 +1436,9 @@ export function deserializeIntoTenantData(tenantData: Partial<TenantData> | unde
     return {
         "createdAt": n => { tenantData.createdAt = n.getDateValue(); },
         "displayName": n => { tenantData.displayName = n.getStringValue(); },
+        "membershipVersion": n => { tenantData.membershipVersion = n.getNumberValue(); },
+        "organizationId": n => { tenantData.organizationId = n.getGuidValue(); },
+        "organizationName": n => { tenantData.organizationName = n.getStringValue(); },
         "status": n => { tenantData.status = n.getEnumValue<TenantStatus>(TenantStatusObject); },
         "tenantId": n => { tenantData.tenantId = n.getGuidValue(); },
     }
@@ -1100,6 +1470,7 @@ export function deserializeIntoTenantUserSummary(tenantUserSummary: Partial<Tena
         "email": n => { tenantUserSummary.email = n.getStringValue(); },
         "emailConfirmed": n => { tenantUserSummary.emailConfirmed = n.getBooleanValue(); },
         "kind": n => { tenantUserSummary.kind = n.getEnumValue<UserKind>(UserKindObject); },
+        "managedDomain": n => { tenantUserSummary.managedDomain = n.getStringValue(); },
         "status": n => { tenantUserSummary.status = n.getEnumValue<UserLifecycleState>(UserLifecycleStateObject); },
         "userId": n => { tenantUserSummary.userId = n.getGuidValue(); },
         "userUri": n => { tenantUserSummary.userUri = n.getStringValue(); },
@@ -1194,6 +1565,19 @@ export function deserializeIntoValidationProblemDetails_errors(validationProblem
     }
 }
 /**
+ * Request body for `POST /support-api/DisconnectOrganizationDirectory`.
+ */
+export interface DisconnectOrganizationDirectoryRequest extends Parsable {
+    /**
+     * The directory as `ListOrganizations` showed it; another connected since is kept.
+     */
+    directoryId: string;
+    /**
+     * The organizationId property
+     */
+    organizationId: Guid;
+}
+/**
  * Request body for `GetS3DefaultAccount` / `ProvisionS3DefaultAccount` / `ListS3Accounts`.
  */
 export interface EmptyS3Request extends Parsable {
@@ -1239,6 +1623,36 @@ export interface EvaluateAuthorizationResponse extends Parsable {
      * The reasonCode property
      */
     reasonCode: string;
+}
+/**
+ * Request body for `POST /support-api/ListOrganizations`.
+ */
+export interface ListOrganizationsRequest extends Parsable {
+    /**
+     * Returns organizations with a larger id: the previous page's string? ListOrganizationsResponse.After.
+     */
+    after?: string | null;
+    /**
+     * The limit property
+     */
+    limit?: number | string;
+    /**
+     * A complete organization id finds that one; an address finds theorganizations its account holds a role in; anything else finds namesthat start with it, ignoring case. Omit it to page through all.
+     */
+    query?: string | null;
+}
+/**
+ * Response body for `POST /support-api/ListOrganizations`.
+ */
+export interface ListOrganizationsResponse extends Parsable {
+    /**
+     * The cursor of the next page; `null` on the last.
+     */
+    after?: string | null;
+    /**
+     * The organizations property
+     */
+    organizations: SupportOrganization[];
 }
 /**
  * Response for `ListS3Accounts`.
@@ -1334,6 +1748,20 @@ export interface ListTenantUsersResponse extends Parsable {
     items: TenantUserSummary[];
 }
 /**
+ * Request body for `POST /support-api/MoveOrganizationDomain`.
+ */
+export interface MoveOrganizationDomainRequest extends Parsable {
+    /**
+     * The held domain, such as `acme.com`.
+     */
+    domain: string;
+    /**
+     * The organization whose own request's value is now published.
+     */
+    organizationId: Guid;
+}
+export type OrganizationRoleKind = (typeof OrganizationRoleKindObject)[keyof typeof OrganizationRoleKindObject];
+/**
  * User snapshot returned as a list item by `ListPlatformUsers`.
  */
 export interface PlatformUserSummary extends Parsable {
@@ -1401,6 +1829,32 @@ export interface ProvisionS3DefaultAccountResponse extends Parsable {
     rootUser?: S3RootUser | null;
 }
 /**
+ * Request body for `POST /support-api/RecoverOrganization`.
+ */
+export interface RecoverOrganizationRequest extends Parsable {
+    /**
+     * The address the company names as its admin; it accepts by the emailed link.
+     */
+    adminEmail: string;
+    /**
+     * The accounts whose accepted roles the company confirms; every other role goes. Omitted or `null` keeps none.
+     */
+    keepAccountIds?: Guid[] | null;
+    /**
+     * The organizationId property
+     */
+    organizationId: Guid;
+}
+/**
+ * Request body for `POST /support-api/RemoveOrganization`.
+ */
+export interface RemoveOrganizationRequest extends Parsable {
+    /**
+     * The organizationId property
+     */
+    organizationId: Guid;
+}
+/**
  * Request body for `POST /support-api/RemoveTenantUser`.
  */
 export interface RemoveTenantUserRequest extends Parsable {
@@ -1440,7 +1894,11 @@ export interface ResendInvitationResponse extends Parsable {
  */
 export interface ResetTenantSignInPolicyRequest extends Parsable {
     /**
-     * The tenant whose rule goes back to "any method" and whose directory is disconnected.
+     * The tenant's membership version as `DescribeTenant` showed it. Thereset acts only while it is unchanged, so a retry after the tenant movedagain changes nothing.
+     */
+    membershipVersion: number | string;
+    /**
+     * The tenant to take out of its organization, back to "any method".
      */
     tenantId: Guid;
 }
@@ -1556,6 +2014,18 @@ export interface SearchUsersResponse extends Parsable {
 }
 /**
  * Serializes information the current object
+ * @param AddOrganizationAdminRequest The instance to serialize from.
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeAddOrganizationAdminRequest(writer: SerializationWriter, addOrganizationAdminRequest: Partial<AddOrganizationAdminRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!addOrganizationAdminRequest || isSerializingDerivedType) { return; }
+    writer.writeStringValue("email", addOrganizationAdminRequest.email);
+    writer.writeGuidValue("organizationId", addOrganizationAdminRequest.organizationId);
+}
+/**
+ * Serializes information the current object
  * @param AddTenantUserRequest The instance to serialize from.
  * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
  * @param writer Serialization writer to use to serialize this model
@@ -1614,6 +2084,53 @@ export function serializeCedarDiagnosticEntityUid(writer: SerializationWriter, c
     if (!cedarDiagnosticEntityUid || isSerializingDerivedType) { return; }
     writer.writeStringValue("id", cedarDiagnosticEntityUid.id);
     writer.writeStringValue("type", cedarDiagnosticEntityUid.type);
+}
+/**
+ * Serializes information the current object
+ * @param ClearManagedIdentityRequest The instance to serialize from.
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeClearManagedIdentityRequest(writer: SerializationWriter, clearManagedIdentityRequest: Partial<ClearManagedIdentityRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!clearManagedIdentityRequest || isSerializingDerivedType) { return; }
+    writer.writeGuidValue("accountId", clearManagedIdentityRequest.accountId);
+}
+/**
+ * Serializes information the current object
+ * @param ClearOrganizationPinRequest The instance to serialize from.
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeClearOrganizationPinRequest(writer: SerializationWriter, clearOrganizationPinRequest: Partial<ClearOrganizationPinRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!clearOrganizationPinRequest || isSerializingDerivedType) { return; }
+    writer.writeGuidValue("accountId", clearOrganizationPinRequest.accountId);
+    writer.writeGuidValue("organizationId", clearOrganizationPinRequest.organizationId);
+    writer.writeNumberValue("version", clearOrganizationPinRequest.version);
+}
+/**
+ * Serializes information the current object
+ * @param CreateOrganizationRequest The instance to serialize from.
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeCreateOrganizationRequest(writer: SerializationWriter, createOrganizationRequest: Partial<CreateOrganizationRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!createOrganizationRequest || isSerializingDerivedType) { return; }
+    writer.writeStringValue("adminEmail", createOrganizationRequest.adminEmail);
+    writer.writeStringValue("name", createOrganizationRequest.name);
+}
+/**
+ * Serializes information the current object
+ * @param CreateOrganizationResponse The instance to serialize from.
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeCreateOrganizationResponse(writer: SerializationWriter, createOrganizationResponse: Partial<CreateOrganizationResponse> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!createOrganizationResponse || isSerializingDerivedType) { return; }
+    writer.writeGuidValue("organizationId", createOrganizationResponse.organizationId);
 }
 /**
  * Serializes information the current object
@@ -1709,6 +2226,18 @@ export function serializeDescribeTenantResponse(writer: SerializationWriter, des
 }
 /**
  * Serializes information the current object
+ * @param DisconnectOrganizationDirectoryRequest The instance to serialize from.
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeDisconnectOrganizationDirectoryRequest(writer: SerializationWriter, disconnectOrganizationDirectoryRequest: Partial<DisconnectOrganizationDirectoryRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!disconnectOrganizationDirectoryRequest || isSerializingDerivedType) { return; }
+    writer.writeStringValue("directoryId", disconnectOrganizationDirectoryRequest.directoryId);
+    writer.writeGuidValue("organizationId", disconnectOrganizationDirectoryRequest.organizationId);
+}
+/**
+ * Serializes information the current object
  * @param EmptyS3Request The instance to serialize from.
  * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
  * @param writer Serialization writer to use to serialize this model
@@ -1744,6 +2273,31 @@ export function serializeEvaluateAuthorizationResponse(writer: SerializationWrit
     writer.writeStringValue("authorizationGeneration", evaluateAuthorizationResponse.authorizationGeneration);
     writer.writeCollectionOfObjectValues<CedarDiagnosticEntity>("cedarEntities", evaluateAuthorizationResponse.cedarEntities, serializeCedarDiagnosticEntity);
     writer.writeStringValue("reasonCode", evaluateAuthorizationResponse.reasonCode);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param ListOrganizationsRequest The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeListOrganizationsRequest(writer: SerializationWriter, listOrganizationsRequest: Partial<ListOrganizationsRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!listOrganizationsRequest || isSerializingDerivedType) { return; }
+    writer.writeStringValue("after", listOrganizationsRequest.after);
+    writer.writeNumberValue("limit", listOrganizationsRequest.limit);
+    writer.writeStringValue("query", listOrganizationsRequest.query);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param ListOrganizationsResponse The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeListOrganizationsResponse(writer: SerializationWriter, listOrganizationsResponse: Partial<ListOrganizationsResponse> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!listOrganizationsResponse || isSerializingDerivedType) { return; }
+    writer.writeStringValue("after", listOrganizationsResponse.after);
+    writer.writeCollectionOfObjectValues<SupportOrganization>("organizations", listOrganizationsResponse.organizations, serializeSupportOrganization);
 }
 /**
  * Serializes information the current object
@@ -1815,6 +2369,18 @@ export function serializeListTenantUsersResponse(writer: SerializationWriter, li
 /**
  * Serializes information the current object
  * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param MoveOrganizationDomainRequest The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeMoveOrganizationDomainRequest(writer: SerializationWriter, moveOrganizationDomainRequest: Partial<MoveOrganizationDomainRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!moveOrganizationDomainRequest || isSerializingDerivedType) { return; }
+    writer.writeStringValue("domain", moveOrganizationDomainRequest.domain);
+    writer.writeGuidValue("organizationId", moveOrganizationDomainRequest.organizationId);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
  * @param PlatformUserSummary The instance to serialize from.
  * @param writer Serialization writer to use to serialize this model
  */
@@ -1855,6 +2421,30 @@ export function serializeProvisionS3DefaultAccountResponse(writer: Serialization
     if (!provisionS3DefaultAccountResponse || isSerializingDerivedType) { return; }
     writer.writeObjectValue<S3Account>("account", provisionS3DefaultAccountResponse.account, serializeS3Account);
     writer.writeObjectValue<S3RootUser>("rootUser", provisionS3DefaultAccountResponse.rootUser, serializeS3RootUser);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param RecoverOrganizationRequest The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeRecoverOrganizationRequest(writer: SerializationWriter, recoverOrganizationRequest: Partial<RecoverOrganizationRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!recoverOrganizationRequest || isSerializingDerivedType) { return; }
+    writer.writeStringValue("adminEmail", recoverOrganizationRequest.adminEmail);
+    writer.writeCollectionOfPrimitiveValues<Guid>("keepAccountIds", recoverOrganizationRequest.keepAccountIds);
+    writer.writeGuidValue("organizationId", recoverOrganizationRequest.organizationId);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param RemoveOrganizationRequest The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeRemoveOrganizationRequest(writer: SerializationWriter, removeOrganizationRequest: Partial<RemoveOrganizationRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!removeOrganizationRequest || isSerializingDerivedType) { return; }
+    writer.writeGuidValue("organizationId", removeOrganizationRequest.organizationId);
 }
 /**
  * Serializes information the current object
@@ -1900,6 +2490,7 @@ export function serializeResendInvitationResponse(writer: SerializationWriter, r
 // @ts-ignore
 export function serializeResetTenantSignInPolicyRequest(writer: SerializationWriter, resetTenantSignInPolicyRequest: Partial<ResetTenantSignInPolicyRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
     if (!resetTenantSignInPolicyRequest || isSerializingDerivedType) { return; }
+    writer.writeNumberValue("membershipVersion", resetTenantSignInPolicyRequest.membershipVersion);
     writer.writeGuidValue("tenantId", resetTenantSignInPolicyRequest.tenantId);
 }
 /**
@@ -1985,6 +2576,53 @@ export function serializeSearchUsersResponse(writer: SerializationWriter, search
 /**
  * Serializes information the current object
  * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param StopOrganizationDomainRequest The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeStopOrganizationDomainRequest(writer: SerializationWriter, stopOrganizationDomainRequest: Partial<StopOrganizationDomainRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!stopOrganizationDomainRequest || isSerializingDerivedType) { return; }
+    writer.writeStringValue("domain", stopOrganizationDomainRequest.domain);
+    writer.writeBooleanValue("remove", stopOrganizationDomainRequest.remove);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param SupportOrganization The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeSupportOrganization(writer: SerializationWriter, supportOrganization: Partial<SupportOrganization> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!supportOrganization || isSerializingDerivedType) { return; }
+    writer.writeDateValue("createdAt", supportOrganization.createdAt);
+    writer.writeStringValue("directoryId", supportOrganization.directoryId);
+    writer.writeStringValue("directoryName", supportOrganization.directoryName);
+    writer.writeStringValue("directoryProvider", supportOrganization.directoryProvider);
+    writer.writeStringValue("name", supportOrganization.name);
+    writer.writeGuidValue("organizationId", supportOrganization.organizationId);
+    writer.writeCollectionOfObjectValues<SupportOrganizationRole>("roles", supportOrganization.roles, serializeSupportOrganizationRole);
+    writer.writeNumberValue("tenantCount", supportOrganization.tenantCount);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param SupportOrganizationRole The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeSupportOrganizationRole(writer: SerializationWriter, supportOrganizationRole: Partial<SupportOrganizationRole> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!supportOrganizationRole || isSerializingDerivedType) { return; }
+    writer.writeBooleanValue("accepted", supportOrganizationRole.accepted);
+    writer.writeGuidValue("accountId", supportOrganizationRole.accountId);
+    writer.writeStringValue("displayName", supportOrganizationRole.displayName);
+    writer.writeStringValue("email", supportOrganizationRole.email);
+    writer.writeBooleanValue("pinned", supportOrganizationRole.pinned);
+    writer.writeEnumValue<OrganizationRoleKind>("role", supportOrganizationRole.role);
+    writer.writeNumberValue("version", supportOrganizationRole.version);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
  * @param SuspendTenantRequest The instance to serialize from.
  * @param writer Serialization writer to use to serialize this model
  */
@@ -2039,6 +2677,9 @@ export function serializeTenantData(writer: SerializationWriter, tenantData: Par
     if (!tenantData || isSerializingDerivedType) { return; }
     writer.writeDateValue("createdAt", tenantData.createdAt);
     writer.writeStringValue("displayName", tenantData.displayName);
+    writer.writeNumberValue("membershipVersion", tenantData.membershipVersion);
+    writer.writeGuidValue("organizationId", tenantData.organizationId);
+    writer.writeStringValue("organizationName", tenantData.organizationName);
     writer.writeEnumValue<TenantStatus>("status", tenantData.status);
     writer.writeGuidValue("tenantId", tenantData.tenantId);
 }
@@ -2070,6 +2711,7 @@ export function serializeTenantUserSummary(writer: SerializationWriter, tenantUs
     writer.writeStringValue("email", tenantUserSummary.email);
     writer.writeBooleanValue("emailConfirmed", tenantUserSummary.emailConfirmed);
     writer.writeEnumValue<UserKind>("kind", tenantUserSummary.kind);
+    writer.writeStringValue("managedDomain", tenantUserSummary.managedDomain);
     writer.writeEnumValue<UserLifecycleState>("status", tenantUserSummary.status);
     writer.writeGuidValue("userId", tenantUserSummary.userId);
     writer.writeStringValue("userUri", tenantUserSummary.userUri);
@@ -2165,6 +2807,89 @@ export function serializeValidationProblemDetails_errors(writer: SerializationWr
     writer.writeAdditionalData(validationProblemDetails_errors.additionalData);
 }
 /**
+ * Request body for `POST /support-api/StopOrganizationDomain`.
+ */
+export interface StopOrganizationDomainRequest extends Parsable {
+    /**
+     * The held domain, such as `acme.com`.
+     */
+    domain: string;
+    /**
+     * Also remove the domain from its organization.
+     */
+    remove?: boolean;
+}
+/**
+ * One organization as support sees it.
+ */
+export interface SupportOrganization extends Parsable {
+    /**
+     * The createdAt property
+     */
+    createdAt: Date;
+    /**
+     * The directory: Microsoft's `tid` or Google's `hd`. `DisconnectOrganizationDirectory` names it.
+     */
+    directoryId?: string | null;
+    /**
+     * The directory's name, such as `acme.com`.
+     */
+    directoryName?: string | null;
+    /**
+     * `google` or `microsoft`; `null` with no directory connected.
+     */
+    directoryProvider?: string | null;
+    /**
+     * The name property
+     */
+    name: string;
+    /**
+     * The organizationId property
+     */
+    organizationId: Guid;
+    /**
+     * The roles property
+     */
+    roles: SupportOrganizationRole[];
+    /**
+     * How many tenants are under it.
+     */
+    tenantCount: number;
+}
+/**
+ * One role in an organization as support sees it.
+ */
+export interface SupportOrganizationRole extends Parsable {
+    /**
+     * Whether the address accepted it; until then it grants nothing.
+     */
+    accepted: boolean;
+    /**
+     * The accountId property
+     */
+    accountId: Guid;
+    /**
+     * The displayName property
+     */
+    displayName: string;
+    /**
+     * The email property
+     */
+    email: string;
+    /**
+     * Whether an admin's directory identity is pinned.
+     */
+    pinned: boolean;
+    /**
+     * `Admin` or `DomainManager`.
+     */
+    role: OrganizationRoleKind;
+    /**
+     * Moves on whenever the role, its acceptance or its pin changes. `ClearOrganizationPin` names it.
+     */
+    version: number;
+}
+/**
  * Request body for `POST /support-api/SuspendTenant`.
  */
 export interface SuspendTenantRequest extends Parsable {
@@ -2217,6 +2942,18 @@ export interface TenantData extends Parsable {
      * Human-readable display name set at creation time.
      */
     displayName: string;
+    /**
+     * Moves on with every move under an organization, leave and reset. Passit to `ResetTenantSignInPolicy`, so a retried reset cannot undo amove made after it.
+     */
+    membershipVersion: number;
+    /**
+     * The organization the tenant is under, whose directory it requires; `null` for any method.
+     */
+    organizationId?: Guid | null;
+    /**
+     * That organization's name.
+     */
+    organizationName?: string | null;
     /**
      * Lifecycle status.
      */
@@ -2272,6 +3009,10 @@ export interface TenantUserSummary extends Parsable {
      * Whether this is the tenant root user or an ordinary member.
      */
     kind: UserKind;
+    /**
+     * The managed domain whose directory decides whether the user's accountgets in, such as `acme.com`; `null` when the account is notmanaged. It names the domain, never the organization that holds it.
+     */
+    managedDomain?: string | null;
     /**
      * The user's lifecycle state. Only `Active` users can sign in orbe authorized.
      */
@@ -2395,7 +3136,14 @@ export interface ValidationProblemDetails extends AdditionalDataHolder, ApiError
 export interface ValidationProblemDetails_errors extends AdditionalDataHolder, Parsable {
 }
 /**
- * The current status after the operation.
+ * `Admin` or `DomainManager`.
+ */
+export const OrganizationRoleKindObject = {
+    DomainManager: "DomainManager",
+    Admin: "Admin",
+} as const;
+/**
+ * Lifecycle status.
  */
 export const TenantStatusObject = {
     Active: "Active",

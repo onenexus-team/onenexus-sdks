@@ -17,15 +17,14 @@ from onenexus_cas_client import (
     AttachPolicyToRoleRequest,
     CasClient,
     ConfirmChangeRequest,
-    ConnectTenantDirectoryRequest,
     CreateAuthorizationRoleRequest,
     CreateServiceClientRequest,
     DeleteAuthorizationRoleRequest,
     DeletePolicyRequest,
     DetachPolicyFromRoleRequest,
-    DirectoryIntent,
     DirectoryLinkRequest,
     GetPolicyRequest,
+    LeaveOrganizationRequest,
     ListDirectoryLinksRequest,
     ListPoliciesRequest,
     ListPolicyAttachmentsRequest,
@@ -38,8 +37,6 @@ from onenexus_cas_client import (
     RemoveUserRequest,
     ResendUserInvitationRequest,
     SendChangeCodeRequest,
-    SetSignInRuleRequest,
-    SignInPolicy,
     SuspendUserRequest,
     SuspendUserResponse,
     TenantOwnerChangeRequest,
@@ -184,6 +181,7 @@ async def test_list_users_serializes_query_and_parses_lifecycle_status() -> None
                     "displayName": "Nguyễn Văn An",
                     "kind": "Member",
                     "emailConfirmed": True,
+                    "managedDomain": "acme.test",
                     "status": "Suspended",
                     "createdAt": "2026-05-13T10:00:00Z",
                 }],
@@ -203,6 +201,7 @@ async def test_list_users_serializes_query_and_parses_lifecycle_status() -> None
     assert len(result.items) == 1
     assert result.items[0].status is UserLifecycleState.Suspended
     assert result.items[0].display_name == "Nguyễn Văn An"
+    assert result.items[0].managed_domain == "acme.test"
     assert result.before == user_id
     assert result.after is None
 
@@ -309,26 +308,31 @@ async def test_owner_change_methods_route_through_kiota() -> None:
     ]
 
 
-async def test_company_directory_methods_route_through_kiota() -> None:
+async def test_company_sign_in_methods_route_through_kiota() -> None:
     captured: list[tuple[str, object, str | None]] = []
     user_id = UUID("0193fabc-1234-7def-abcd-1234567890b1")
     change_id = UUID("0193fabc-1234-7def-abcd-1234567890b0")
+    organization_id = UUID("0193fabc-1234-7def-abcd-1234567890b2")
     identity = f"microsoft:3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01:{user_id}"
     continue_at = f"https://auth.test/t/confirm-change/{change_id}"
     change = {
         "changeId": str(change_id),
-        "description": "Connect a Microsoft directory to Acme?",
+        "description": "Take Acme Prod out of the organization Acme?",
         "expiresAt": "2026-12-03T10:10:00Z",
         "passkeyRequest": None,
         "continueAt": continue_at,
     }
     links = {
-        "signInRule": "Directory",
-        "directory": {
-            "provider": "microsoft",
-            "id": "3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01",
-            "name": "acme.example",
+        "organization": {
+            "id": str(organization_id),
+            "name": "Acme",
+            "directory": {
+                "provider": "microsoft",
+                "id": "3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01",
+                "name": "acme.example",
+            },
         },
+        "ownersManagedElsewhere": True,
         "items": [
             {
                 "userId": str(user_id),
@@ -360,30 +364,26 @@ async def test_company_directory_methods_route_through_kiota() -> None:
     link = DirectoryLinkRequest(user_id=user_id, identity=identity)
     async with _client(httpx.MockTransport(handler)) as cas:
         changes = [
-            await cas.connect_tenant_directory(
-                ConnectTenantDirectoryRequest(
-                    provider="microsoft", intent=DirectoryIntent.ConnectAndRequire
-                )
-            ),
-            await cas.set_sign_in_rule(SetSignInRuleRequest(rule=SignInPolicy.Any)),
+            await cas.leave_organization(LeaveOrganizationRequest(organization_id=organization_id)),
             await cas.approve_directory_link(link),
             await cas.reject_directory_link(link),
             await cas.clear_directory_pin(link),
         ]
         listed = await cas.list_directory_links(ListDirectoryLinksRequest(limit=50))
 
-    assert [c.continue_at for c in changes] == [continue_at] * 5
-    assert listed.sign_in_rule == SignInPolicy.Directory
-    assert listed.directory is not None
-    assert listed.directory.id == "3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01"
+    assert [c.continue_at for c in changes] == [continue_at] * 4
+    assert listed.organization is not None
+    assert listed.organization.id == organization_id
+    assert listed.organization.directory is not None
+    assert listed.organization.directory.id == "3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01"
+    assert listed.owners_managed_elsewhere is True
     assert [(i.user_id, i.identity, i.pinned_at) for i in listed.items] == [
         (user_id, identity, datetime(2026, 12, 3, 9, 0, tzinfo=UTC))
     ]
     assert listed.after == "cursor-2"
     link_body = {"identity": identity, "userId": str(user_id)}
     assert [(path, body) for path, body, _ in captured] == [
-        ("/api/ConnectTenantDirectory", {"intent": "ConnectAndRequire", "provider": "microsoft"}),
-        ("/api/SetSignInRule", {"rule": "Any"}),
+        ("/api/LeaveOrganization", {"organizationId": str(organization_id)}),
         ("/api/ApproveDirectoryLink", link_body),
         ("/api/RejectDirectoryLink", link_body),
         ("/api/ClearDirectoryPin", link_body),
@@ -391,9 +391,9 @@ async def test_company_directory_methods_route_through_kiota() -> None:
     ]
     # Every change carries its own key; the read carries none.
     keys = [key for _, _, key in captured]
-    assert all(key is not None and IDEMPOTENCY_KEY_PATTERN.match(key) for key in keys[:5])
-    assert len(set(keys[:5])) == 5
-    assert keys[5] is None
+    assert all(key is not None and IDEMPOTENCY_KEY_PATTERN.match(key) for key in keys[:4])
+    assert len(set(keys[:4])) == 4
+    assert keys[4] is None
 
 
 @pytest.mark.parametrize("operation", ["SuspendUser", "UnsuspendUser"])

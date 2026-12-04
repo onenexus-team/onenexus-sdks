@@ -326,7 +326,7 @@
           "SupportAccount"
         ],
         "summary": "Deletes a person's account once none of its users is live.",
-        "description": "For a person who asked for their personal data to be deleted, once\nsupport has confirmed it is them. The account goes, and with it its\naddress and sign-in state, so the address no longer appears in CAS's\ntables; the code requests for it go with the next daily clean-up. Its\ndeleted users keep their ids for audit and lose the link and the\nperson's name. Refused while any of its users is invited, active or\nsuspended: remove those from their tenants first. The account is named\nby the id `DescribeAccount` returned, so a repeat answers 404.",
+        "description": "For a person who asked for their personal data to be deleted, once\nsupport has confirmed it is them. The account goes, and with it its\naddress and sign-in state, so the address no longer appears in CAS's\ntables; the code requests for it go with the next daily clean-up. Its\ndeleted users keep their ids for audit and lose the link and the\nperson's name. Refused while any of its users is invited, active or\nsuspended: remove those from their tenants first; and while it is an\norganization's last accepted admin. Its other organization roles go\nwith it. The account is named by the id `DescribeAccount`\nreturned, so a repeat answers 404.",
         "operationId": "DeleteAccount",
         "parameters": [
           {
@@ -392,7 +392,7 @@
             }
           },
           "409": {
-            "description": "A user of the account is still live\n    (`type=https://onenexus.cloud/errors/failed-precondition`).",
+            "description": "A user of the account is still live, or it is an organization's\n    last accepted admin (`type=https://onenexus.cloud/errors/failed-precondition`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -517,6 +517,851 @@
             "CAS::EvaluateAuthorization"
           ],
           "sensitiveData": "authorizationPolicy"
+        }
+      }
+    },
+    "/support-api/CreateOrganization": {
+      "post": {
+        "tags": [
+          "SupportOrganization"
+        ],
+        "summary": "Creates an organization and invites its first admin.",
+        "description": "On a company's request, confirmed through a second channel as the\nrunbook says. The organization decides nothing about anyone's account\nuntil it proves a domain, and holds no tenant until an owner moves one\nunder it. A retry with the same idempotency key returns the same\norganization and invites nobody again.",
+        "operationId": "CreateOrganization",
+        "parameters": [
+          {
+            "name": "X-Nx1-Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOrganizationRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOrganizationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The organization.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateOrganizationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The idempotency key names another request\n    (`type=https://onenexus.cloud/errors/already-exists`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "platform",
+          "caller": "operator",
+          "authorizationActions": [
+            "CAS::CreateOrganization"
+          ],
+          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key",
+          "sensitiveData": "personalData"
+        }
+      }
+    },
+    "/support-api/ListOrganizations": {
+      "post": {
+        "tags": [
+          "SupportOrganization"
+        ],
+        "summary": "Finds organizations, with their admins, domain managers and tenant counts.",
+        "description": "Addresses are personal data: each look is recorded, and none is logged.",
+        "operationId": "ListOrganizations",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListOrganizationsRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListOrganizationsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "A page of organizations, in id order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListOrganizationsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "read",
+          "tenantScope": "platform",
+          "caller": "operator",
+          "authorizationActions": [
+            "CAS::ListOrganizations"
+          ],
+          "sensitiveData": "personalData"
+        }
+      }
+    },
+    "/support-api/AddOrganizationAdmin": {
+      "post": {
+        "tags": [
+          "SupportOrganization"
+        ],
+        "summary": "Invites an admin the company names, when no admin can act.",
+        "description": "Accepted like any other role. Touches no domain. Every admin is emailed.",
+        "operationId": "AddOrganizationAdmin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddOrganizationAdminRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddOrganizationAdminRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The address is invited.",
+            "content": {
+              "application/json": { }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No organization has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The address's account has accepted a role there already\n    (`type=https://onenexus.cloud/errors/already-exists`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "platform",
+          "caller": "operator",
+          "authorizationActions": [
+            "CAS::AddOrganizationAdmin"
+          ],
+          "sensitiveData": "personalData"
+        }
+      }
+    },
+    "/support-api/ClearOrganizationPin": {
+      "post": {
+        "tags": [
+          "SupportOrganization"
+        ],
+        "summary": "Clears an admin's pinned directory identity, when that person's directory account was replaced and no admin can.",
+        "description": "The admin's next trip through the directory pins again. Every admin is emailed.",
+        "operationId": "ClearOrganizationPin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearOrganizationPinRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearOrganizationPinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The pin is cleared.",
+            "content": {
+              "application/json": { }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The organization has no pinned role for this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "platform",
+          "caller": "operator",
+          "authorizationActions": [
+            "CAS::ClearOrganizationPin"
+          ]
+        }
+      }
+    },
+    "/support-api/RecoverOrganization": {
+      "post": {
+        "tags": [
+          "SupportOrganization"
+        ],
+        "summary": "Recovers an organization that was taken over, or whose directory is lost, in one step.",
+        "description": "Takes every role but the accepted ones in `keep`, ends the\norganization's open changes and every waiting role, and invites the\nadmin the company names: the one exception to keeping an accepted\nadmin. A retry with the same idempotency key changes nothing, even\nafter the new admin has accepted. Every admin, those it removes\nincluded, is emailed.",
+        "operationId": "RecoverOrganization",
+        "parameters": [
+          {
+            "name": "X-Nx1-Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoverOrganizationRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoverOrganizationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The organization is recovered.",
+            "content": {
+              "application/json": { }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No organization has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The idempotency key names another recovery (`already-exists`); or the named\n    admin keeps a role that is not an admin's, or the kept roles leave no place for the invitation\n    (`failed-precondition`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "platform",
+          "caller": "operator",
+          "authorizationActions": [
+            "CAS::RecoverOrganization"
+          ],
+          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key",
+          "sensitiveData": "personalData"
+        }
+      }
+    },
+    "/support-api/DisconnectOrganizationDirectory": {
+      "post": {
+        "tags": [
+          "SupportOrganization"
+        ],
+        "summary": "Disconnects an organization's directory, after recovery.",
+        "description": "Only once no tenant is under it and no domain is managed through it. Every admin's pin is cleared and every admin emailed.",
+        "operationId": "DisconnectOrganizationDirectory",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisconnectOrganizationDirectoryRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisconnectOrganizationDirectoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The directory is disconnected, or none was connected.",
+            "content": {
+              "application/json": { }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No organization has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A tenant is under it, a domain is managed through it, or another directory\n    is connected than the one named (`type=https://onenexus.cloud/errors/failed-precondition`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "platform",
+          "caller": "operator",
+          "authorizationActions": [
+            "CAS::DisconnectOrganizationDirectory"
+          ]
+        }
+      }
+    },
+    "/support-api/RemoveOrganization": {
+      "post": {
+        "tags": [
+          "SupportOrganization"
+        ],
+        "summary": "Removes an organization that holds no domain and has no tenant under it.",
+        "operationId": "RemoveOrganization",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveOrganizationRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveOrganizationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The organization is removed.",
+            "content": {
+              "application/json": { }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No organization has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A tenant is under it or it holds a domain\n    (`type=https://onenexus.cloud/errors/failed-precondition`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "platform",
+          "caller": "operator",
+          "authorizationActions": [
+            "CAS::RemoveOrganization"
+          ]
+        }
+      }
+    },
+    "/support-api/StopOrganizationDomain": {
+      "post": {
+        "tags": [
+          "SupportOrganization"
+        ],
+        "summary": "Stops managing one named domain, or removes it, when no admin can act.",
+        "description": "On the company's request, confirmed through a second channel, or when\nanother organization now proves the domain and its holder will not act.\nIts accounts lose their recorded directory identities and sign in with\nevery way in they have. The organization's admins are emailed.",
+        "operationId": "StopOrganizationDomain",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopOrganizationDomainRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopOrganizationDomainRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The domain is no longer managed, or removed.",
+            "content": {
+              "application/json": { }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No organization holds the domain.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "platform",
+          "caller": "operator",
+          "authorizationActions": [
+            "CAS::StopOrganizationDomain"
+          ]
+        }
+      }
+    },
+    "/support-api/MoveOrganizationDomain": {
+      "post": {
+        "tags": [
+          "SupportOrganization"
+        ],
+        "summary": "Moves a held domain that is not managed to the organization whose own value is now published.",
+        "description": "On that organization's request, confirmed through a second channel.\nCAS reads its request's value in DNS again. The old holder's pending\nchanges to the domain end, and the admins of both are emailed.",
+        "operationId": "MoveOrganizationDomain",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveOrganizationDomainRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveOrganizationDomainRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The domain is moved.",
+            "content": {
+              "application/json": { }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The organization has no live request for the domain.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Its value is not published, no other organization holds the domain, or the domain is managed\n    (`type=https://onenexus.cloud/errors/failed-precondition`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "DNS gave no clear answer; try again later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "platform",
+          "caller": "operator",
+          "authorizationActions": [
+            "CAS::MoveOrganizationDomain"
+          ]
+        }
+      }
+    },
+    "/support-api/ClearManagedIdentity": {
+      "post": {
+        "tags": [
+          "SupportOrganization"
+        ],
+        "summary": "Clears one account's wrongly recorded directory identity, and signs the account out everywhere.",
+        "description": "Only once whatever chose the identity is corrected: the company has\nfixed the address in its directory, or support has removed the tie\nthat chose it; otherwise the next sign-in records it again. The\nrecord's version moves on, so no home proof made under it counts.",
+        "operationId": "ClearManagedIdentity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearManagedIdentityRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearManagedIdentityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The identity is cleared, or none was recorded.",
+            "content": {
+              "application/json": { }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No account has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "platform",
+          "caller": "operator",
+          "authorizationActions": [
+            "CAS::ClearManagedIdentity"
+          ]
         }
       }
     },
@@ -1255,8 +2100,8 @@
         "tags": [
           "Tenant"
         ],
-        "summary": "Sets a tenant's sign-in rule back to \"any method\" and disconnects its directory.",
-        "description": "For a directory tenant no owner can pass. Every directory identity pinned\non its users is cleared, waiting ones included, and its owners' open\nchanges end, so none confirmed before the reset finishes after it. Every\nowner is emailed. This lowers the tenant's protection on request: the\nrunbook confirms the request through a second channel, and when a stolen\nmailbox made the switch, pairs it with SuspendTenantUser for the user who\nmade it and every owner added since.",
+        "summary": "Takes a tenant out of its organization, back to \"any method\".",
+        "description": "For a tenant under an organization no owner can pass. Every directory\nidentity pinned on its users is cleared, waiting ones included, its\nmembership version moves on, and its owners' open changes end, so none\nconfirmed before the reset finishes after it. It touches no domain: when\nthe owners cannot reach their accounts because a managed domain's\ndirectory is down, the runbook pairs it with StopOrganizationDomain.\nEvery owner of the tenant and every admin of the organization is\nemailed. This lowers the tenant's protection on the tenant's own\nrequest: the runbook confirms it through a second channel, never on the\norganization's word alone, and when a stolen mailbox moved the tenant,\npairs it with SuspendTenantUser for the user who moved it and every\nowner added since.",
         "operationId": "ResetTenantSignInPolicy",
         "parameters": [
           {
@@ -1296,7 +2141,7 @@
             }
           },
           "204": {
-            "description": "The rule is \"any method\" and no directory is connected.",
+            "description": "The tenant is under no organization and has no pins.",
             "content": {
               "application/json": { }
             }
@@ -1313,6 +2158,16 @@
           },
           "404": {
             "description": "No tenant has that id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant moved since the given membership version.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1748,6 +2603,28 @@
   },
   "components": {
     "schemas": {
+      "AddOrganizationAdminRequest": {
+        "required": [
+          "organizationId",
+          "email"
+        ],
+        "type": "object",
+        "properties": {
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "maxLength": 256,
+            "minLength": 0,
+            "type": "string",
+            "description": "The address the company names; it accepts by the emailed link.",
+            "format": "email"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /support-api/AddOrganizationAdmin`."
+      },
       "AddTenantUserRequest": {
         "required": [
           "tenantId",
@@ -2027,6 +2904,89 @@
         "additionalProperties": false,
         "description": "A Cedar string diagnostic value."
       },
+      "ClearManagedIdentityRequest": {
+        "required": [
+          "accountId"
+        ],
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "The account, as `DescribeAccount` returns it.",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /support-api/ClearManagedIdentity`."
+      },
+      "ClearOrganizationPinRequest": {
+        "required": [
+          "organizationId",
+          "accountId",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "accountId": {
+            "type": "string",
+            "description": "The admin whose pinned directory identity is cleared.",
+            "format": "uuid"
+          },
+          "version": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "The role's version as `ListOrganizations` showed it; a pin made since is kept.",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /support-api/ClearOrganizationPin`."
+      },
+      "CreateOrganizationRequest": {
+        "required": [
+          "name",
+          "adminEmail"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 0,
+            "type": "string",
+            "description": "The company's name, at most 200 characters."
+          },
+          "adminEmail": {
+            "maxLength": 256,
+            "minLength": 0,
+            "type": "string",
+            "description": "The address the company names as its first admin, who accepts by the emailed link.",
+            "format": "email"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /support-api/CreateOrganization`."
+      },
+      "CreateOrganizationResponse": {
+        "required": [
+          "organizationId"
+        ],
+        "type": "object",
+        "properties": {
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Response body for `POST /support-api/CreateOrganization`."
+      },
       "CreateTenantRequest": {
         "required": [
           "displayName",
@@ -2178,6 +3138,27 @@
         "additionalProperties": false,
         "description": "Wire shape for `DescribeTenant`. Identical to\nCreateTenantResponse; kept as a separate type for OpenAPI\nclarity (each operation documents its own response model)."
       },
+      "DisconnectOrganizationDirectoryRequest": {
+        "required": [
+          "organizationId",
+          "directoryId"
+        ],
+        "type": "object",
+        "properties": {
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "directoryId": {
+            "maxLength": 255,
+            "minLength": 0,
+            "type": "string",
+            "description": "The directory as `ListOrganizations` showed it; another connected since is kept."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /support-api/DisconnectOrganizationDirectory`."
+      },
       "EmptyS3Request": {
         "type": "object",
         "additionalProperties": false,
@@ -2244,6 +3225,64 @@
         "description": "Support authorization-evaluation response."
       },
       "JsonElement": { },
+      "ListOrganizationsRequest": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "maxLength": 256,
+            "minLength": 0,
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "A complete organization id finds that one; an address finds the\norganizations its account holds a role in; anything else finds names\nthat start with it, ignoring case. Omit it to page through all."
+          },
+          "after": {
+            "maxLength": 36,
+            "minLength": 0,
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Returns organizations with a larger id: the previous page's string? ListOrganizationsResponse.After."
+          },
+          "limit": {
+            "maximum": 50,
+            "minimum": 1,
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /support-api/ListOrganizations`."
+      },
+      "ListOrganizationsResponse": {
+        "required": [
+          "organizations"
+        ],
+        "type": "object",
+        "properties": {
+          "organizations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupportOrganization"
+            }
+          },
+          "after": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The cursor of the next page; `null` on the last."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Response body for `POST /support-api/ListOrganizations`."
+      },
       "ListS3AccountsResponse": {
         "required": [
           "items"
@@ -2434,6 +3473,35 @@
         "additionalProperties": false,
         "description": "Response body for `POST /support-api/ListTenantUsers`."
       },
+      "MoveOrganizationDomainRequest": {
+        "required": [
+          "domain",
+          "organizationId"
+        ],
+        "type": "object",
+        "properties": {
+          "domain": {
+            "maxLength": 253,
+            "minLength": 0,
+            "type": "string",
+            "description": "The held domain, such as `acme.com`."
+          },
+          "organizationId": {
+            "type": "string",
+            "description": "The organization whose own request's value is now published.",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /support-api/MoveOrganizationDomain`."
+      },
+      "OrganizationRoleKind": {
+        "enum": [
+          "DomainManager",
+          "Admin"
+        ],
+        "description": "A role in an organization. The role is the permission; no Cedar policy reaches it."
+      },
       "PlatformUserSummary": {
         "required": [
           "userId",
@@ -2540,6 +3608,54 @@
         "additionalProperties": false,
         "description": "Response for `ProvisionS3DefaultAccount`."
       },
+      "RecoverOrganizationRequest": {
+        "required": [
+          "organizationId",
+          "adminEmail"
+        ],
+        "type": "object",
+        "properties": {
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "adminEmail": {
+            "maxLength": 256,
+            "minLength": 0,
+            "type": "string",
+            "description": "The address the company names as its admin; it accepts by the emailed link.",
+            "format": "email"
+          },
+          "keepAccountIds": {
+            "maxItems": 64,
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The accounts whose accepted roles the company confirms; every other role goes. Omitted or `null` keeps none."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /support-api/RecoverOrganization`."
+      },
+      "RemoveOrganizationRequest": {
+        "required": [
+          "organizationId"
+        ],
+        "type": "object",
+        "properties": {
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /support-api/RemoveOrganization`."
+      },
       "RemoveTenantUserRequest": {
         "required": [
           "userId"
@@ -2603,14 +3719,24 @@
       },
       "ResetTenantSignInPolicyRequest": {
         "required": [
-          "tenantId"
+          "tenantId",
+          "membershipVersion"
         ],
         "type": "object",
         "properties": {
           "tenantId": {
             "type": "string",
-            "description": "The tenant whose rule goes back to \"any method\" and whose directory is disconnected.",
+            "description": "The tenant to take out of its organization, back to \"any method\".",
             "format": "uuid"
+          },
+          "membershipVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "The tenant's membership version as `DescribeTenant` showed it. The\nreset acts only while it is unchanged, so a retry after the tenant moved\nagain changes nothing.",
+            "format": "int32"
           }
         },
         "additionalProperties": false,
@@ -2814,6 +3940,134 @@
         "additionalProperties": false,
         "description": "Response body for `POST /support-api/SearchUsers`."
       },
+      "StopOrganizationDomainRequest": {
+        "required": [
+          "domain"
+        ],
+        "type": "object",
+        "properties": {
+          "domain": {
+            "maxLength": 253,
+            "minLength": 0,
+            "type": "string",
+            "description": "The held domain, such as `acme.com`."
+          },
+          "remove": {
+            "type": "boolean",
+            "description": "Also remove the domain from its organization."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /support-api/StopOrganizationDomain`."
+      },
+      "SupportOrganization": {
+        "required": [
+          "organizationId",
+          "name",
+          "createdAt",
+          "tenantCount",
+          "roles"
+        ],
+        "type": "object",
+        "properties": {
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "directoryProvider": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "`google` or `microsoft`; `null` with no directory connected."
+          },
+          "directoryId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The directory: Microsoft's `tid` or Google's `hd`. `DisconnectOrganizationDirectory` names it."
+          },
+          "directoryName": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The directory's name, such as `acme.com`."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tenantCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "How many tenants are under it.",
+            "format": "int32"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupportOrganizationRole"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "description": "One organization as support sees it."
+      },
+      "SupportOrganizationRole": {
+        "required": [
+          "accountId",
+          "email",
+          "displayName",
+          "role",
+          "accepted",
+          "pinned",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "role": {
+            "description": "`Admin` or `DomainManager`.",
+            "$ref": "#/components/schemas/OrganizationRoleKind"
+          },
+          "accepted": {
+            "type": "boolean",
+            "description": "Whether the address accepted it; until then it grants nothing."
+          },
+          "pinned": {
+            "type": "boolean",
+            "description": "Whether an admin's directory identity is pinned."
+          },
+          "version": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Moves on whenever the role, its acceptance or its pin changes. `ClearOrganizationPin` names it.",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false,
+        "description": "One role in an organization as support sees it."
+      },
       "SuspendTenantRequest": {
         "required": [
           "tenantId"
@@ -2889,7 +4143,8 @@
           "tenantId",
           "displayName",
           "status",
-          "createdAt"
+          "createdAt",
+          "membershipVersion"
         ],
         "type": "object",
         "properties": {
@@ -2910,6 +4165,30 @@
             "type": "string",
             "description": "UTC instant when the tenant row was created.",
             "format": "date-time"
+          },
+          "organizationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The organization the tenant is under, whose directory it requires; `null` for any method.",
+            "format": "uuid"
+          },
+          "organizationName": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "That organization's name."
+          },
+          "membershipVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Moves on with every move under an organization, leave and reset. Pass\nit to `ResetTenantSignInPolicy`, so a retried reset cannot undo a\nmove made after it.",
+            "format": "int32"
           }
         },
         "additionalProperties": false
@@ -3000,6 +4279,13 @@
             "type": "string",
             "description": "UTC instant when the user row was created.",
             "format": "date-time"
+          },
+          "managedDomain": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The managed domain whose directory decides whether the user's account\ngets in, such as `acme.com`; `null` when the account is not\nmanaged. It names the domain, never the organization that holds it."
           }
         },
         "additionalProperties": false,
@@ -3205,6 +4491,9 @@
     },
     {
       "name": "SupportAuthorization"
+    },
+    {
+      "name": "SupportOrganization"
     },
     {
       "name": "Tenant"

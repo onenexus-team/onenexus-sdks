@@ -2212,14 +2212,14 @@
         }
       }
     },
-    "/api/ConnectTenantDirectory": {
+    "/api/LeaveOrganization": {
       "post": {
         "tags": [
           "ChangeConfirmation"
         ],
-        "summary": "Asks to connect a Google or Microsoft directory to the caller's tenant, to require it, or to replace it.",
-        "description": "The caller must be an active owner of an active tenant whose rule is\n\"any method\". `Connect` and `ConnectAndRequire` need a tenant\nwith no directory, `Replace` one with a directory, which it\nreplaces and whose pins it clears, and `Require` the connected\ndirectory's provider. The change is confirmed on CAS's page at\n`continueAt`, with the caller's passkey or an emailed code, then a\nsign-in at the provider with its account picker: a company account,\nnever a personal one, and for `Require` the identity pinned on the\ncaller in the connected directory. That sign-in names the directory and\npins the caller's identity. Every owner is emailed.",
-        "operationId": "ConnectTenantDirectory",
+        "summary": "Asks to take the caller's tenant out of its organization, back to \"any method\".",
+        "description": "Only from a tenant under `organizationId`, the organization the\nowner saw it under. Leaving clears every directory link in the tenant,\nand anyone who can sign in to its users then opens it, for as long as it\nstays out and the hour its access tokens keep working. Confirmed at\n`continueAt` through the organization's directory, as the identity\npinned on the caller. Every owner of the tenant and every admin of the\norganization is emailed. An organization's admins cannot take a tenant\nout; only its owners can.",
+        "operationId": "LeaveOrganization",
         "parameters": [
           {
             "name": "X-Nx1-Idempotency-Key",
@@ -2235,12 +2235,12 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ConnectTenantDirectoryRequest"
+                "$ref": "#/components/schemas/LeaveOrganizationRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/ConnectTenantDirectoryRequest"
+                "$ref": "#/components/schemas/LeaveOrganizationRequest"
               }
             }
           },
@@ -2258,7 +2258,7 @@
             }
           },
           "400": {
-            "description": "The provider is not one CAS signs in with here.",
+            "description": "Bad Request",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2288,127 +2288,7 @@
             }
           },
           "409": {
-            "description": "The tenant's rule or directory does not allow this intent now.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "The caller has ten changes waiting already.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Service Unavailable",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "Bearer": [ ]
-          }
-        ],
-        "x-onenexus": {
-          "effect": "write",
-          "tenantScope": "callerTenant",
-          "caller": "human",
-          "authorizationActions": [ ],
-          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key"
-        }
-      }
-    },
-    "/api/SetSignInRule": {
-      "post": {
-        "tags": [
-          "ChangeConfirmation"
-        ],
-        "summary": "Asks to set the caller's tenant back to \"any method\".",
-        "description": "Only `Any`, and only from a tenant whose rule is its directory; the\ndirectory stays connected and its pins stay. Anyone who can sign in to\nthe tenant's users then opens it, for as long as the rule lasts and the\nhour its access tokens keep working. Confirmed at `continueAt`\nthrough the directory, as the identity pinned on the caller. Every owner\nis emailed.",
-        "operationId": "SetSignInRule",
-        "parameters": [
-          {
-            "name": "X-Nx1-Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetSignInRuleRequest"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetSignInRuleRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The change, waiting for confirmation at `continueAt`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChangeConfirmationResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "A rule other than `Any`.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not an active owner of an active tenant, or not a person.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The tenant's rule is \"any method\" already.",
+            "description": "The tenant is not under that organization.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5105,26 +4985,6 @@
         "additionalProperties": false,
         "description": "Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code."
       },
-      "ConnectTenantDirectoryRequest": {
-        "required": [
-          "provider",
-          "intent"
-        ],
-        "type": "object",
-        "properties": {
-          "provider": {
-            "maxLength": 20,
-            "minLength": 0,
-            "type": "string",
-            "description": "`google` or `microsoft`. For DirectoryIntent.Require, the connected directory's."
-          },
-          "intent": {
-            "$ref": "#/components/schemas/DirectoryIntent"
-          }
-        },
-        "additionalProperties": false,
-        "description": "Request body for `POST /api/ConnectTenantDirectory`."
-      },
       "CreateAuthorizationRoleRequest": {
         "required": [
           "name"
@@ -5346,15 +5206,6 @@
         "additionalProperties": false,
         "description": "Request body for `POST /api/DetachPolicyFromRole`."
       },
-      "DirectoryIntent": {
-        "enum": [
-          "Connect",
-          "ConnectAndRequire",
-          "Require",
-          "Replace"
-        ],
-        "description": "How `ConnectTenantDirectory` connects the directory."
-      },
       "DirectoryLink": {
         "required": [
           "userId",
@@ -5507,6 +5358,20 @@
       "JsonElement": {
         "type": "object"
       },
+      "LeaveOrganizationRequest": {
+        "required": [
+          "organizationId"
+        ],
+        "type": "object",
+        "properties": {
+          "organizationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/LeaveOrganization`: the organization the\nowner saw the tenant under, so the change acts only on that one."
+      },
       "ListAuthorizationRolesRequest": {
         "type": "object",
         "properties": {
@@ -5579,24 +5444,25 @@
       },
       "ListDirectoryLinksResponse": {
         "required": [
-          "signInRule",
+          "ownersManagedElsewhere",
           "items"
         ],
         "type": "object",
         "properties": {
-          "signInRule": {
-            "$ref": "#/components/schemas/SignInPolicy"
-          },
-          "directory": {
+          "organization": {
             "oneOf": [
               {
                 "type": "null"
               },
               {
-                "description": "The connected directory; `null` when none is.",
-                "$ref": "#/components/schemas/TenantDirectory"
+                "description": "The organization the tenant is under, whose directory it requires;\n`null` for a tenant under none, which accepts any method.",
+                "$ref": "#/components/schemas/TenantOrganization"
               }
             ]
+          },
+          "ownersManagedElsewhere": {
+            "type": "boolean",
+            "description": "Whether every active owner of the tenant is managed through a domain\nheld by an organization other than the tenant's own, or, for a tenant\nunder none, managed at all: if those directories stop letting them in,\nno owner can act."
           },
           "items": {
             "type": "array",
@@ -6418,27 +6284,6 @@
         "additionalProperties": false,
         "description": "A public key registered on a service client."
       },
-      "SetSignInRuleRequest": {
-        "required": [
-          "rule"
-        ],
-        "type": "object",
-        "properties": {
-          "rule": {
-            "description": "Only `Any`: a directory is required through\n`ConnectTenantDirectory`, whose sign-in proves the owner can pass it.",
-            "$ref": "#/components/schemas/SignInPolicy"
-          }
-        },
-        "additionalProperties": false,
-        "description": "Request body for `POST /api/SetSignInRule`."
-      },
-      "SignInPolicy": {
-        "enum": [
-          "Any",
-          "Directory"
-        ],
-        "description": "The tenant's sign-in rule (federated-sign-in.md, \"The company's rule is enforced at the tenant's door\")."
-      },
       "SuspendUserRequest": {
         "required": [
           "userId"
@@ -6498,7 +6343,30 @@
           }
         },
         "additionalProperties": false,
-        "description": "A tenant's connected directory."
+        "description": "An organization's connected directory."
+      },
+      "TenantOrganization": {
+        "required": [
+          "id",
+          "name",
+          "directory"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "directory": {
+            "description": "The organization's directory, which the tenant's door requires.",
+            "$ref": "#/components/schemas/TenantDirectory"
+          }
+        },
+        "additionalProperties": false,
+        "description": "The organization a tenant is under."
       },
       "TenantOwnerChangeRequest": {
         "required": [
@@ -6561,6 +6429,13 @@
             "type": "string",
             "description": "UTC instant when the user row was created.",
             "format": "date-time"
+          },
+          "managedDomain": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The managed domain whose directory decides whether the user's account\ngets in, such as `acme.com`; `null` when the account is not\nmanaged. It names the domain, never the organization that holds it."
           }
         },
         "additionalProperties": false,

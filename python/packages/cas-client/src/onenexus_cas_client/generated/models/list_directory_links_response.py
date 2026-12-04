@@ -8,8 +8,7 @@ from typing import Any, Optional, TYPE_CHECKING, Union
 
 if TYPE_CHECKING:
     from .directory_link import DirectoryLink
-    from .sign_in_policy import SignInPolicy
-    from .tenant_directory import TenantDirectory
+    from .tenant_organization import TenantOrganization
 
 @dataclass(kw_only=True)
 class ListDirectoryLinksResponse(Parsable):
@@ -20,12 +19,12 @@ class ListDirectoryLinksResponse(Parsable):
     after: Optional[str] = None
     # The before property
     before: Optional[str] = None
-    # The directory property
-    directory: Optional[TenantDirectory] = None
     # The tenant's live users with their directory identities, ordered by user id.
     items: list[DirectoryLink]
-    # The tenant's sign-in rule (federated-sign-in.md, "The company's rule is enforced at the tenant's door").
-    sign_in_rule: SignInPolicy
+    # The organization property
+    organization: Optional[TenantOrganization] = None
+    # Whether every active owner of the tenant is managed through a domainheld by an organization other than the tenant's own, or, for a tenantunder none, managed at all: if those directories stop letting them in,no owner can act.
+    owners_managed_elsewhere: bool
     
     @staticmethod
     def create_from_discriminator_value(parse_node: ParseNode) -> ListDirectoryLinksResponse:
@@ -50,19 +49,17 @@ class ListDirectoryLinksResponse(Parsable):
         Returns: dict[str, Callable[[ParseNode], None]]
         """
         from .directory_link import DirectoryLink
-        from .sign_in_policy import SignInPolicy
-        from .tenant_directory import TenantDirectory
+        from .tenant_organization import TenantOrganization
 
         from .directory_link import DirectoryLink
-        from .sign_in_policy import SignInPolicy
-        from .tenant_directory import TenantDirectory
+        from .tenant_organization import TenantOrganization
 
         fields: dict[str, Callable[[Any], None]] = {
             "after": lambda n : setattr(self, 'after', n.get_str_value()),
             "before": lambda n : setattr(self, 'before', n.get_str_value()),
-            "directory": lambda n : setattr(self, 'directory', n.get_object_value(TenantDirectory)),
             "items": lambda n : setattr(self, 'items', n.get_collection_of_object_values(DirectoryLink)),
-            "signInRule": lambda n : setattr(self, 'sign_in_rule', n.get_enum_value(SignInPolicy)),
+            "organization": lambda n : setattr(self, 'organization', n.get_object_value(TenantOrganization)),
+            "ownersManagedElsewhere": lambda n : setattr(self, 'owners_managed_elsewhere', n.get_bool_value()),
         }
         return fields
     
@@ -76,8 +73,8 @@ class ListDirectoryLinksResponse(Parsable):
             raise TypeError("writer cannot be null.")
         writer.write_str_value("after", self.after)
         writer.write_str_value("before", self.before)
-        writer.write_object_value("directory", self.directory)
         writer.write_collection_of_object_values("items", self.items)
-        writer.write_enum_value("signInRule", self.sign_in_rule)
+        writer.write_object_value("organization", self.organization)
+        writer.write_bool_value("ownersManagedElsewhere", self.owners_managed_elsewhere)
     
 
