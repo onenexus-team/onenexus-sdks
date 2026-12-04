@@ -19,11 +19,15 @@ internal static class ServiceTransport
     private static readonly SearchValues<char> IdempotencyKeyChars =
         SearchValues.Create("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-.");
 
-    internal static HttpClientRequestAdapter CreateAdapter(OneNexusSdk sdk, Uri baseUrl, IAccessTokenCredential? credentials)
+    internal static HttpClientRequestAdapter CreateAdapter(
+        OneNexusSdk sdk,
+        Uri baseUrl,
+        IAccessTokenCredential? credentials,
+        bool allowInsecureHttp = false)
     {
         ArgumentNullException.ThrowIfNull(sdk);
         sdk.ThrowIfDisposed();
-        OidcClient.ValidateServiceEndpoint(baseUrl);
+        OidcClient.ValidateServiceEndpoint(baseUrl, nameof(baseUrl), allowInsecureHttp);
 
         // Pure managed pipeline delegating all network I/O to sdk's shared HttpClient; holds no sockets or unmanaged handles.
         var handler = new Handler(sdk, credentials);

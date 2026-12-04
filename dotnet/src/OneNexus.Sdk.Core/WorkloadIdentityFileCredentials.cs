@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace OneNexus.Sdk.Core;
@@ -11,6 +12,7 @@ public sealed class WorkloadIdentityFileCredentials : CachedCredentials
     /// <summary>Default location of the projected OneNexus workload token.</summary>
     public const string DefaultTokenPath = "/var/run/secrets/onenexus/token";
 
+    private readonly OneNexusSdk _sdk;
     private readonly OidcClient _oidc;
     private readonly string _tokenPath;
 
@@ -19,23 +21,33 @@ public sealed class WorkloadIdentityFileCredentials : CachedCredentials
     {
         ArgumentNullException.ThrowIfNull(sdk);
         ArgumentException.ThrowIfNullOrWhiteSpace(tokenPath);
+        _sdk = sdk;
         _oidc = new OidcClient(sdk, options ?? new OidcOptions());
         _tokenPath = tokenPath;
     }
 
     private protected override async Task<TokenGrant> RefreshAsync(ClientContext context)
     {
-        var subject = (await File.ReadAllTextAsync(_tokenPath).ConfigureAwait(false)).Trim();
-        if (subject.Length == 0)
+        using OneNexusSdk.TimeoutScope? timeout = _sdk.CreateTimeoutScope(CancellationToken.None);
+        CancellationToken cancellationToken = timeout?.Token ?? CancellationToken.None;
+        try
         {
-            throw new InvalidDataException("The workload identity token file is empty.");
-        }
+            var subject = (await File.ReadAllTextAsync(_tokenPath, cancellationToken).ConfigureAwait(false)).Trim();
+            if (subject.Length == 0)
+            {
+                throw new InvalidDataException("The workload identity token file is empty.");
+            }
 
-        return await _oidc.ExchangeAsync(new Dictionary<string, string>
+            return await _oidc.ExchangeCoreAsync(new Dictionary<string, string>
+            {
+                ["grant_type"] = WorkloadIdentityCredentials.GrantType,
+                ["subject_token_type"] = WorkloadIdentityCredentials.SubjectTokenType,
+                ["subject_token"] = subject,
+            }, context, prior: null, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (timeout?.IsTimedOut == true)
         {
-            ["grant_type"] = "urn:onenexus:params:oauth:grant-type:workload-identity",
-            ["subject_token_type"] = "urn:ietf:params:oauth:token-type:jwt",
-            ["subject_token"] = subject,
-        }, context).ConfigureAwait(false);
+            throw _sdk.CreateTimeoutException(ex);
+        }
     }
 }

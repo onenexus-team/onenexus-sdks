@@ -45,6 +45,8 @@ export interface ServiceDescriptor {
     readonly fallbackName?: string;
     /** Endpoint used when the catalog has neither name. */
     readonly defaultEndpoint?: string;
+    /** Allow non-loopback `http://` endpoints (for trusted in-cluster internal services). */
+    readonly allowInsecureHttp?: boolean;
 }
 
 /** Extra per-operation Kiota configuration passed by service client facades. */
@@ -100,6 +102,7 @@ export abstract class ClientBase {
             explicit: options.baseUrl,
             fallbackServiceName: service.fallbackName,
             defaultEndpoint: service.defaultEndpoint,
+            allowInsecureHttp: service.allowInsecureHttp,
         });
         this.credentials = options.credentials;
         this.context = sdk.context;

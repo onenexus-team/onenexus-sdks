@@ -26,10 +26,17 @@ public sealed class ServiceCatalog
     public static ServiceCatalog Create() => Empty;
 
     /// <summary>Returns a new catalog with the given service mapped to <paramref name="endpoint"/>.</summary>
-    public ServiceCatalog With(string serviceName, Uri endpoint)
+    public ServiceCatalog With(string serviceName, Uri endpoint) =>
+        With(serviceName, endpoint, allowInsecureHttp: false);
+
+    /// <summary>
+    /// Returns a new catalog with the given service mapped to <paramref name="endpoint"/>.
+    /// Set <paramref name="allowInsecureHttp"/> to <see langword="true"/> only for trusted in-cluster HTTP endpoints.
+    /// </summary>
+    public ServiceCatalog With(string serviceName, Uri endpoint, bool allowInsecureHttp)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
-        Uri validated = OidcClient.ValidateServiceEndpoint(endpoint, nameof(endpoint));
+        Uri validated = OidcClient.ValidateServiceEndpoint(endpoint, nameof(endpoint), allowInsecureHttp);
         var copy = new Dictionary<string, Uri>(_endpoints, StringComparer.OrdinalIgnoreCase)
         {
             [serviceName] = validated,

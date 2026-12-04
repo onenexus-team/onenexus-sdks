@@ -3,13 +3,17 @@ from __future__ import annotations
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
+
 from helpers import MockOidc
 from onenexus_sdk_core import (
     WORKLOAD_IDENTITY_GRANT_TYPE,
     WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE,
+    AuthenticationError,
     ClientContext,
     Credentials,
     SystemClock,
+    WorkloadIdentityCredentials,
     WorkloadIdentityFileCredentials,
 )
 
@@ -129,3 +133,66 @@ async def test_rereads_token_file_on_each_mint(tmp_path: Path) -> None:
     assert second.access_token == "wif-at-second"
     assert mock.token_requests[0]["subject_token"] == "rotated-token-1"
     assert mock.token_requests[1]["subject_token"] == "rotated-token-2"
+
+
+async def test_pluggable_async_subject_token_provider_rotates() -> None:
+    mock = MockOidc()
+    mock.queue_token(access_token="svid-cas-1", expires_in=3600)
+    mock.queue_token(access_token="svid-cas-2", expires_in=3600)
+    counter = 0
+
+    async def fetch_svid() -> str:
+        nonlocal counter
+        counter += 1
+        return f"  svid-{counter}\n"
+
+    creds = WorkloadIdentityCredentials(
+        issuer=mock.issuer,
+        subject_token_provider=fetch_svid,
+        audience="internal-api",
+        scopes=("read",),
+        transport=mock.transport(),
+    )
+    context = _context()
+
+    first = await creds.resolve(context)
+    assert first.access_token == "svid-cas-1"
+
+    context.clock.observe_server_time(context.clock.server_now() + timedelta(hours=2))
+    second = await creds.resolve(context)
+    assert second.access_token == "svid-cas-2"
+    assert mock.token_requests[0]["subject_token"] == "svid-1"
+    assert mock.token_requests[1]["subject_token"] == "svid-2"
+    assert mock.token_requests[0]["audience"] == "internal-api"
+    assert mock.token_requests[0]["scope"] == "read"
+
+
+def test_pluggable_sync_provider_and_error_cases() -> None:
+    mock = MockOidc()
+    mock.queue_token(access_token="sync-svid-at", expires_in=3600)
+    creds = WorkloadIdentityCredentials(
+        issuer=mock.issuer,
+        subject_token_provider=lambda: "sync-svid",
+        sync_transport=mock.transport(),
+    )
+    assert creds.resolve_sync(_context()).access_token == "sync-svid-at"
+    assert mock.token_requests[0]["subject_token"] == "sync-svid"
+
+    empty_creds = WorkloadIdentityCredentials(
+        issuer=mock.issuer,
+        subject_token_provider=lambda: "   ",
+        sync_transport=mock.transport(),
+    )
+    with pytest.raises(AuthenticationError, match="empty"):
+        empty_creds.resolve_sync(_context())
+
+    async def async_provider() -> str:
+        return "async-only"
+
+    async_creds = WorkloadIdentityCredentials(
+        issuer=mock.issuer,
+        subject_token_provider=async_provider,
+        sync_transport=mock.transport(),
+    )
+    with pytest.raises(TypeError, match="synchronous"):
+        async_creds.resolve_sync(_context())

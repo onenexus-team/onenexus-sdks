@@ -10,6 +10,7 @@ Guidance for AI coding agents working in the standalone OneNexus SDK repository.
 - `specs/` contains committed OpenAPI specifications used for code generation.
 - `python/` is a `uv` workspace for Python SDK packages.
 - `ts/` is a `pnpm` workspace for TypeScript SDK packages.
+- `go/packages/sdkcore/` is the stdlib-only Go Layer 1 SDK core module (`SDK`, `ServiceCatalog`, endpoint validation, `TokenCache`, `TokenGrantCredentials`, `PrivateKeyJwtCredentials`, `WorkloadIdentityCredentials`, `WorkloadIdentityFileCredentials`). Run `bash scripts/check-go-sdkcore.sh`.
 - `go/packages/observability/` is the opt-in Go `slog` and trace-context module. Run `bash scripts/check-go-observability.sh`.
 - `dotnet/OneNexus.Sdk.slnx` groups the .NET CAS, CAS Support and MLOps clients and their shared credentials under `src/`, with corresponding projects under `tests/`. Run `bash scripts/check-dotnet-clients.sh`.
 - `dotnet/packages/observability/` contains the self-contained `ILogger` package, source, unit tests and local integration probes; run `bash scripts/check-dotnet-observability.sh`.
@@ -53,7 +54,7 @@ bash scripts/build-sdk-artifacts.sh go
 ```
 
 Use fresh artifact output directories for a full build. Run language checks independently while iterating.
-SDK release tag `vX.Y.Z` on `main` triggers the unified `sdk-release.yml` workflow (`workflow_dispatch` runs a dry-run build without publishing) and assigns `X.Y.Z` to every SDK package (including `nexusai` and all four logging packages). Go also needs the automatically created `go/packages/observability/vX.Y.Z` module tag at the same commit. There is no separate logging-contract or `nexusai` release workflow.
+SDK release tag `vX.Y.Z` on `main` triggers the unified `sdk-release.yml` workflow (`workflow_dispatch` runs a dry-run build without publishing) and assigns `X.Y.Z` to every SDK package (including `nexusai`, Go `sdkcore`, and all four logging packages). Go also needs the automatically created `go/packages/observability/vX.Y.Z` and `go/packages/sdkcore/vX.Y.Z` module tags at the same commit. There is no separate logging-contract or `nexusai` release workflow.
 Never delete or replace already published packages/tags. Publishing still requires explicit user authorization.
 Applications consume installed packages, never repository source overrides. Test source and installed artifacts before publication. Shared scenarios must call actual logging/context APIs; passing these checks does not prove live service adoption.
 Keep package probes under the language's test/integration directory. SDK checks run locally without service credentials or clusters; live end-to-end raw_tests belong in consuming service repositories.

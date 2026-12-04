@@ -52,12 +52,14 @@ def validate_endpoint(
     *,
     allow_query: bool = True,
     strip_trailing_slash: bool = True,
+    allow_insecure_http: bool = False,
 ) -> str:
     """Validate and canonicalize an SDK endpoint URL.
 
     Accepts ``https://`` URLs and loopback ``http://`` URLs (``localhost``,
-    ``127.0.0.1``, ``::1``). Rejects embedded credentials, fragments, and
-    (when ``allow_query=False``) query strings.
+    ``127.0.0.1``, ``::1``). Set ``allow_insecure_http=True`` only for trusted
+    in-cluster HTTP endpoints. Always rejects embedded credentials, fragments,
+    and (when ``allow_query=False``) query strings.
     """
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} must be a non-empty URL.")
@@ -72,7 +74,7 @@ def validate_endpoint(
     host = (parsed.hostname or "").lower()
     if scheme not in {"https", "http"} or not host:
         raise ValueError(f"{name} must be an absolute https:// URL (or loopback http://).")
-    if scheme == "http" and host not in _LOOPBACK_HOSTS:
+    if scheme == "http" and not allow_insecure_http and host not in _LOOPBACK_HOSTS:
         raise ValueError(f"{name} must use https:// unless targeting a loopback host.")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError(f"{name} must not contain userinfo credentials.")

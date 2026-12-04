@@ -5,11 +5,13 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { AuthenticationError } from '../../src/credentials/credentials.js';
+import { WorkloadIdentityCredentials } from '../../src/credentials/workload-identity.js';
 import {
     WORKLOAD_IDENTITY_GRANT_TYPE,
     WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE,
     WorkloadIdentityFileCredentials,
 } from '../../src/node/workload-identity-file.js';
+import { OneNexusSdk } from '../../src/sdk.js';
 import { advanceServerClock, testContext } from '../helpers/context.js';
 import { createMockOidcServer } from '../helpers/oidc-mock.js';
 
@@ -186,5 +188,43 @@ describe('WorkloadIdentityFileCredentials', () => {
         });
 
         await expect(credentials.resolve(context)).rejects.toBeInstanceOf(AuthenticationError);
+    });
+});
+
+describe('WorkloadIdentityCredentials', () => {
+    it('invokes a pluggable subjectTokenProvider on every refresh via OneNexusSdk', async () => {
+        mock.queueTokenResponse({ access_token: 'svid-cas-1', expires_in: 3600 });
+        mock.queueTokenResponse({ access_token: 'svid-cas-2', expires_in: 3600 });
+
+        let count = 0;
+        const context = testContext();
+        const sdk = new OneNexusSdk({ context });
+        const credentials = sdk.createWorkloadIdentityCredentials({
+            issuer: mock.issuer,
+            audience: 'internal-api',
+            scopes: ['read'],
+            subjectTokenProvider: () => Promise.resolve(`  svid-${++count}\n`),
+        });
+
+        expect(credentials).toBeInstanceOf(WorkloadIdentityCredentials);
+        const first = await credentials.resolve(context);
+        expect(first.accessToken).toBe('svid-cas-1');
+
+        advanceServerClock(context, 3_700_000);
+        const second = await credentials.resolve(context);
+        expect(second.accessToken).toBe('svid-cas-2');
+        expect(mock.tokenRequests[0]!.form['subject_token']).toBe('svid-1');
+        expect(mock.tokenRequests[1]!.form['subject_token']).toBe('svid-2');
+        expect(mock.tokenRequests[0]!.form['audience']).toBe('internal-api');
+        expect(mock.tokenRequests[0]!.form['scope']).toBe('read');
+    });
+
+    it('rejects empty tokens returned by subjectTokenProvider', async () => {
+        const context = testContext();
+        const credentials = new WorkloadIdentityCredentials({
+            issuer: mock.issuer,
+            subjectTokenProvider: () => '   ',
+        });
+        await expect(credentials.resolve(context)).rejects.toThrow(/empty/i);
     });
 });

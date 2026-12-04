@@ -43,8 +43,14 @@ class ClientBase:
         retry: RetryConfig | None = None,
         timeout: float | None = DEFAULT_TIMEOUT,
         http: httpx.AsyncClient | None = None,
+        allow_insecure_http: bool = False,
     ) -> None:
-        self._base_url = validate_endpoint(base_url, "base_url", allow_query=False)
+        self._base_url = validate_endpoint(
+            base_url,
+            "base_url",
+            allow_query=False,
+            allow_insecure_http=allow_insecure_http,
+        )
         self._credentials = credentials
         if context is not None:
             ctx = context

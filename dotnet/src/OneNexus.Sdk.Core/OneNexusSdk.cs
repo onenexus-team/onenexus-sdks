@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.Kiota.Abstractions;
 
 namespace OneNexus.Sdk.Core;
 
@@ -76,8 +77,61 @@ public sealed class OneNexusSdk : IDisposable
     public Uri ResolveEndpoint(string serviceName, Uri? overrideEndpoint = null, Uri? defaultEndpoint = null, string? fallbackServiceName = null)
     {
         ThrowIfDisposed();
-        return ResolveServiceEndpoint(serviceName, overrideEndpoint, defaultEndpoint, fallbackServiceName, nameof(overrideEndpoint));
+        return ResolveServiceEndpoint(serviceName, overrideEndpoint, defaultEndpoint, fallbackServiceName, allowInsecureHttp: false, nameof(overrideEndpoint));
     }
+
+    /// <summary>
+    /// Resolves a service endpoint from an explicit override, the configured catalog, or a default URI.
+    /// Set <paramref name="allowInsecureHttp"/> to <see langword="true"/> only for trusted in-cluster HTTP endpoints.
+    /// </summary>
+    public Uri ResolveEndpoint(
+        string serviceName,
+        bool allowInsecureHttp,
+        Uri? overrideEndpoint = null,
+        Uri? defaultEndpoint = null,
+        string? fallbackServiceName = null)
+    {
+        ThrowIfDisposed();
+        return ResolveServiceEndpoint(serviceName, overrideEndpoint, defaultEndpoint, fallbackServiceName, allowInsecureHttp, nameof(overrideEndpoint));
+    }
+
+    /// <summary>
+    /// Sends an HTTP request through this SDK instance's shared <see cref="HttpClient"/>.
+    /// </summary>
+    /// <remarks>
+    /// Use this seam for custom or internal service clients that do not use Kiota while still sharing the SDK's
+    /// connection pool, handler defaults, and disposal lifetime.
+    /// </remarks>
+    public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ThrowIfDisposed();
+        return _http.SendAsync(request, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sends an HTTP request through this SDK instance's shared <see cref="HttpClient"/> with an explicit completion option
+    /// (for example, <see cref="HttpCompletionOption.ResponseHeadersRead"/> for streaming responses).
+    /// </summary>
+    public Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        HttpCompletionOption completionOption,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ThrowIfDisposed();
+        return _http.SendAsync(request, completionOption, cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates a Kiota <see cref="IRequestAdapter"/> wired to this SDK instance's shared HTTP transport, retry policy,
+    /// timeout budget, server clock observation, bearer authentication, and Problem Details error handling.
+    /// </summary>
+    public IRequestAdapter CreateRequestAdapter(
+        Uri baseUrl,
+        IAccessTokenCredential? credentials = null,
+        bool allowInsecureHttp = false) =>
+        ServiceTransport.CreateAdapter(this, baseUrl, credentials, allowInsecureHttp);
 
     /// <summary>Wraps a static access token obtained outside the SDK.</summary>
     public TokenGrantCredentials CreateTokenGrantCredentials(AccessToken accessToken)
@@ -100,6 +154,12 @@ public sealed class OneNexusSdk : IDisposable
         string tokenPath = WorkloadIdentityFileCredentials.DefaultTokenPath) =>
         new WorkloadIdentityFileCredentials(this, options, tokenPath);
 
+    /// <summary>Creates workload identity credentials backed by a caller-supplied subject-token provider and this SDK instance's HTTP transport.</summary>
+    public WorkloadIdentityCredentials CreateWorkloadIdentityCredentials(
+        Func<CancellationToken, Task<string>> subjectTokenProvider,
+        OidcOptions? options = null) =>
+        new WorkloadIdentityCredentials(this, subjectTokenProvider, options);
+
     /// <summary>Disposes the SDK-owned HTTP transport. An injected <see cref="HttpClient"/> remains caller-owned.</summary>
     public void Dispose()
     {
@@ -110,12 +170,6 @@ public sealed class OneNexusSdk : IDisposable
     }
 
     internal void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-
-    internal Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-    {
-        ThrowIfDisposed();
-        return _http.SendAsync(request, cancellationToken);
-    }
 
     internal TimeoutScope? CreateTimeoutScope(CancellationToken cancellationToken) =>
         Timeout == System.Threading.Timeout.InfiniteTimeSpan
@@ -138,13 +192,14 @@ public sealed class OneNexusSdk : IDisposable
         Uri? baseUrl,
         Uri? defaultEndpoint,
         string? fallbackServiceName = null,
+        bool allowInsecureHttp = false,
         [CallerArgumentExpression(nameof(baseUrl))] string? paramName = null)
     {
         ThrowIfDisposed();
         ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
         if (baseUrl is not null)
         {
-            return OidcClient.ValidateServiceEndpoint(baseUrl, paramName);
+            return OidcClient.ValidateServiceEndpoint(baseUrl, paramName, allowInsecureHttp);
         }
         if (Endpoints.TryGetEndpoint(serviceName, out Uri? configured))
         {
@@ -156,7 +211,7 @@ public sealed class OneNexusSdk : IDisposable
         }
         if (defaultEndpoint is not null)
         {
-            return OidcClient.ValidateServiceEndpoint(defaultEndpoint, nameof(defaultEndpoint));
+            return OidcClient.ValidateServiceEndpoint(defaultEndpoint, nameof(defaultEndpoint), allowInsecureHttp);
         }
 
         throw new InvalidOperationException($"No endpoint is configured for service '{serviceName}'.");

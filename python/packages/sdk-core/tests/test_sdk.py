@@ -17,6 +17,8 @@ from onenexus_sdk_core import (
     RetryConfig,
     ServiceCatalog,
     SystemClock,
+    WorkloadIdentityCredentials,
+    WorkloadIdentityFileCredentials,
     validate_endpoint,
 )
 
@@ -48,6 +50,70 @@ def test_validate_endpoint_accepts_https_and_loopback_http() -> None:
 def test_validate_endpoint_rejects_unsafe_urls(bad_url: str) -> None:
     with pytest.raises(ValueError):
         validate_endpoint(bad_url, allow_query=False)
+
+
+def test_allow_insecure_http_opt_in_for_in_cluster_endpoints() -> None:
+    internal_http = "http://utility-service.platform.svc.cluster.local:8080/"
+    with pytest.raises(ValueError):
+        validate_endpoint(internal_http, allow_query=False)
+    assert (
+        validate_endpoint(internal_http, allow_query=False, allow_insecure_http=True)
+        == "http://utility-service.platform.svc.cluster.local:8080"
+    )
+
+    # Non-HTTP schemes, userinfo, query, and fragments stay rejected even with allow_insecure_http.
+    for bad in (
+        "ftp://utility.internal",
+        "http://user:pass@utility.internal",
+        "http://utility.internal?q=1",
+        "http://utility.internal#frag",
+    ):
+        with pytest.raises(ValueError):
+            validate_endpoint(bad, allow_query=False, allow_insecure_http=True)
+
+    catalog = ServiceCatalog.empty().with_endpoint(
+        "utility", internal_http, allow_insecure_http=True
+    )
+    assert catalog.get("utility") == "http://utility-service.platform.svc.cluster.local:8080"
+
+    sdk = OneNexusSdk(
+        endpoints={"utility": internal_http},
+        allow_insecure_http=True,
+    )
+    assert sdk.resolve_endpoint("utility") == "http://utility-service.platform.svc.cluster.local:8080"
+    with pytest.raises(ValueError):
+        sdk.resolve_endpoint("other", endpoint=internal_http)
+    assert (
+        sdk.resolve_endpoint("other", endpoint=internal_http, allow_insecure_http=True)
+        == "http://utility-service.platform.svc.cluster.local:8080"
+    )
+    assert (
+        sdk.resolve_endpoint("other", default_endpoint=internal_http, allow_insecure_http=True)
+        == "http://utility-service.platform.svc.cluster.local:8080"
+    )
+
+
+async def test_client_base_supports_allow_insecure_http_opt_in() -> None:
+    internal_http = "http://utility-service.platform.svc.cluster.local"
+    creds = OneNexusSdk().create_token_grant_credentials(
+        token=AccessToken("tok", datetime(2030, 1, 1, tzinfo=UTC))
+    )
+    with pytest.raises(ValueError):
+        ClientBase(base_url=internal_http, credentials=creds)
+
+    async with OneNexusSdk(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={"url": str(request.url)})
+        )
+    ) as sdk:
+        async with ClientBase(
+            base_url=internal_http,
+            credentials=creds,
+            sdk=sdk,
+            allow_insecure_http=True,
+        ) as cli:
+            response = await cli.request("GET", "/v1/healthz")
+            assert response.json() == {"url": f"{internal_http}/v1/healthz"}
 
 
 def test_service_catalog_is_immutable_and_case_insensitive() -> None:
@@ -170,3 +236,18 @@ async def test_sdk_credential_and_client_factories_share_issuer_clock_and_transp
             token=AccessToken("seed", datetime(2026, 6, 2, tzinfo=UTC)),
         )
         assert (await grant_creds.resolve(sdk.create_client_context())).access_token == "seed"
+
+        file_creds = sdk.create_workload_identity_credentials()
+        assert isinstance(file_creds, WorkloadIdentityFileCredentials)
+
+        provider_creds = sdk.create_workload_identity_credentials(
+            subject_token_provider=lambda: "svid-token",
+        )
+        assert isinstance(provider_creds, WorkloadIdentityCredentials)
+        assert not isinstance(provider_creds, WorkloadIdentityFileCredentials)
+
+        with pytest.raises(ValueError, match="not both"):
+            sdk.create_workload_identity_credentials(  # type: ignore[call-overload]
+                subject_token_provider=lambda: "svid-token",
+                token_path="/tmp/token",
+            )

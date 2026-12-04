@@ -5,3 +5,10 @@ export {
     PrivateKeyJwtCredentials,
     type PrivateKeyJwtCredentialsConfig,
 } from './private-key-jwt.js';
+export {
+    WORKLOAD_IDENTITY_GRANT_TYPE,
+    WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE,
+    WorkloadIdentityCredentials,
+    type SubjectTokenProvider,
+    type WorkloadIdentityCredentialsConfig,
+} from './workload-identity.js';

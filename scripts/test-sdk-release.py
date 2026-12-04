@@ -637,6 +637,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("sdk-release-ops.py check-release-absent", release)
         self.assertIn("sdk-release-ops.py publish-npm", release)
         self.assertIn("sdk-release-ops.py publish-nuget", release)
+        self.assertIn("go-module-release.py preflight --module all", release)
+        self.assertIn("for module in observability sdkcore; do", release)
         self.assertNotIn("skip-duplicate", release)
         self.assertNotIn("log-correlation-v", release)
         self.assertNotIn("REQUIRE_PUBLISHED_LOG_CONTRACT", release)
@@ -654,17 +656,32 @@ class ReleaseTests(unittest.TestCase):
                 artifacts.verify("go", version, self.root)
 
     def test_go_artifact_requires_relocated_module_path(self):
-        for module_path in ["go/packages/observability", "go/observability"]:
-            module = "github.com/onenexus-team/onenexus-sdks/" + module_path
+        def write_go_zips(obs_path="go/packages/observability", core_path="go/packages/sdkcore", core_mod_extra=""):
+            obs_module = "github.com/onenexus-team/onenexus-sdks/" + obs_path
             with zipfile.ZipFile(self.root / "observability-go-v0.4.0.zip", "w") as z:
-                prefix = module + "@v0.4.0/"
-                z.writestr(prefix + "go.mod", "module " + module + "\n")
+                prefix = obs_module + "@v0.4.0/"
+                z.writestr(prefix + "go.mod", "module " + obs_module + "\n")
                 z.writestr(prefix + "schema.json", "{}")
-            if module_path == "go/packages/observability":
-                self.assertEqual(artifacts.verify("go", "0.4.0", self.root), 1)
-            else:
-                with self.assertRaisesRegex(ValueError, "go_sdk_version_mismatch"):
-                    artifacts.verify("go", "0.4.0", self.root)
+            core_module = "github.com/onenexus-team/onenexus-sdks/" + core_path
+            with zipfile.ZipFile(self.root / "sdkcore-go-v0.4.0.zip", "w") as z:
+                prefix = core_module + "@v0.4.0/"
+                z.writestr(prefix + "go.mod", "module " + core_module + "\n\ngo 1.26.0\n" + core_mod_extra)
+                z.writestr(prefix + "sdk.go", "package sdkcore\n")
+
+        write_go_zips()
+        self.assertEqual(artifacts.verify("go", "0.4.0", self.root), 2)
+
+        write_go_zips(obs_path="go/observability")
+        with self.assertRaisesRegex(ValueError, "go_sdk_version_mismatch"):
+            artifacts.verify("go", "0.4.0", self.root)
+
+        write_go_zips(core_path="go/sdkcore")
+        with self.assertRaisesRegex(ValueError, "go_sdk_version_mismatch"):
+            artifacts.verify("go", "0.4.0", self.root)
+
+        write_go_zips(core_mod_extra="require github.com/example/dep v1.0.0\n")
+        with self.assertRaisesRegex(ValueError, "unexpected_go_sdkcore_dependency"):
+            artifacts.verify("go", "0.4.0", self.root)
 
 
 if __name__ == "__main__":
