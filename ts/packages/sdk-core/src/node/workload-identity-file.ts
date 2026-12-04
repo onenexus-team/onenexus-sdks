@@ -12,7 +12,7 @@ import {
     toTokenGrant,
     TokenCache,
 } from '../credentials/internal/oidc-bridge.js';
-import { deadlineSignal, discardBody } from '../internal.js';
+import { abortReason, deadlineSignal, discardBody, isAbortError } from '../internal.js';
 import { OneNexusSdk, validateEndpoint } from '../sdk.js';
 
 /**
@@ -179,6 +179,7 @@ export class WorkloadIdentityFileCredentials implements Credentials {
             }
             return toTokenGrant(payload, context.clock);
         } catch (error) {
+            if (deadline?.aborted) throw abortReason(deadline);
             if (isUnauthorizedError(error)) {
                 throw new AuthenticationError(
                     'WorkloadIdentityFileCredentials: the workload identity token was rejected.',
@@ -201,7 +202,8 @@ async function readOAuthError(response: Response): Promise<string | undefined> {
         const body: unknown = await response.json();
         const error = (body as { readonly error?: unknown } | null)?.error;
         return typeof error === 'string' ? error : undefined;
-    } catch {
+    } catch (error) {
+        if (isAbortError(error)) throw error;
         return undefined;
     }
 }

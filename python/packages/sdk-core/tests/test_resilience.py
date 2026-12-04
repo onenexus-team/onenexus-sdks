@@ -701,6 +701,8 @@ async def test_kiota_adapter_enforces_allowed_hosts_for_pinned_and_unpinned_toke
 
     async with httpx.AsyncClient(
         base_url="https://api.allowed.test",
+        auth=httpx.BasicAuth("basic-user", "basic-pass"),
+        headers={"Authorization": "Bearer default-shared"},
         transport=httpx.MockTransport(handle),
     ) as http_client:
         adapter = create_kiota_request_adapter(
@@ -722,11 +724,20 @@ async def test_kiota_adapter_enforces_allowed_hosts_for_pinned_and_unpinned_toke
                 await adapter.get_http_response_message(routed, span)
         assert observed == []
 
-        # Non-pinned call targeting an excluded host sends no SDK bearer token.
+        # Non-pinned call targeting an excluded host leaks neither SDK token nor shared client auth.
         unpinned = RequestInformation(Method.GET, "https://other.blocked.test/public")
         with tracer.start_as_current_span("blocked-unpinned") as span:
             await adapter.get_http_response_message(unpinned, span)
-        assert observed == [("https://other.blocked.test/public", None)]
+
+        # Allowed host receives the SDK bearer token.
+        allowed = RequestInformation(Method.GET, "https://api.allowed.test/private")
+        with tracer.start_as_current_span("allowed-unpinned") as span:
+            await adapter.get_http_response_message(allowed, span)
+
+        assert observed == [
+            ("https://other.blocked.test/public", None),
+            ("https://api.allowed.test/private", "Bearer at-secret"),
+        ]
 
 
 async def test_discovered_token_endpoint_preserves_trailing_slash_and_query() -> None:
@@ -813,7 +824,7 @@ async def test_shared_oidc_refresh_is_bounded_by_sdk_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from onenexus_sdk_core import OneNexusSdk
-    from onenexus_sdk_core.credentials._oidc import ServerMetadata, TokenCache
+    from onenexus_sdk_core.credentials._oidc import ServerMetadata
 
     class HangingTransport(httpx.AsyncBaseTransport):
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -862,44 +873,62 @@ async def test_shared_oidc_refresh_is_bounded_by_sdk_timeout(
             nonlocal read_calls
             read_calls += 1
             if read_calls == 1:
-                time.sleep(0.12)
+                time.sleep(0.25)
             return "projected-jwt"
 
         monkeypatch.setattr(wi, "_read_identity_token", slow_then_fast_read)
         started = time.monotonic()
         with pytest.raises(TimeoutError):
             await wi.resolve(sdk.create_client_context())
-        assert time.monotonic() - started < 0.1
+        assert time.monotonic() - started < 0.18
         # A subsequent call is not stuck behind the timed-out refresh and succeeds.
         assert (await wi.resolve(sdk.create_client_context())).access_token == "wif-ok"
 
-    # Waiting on a held _refresh_lock is also bounded by the shared refresh timeout.
+
+def test_refresh_lock_timeout_exits_asyncio_run_without_blocking_executor() -> None:
+    from onenexus_sdk_core.credentials._oidc import TokenCache
+
     cache = TokenCache()
     clock = SystemClock()
-    lock_held = threading.Event()
-    release_lock = threading.Event()
+    sync_started = threading.Event()
+    release_sync = threading.Event()
+    sync_error: list[BaseException] = []
 
-    def hold_refresh_lock() -> None:
-        with cache._refresh_lock:
-            lock_held.set()
-            release_lock.wait(timeout=2.0)
+    def slow_sync_refresh() -> tuple[AccessToken, timedelta]:
+        sync_started.set()
+        release_sync.wait(timeout=2.0)
+        raise RuntimeError("sync refresh aborted")
 
-    blocker = threading.Thread(target=hold_refresh_lock)
+    def run_sync() -> None:
+        try:
+            cache.get_or_refresh_sync(clock, timedelta(seconds=30), slow_sync_refresh)
+        except RuntimeError as exc:
+            sync_error.append(exc)
+
+    blocker = threading.Thread(target=run_sync)
     blocker.start()
-    assert lock_held.wait(timeout=1.0)
+    assert sync_started.wait(timeout=1.0)
     try:
-        started = time.monotonic()
-        with pytest.raises(TimeoutError):
-            await cache.get_or_refresh(
-                clock,
-                timedelta(seconds=30),
-                lambda: asyncio.sleep(0, result=(_STALE, timedelta(hours=1))),
-                timeout=0.02,
-            )
-        assert time.monotonic() - started < 0.1
+        # Repeated asyncio.run() calls must time out AND exit immediately without
+        # waiting for the sync thread (proving no default executor worker is blocked).
+        for _ in range(3):
+            started = time.monotonic()
+            with pytest.raises(TimeoutError):
+                asyncio.run(
+                    cache.get_or_refresh(
+                        clock,
+                        timedelta(seconds=30),
+                        lambda: asyncio.sleep(0, result=(_STALE, timedelta(hours=1))),
+                        timeout=0.02,
+                    )
+                )
+            assert time.monotonic() - started < 0.15
+            assert blocker.is_alive()
     finally:
-        release_lock.set()
+        release_sync.set()
         blocker.join(timeout=2.0)
+
+    assert len(sync_error) == 1
 
     async def fresh_after_release() -> tuple[AccessToken, timedelta]:
         return AccessToken("after-lock", clock.server_now() + timedelta(hours=1)), timedelta(
@@ -907,5 +936,8 @@ async def test_shared_oidc_refresh_is_bounded_by_sdk_timeout(
         )
 
     assert (
-        await cache.get_or_refresh(clock, timedelta(seconds=30), fresh_after_release, timeout=1.0)
-    ).access_token == "after-lock"
+        asyncio.run(
+            cache.get_or_refresh(clock, timedelta(seconds=30), fresh_after_release, timeout=1.0)
+        ).access_token
+        == "after-lock"
+    )

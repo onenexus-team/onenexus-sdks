@@ -6,7 +6,7 @@ import {
     type ServerMetadata,
 } from 'openid-client';
 
-import { deadlineSignal } from '../internal.js';
+import { abortReason, deadlineSignal } from '../internal.js';
 import { OneNexusSdk } from '../sdk.js';
 import type { AccessToken, ClientContext, Clock, Credentials } from './credentials.js';
 import { AuthenticationError } from './credentials.js';
@@ -70,7 +70,8 @@ export class PrivateKeyJwtCredentials implements Credentials {
     }
 
     private async refresh(context: ClientContext): Promise<OidcTokenGrant> {
-        const fetch = oidcFetch(this.sdk.fetch, context.clock, deadlineSignal(this.sdk.timeoutMs));
+        const deadline = deadlineSignal(this.sdk.timeoutMs);
+        const fetch = oidcFetch(this.sdk.fetch, context.clock, deadline);
         const parameters: Record<string, string> = {};
         if (this.config.audience !== undefined) parameters['audience'] = this.config.audience;
         if (this.config.scopes !== undefined && this.config.scopes.length > 0) {
@@ -105,6 +106,7 @@ export class PrivateKeyJwtCredentials implements Credentials {
             );
             return toTokenGrant(response, context.clock);
         } catch (error) {
+            if (deadline?.aborted) throw abortReason(deadline);
             if (isUnauthorizedError(error)) {
                 throw new AuthenticationError(
                     'PrivateKeyJwtCredentials: client assertion was rejected.',

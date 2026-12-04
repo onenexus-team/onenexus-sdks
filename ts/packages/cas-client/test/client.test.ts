@@ -1249,5 +1249,42 @@ describe('CasClient', () => {
             expect(req.after).toBe('untouched');
             expect(observedAfter).toEqual([null, 'cursor-1']);
         });
+
+        it('listMyTenants enforces timeoutMs when custom fetch returns headers immediately and delays JSON body', async () => {
+            const encoder = new TextEncoder();
+            let bodyCancelled = false;
+            let bodyTimer: ReturnType<typeof setTimeout> | undefined;
+            const sdk = new OneNexusSdk({
+                endpoints: ServiceCatalog.create().with('cas', BASE_URL),
+                timeoutMs: 25,
+                maxRetries: 0,
+                fetch: () => {
+                    const stream = new ReadableStream<Uint8Array>({
+                        start(controller) {
+                            bodyTimer = setTimeout(() => {
+                                controller.enqueue(encoder.encode(JSON.stringify({ tenants: [] })));
+                                controller.close();
+                            }, 200);
+                        },
+                        cancel() {
+                            bodyCancelled = true;
+                            if (bodyTimer !== undefined) clearTimeout(bodyTimer);
+                        },
+                    });
+                    return Promise.resolve(
+                        new Response(stream, {
+                            status: 200,
+                            headers: { 'content-type': 'application/json' },
+                        }),
+                    );
+                },
+            });
+            const cas = new CasClient({ sdk, credentials: staticCreds() });
+
+            const started = Date.now();
+            await expect(cas.listMyTenants()).rejects.toMatchObject({ name: 'TimeoutError' });
+            expect(Date.now() - started).toBeLessThan(150);
+            expect(bodyCancelled).toBe(true);
+        });
     });
 });

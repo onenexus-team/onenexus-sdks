@@ -5,7 +5,7 @@ import {
     type ServerMetadata,
 } from 'openid-client';
 
-import { deadlineSignal } from '../internal.js';
+import { abortReason, deadlineSignal } from '../internal.js';
 import { OneNexusSdk } from '../sdk.js';
 import type { AccessToken, ClientContext, Credentials } from './credentials.js';
 import { AuthenticationError, StaleCredentialsError } from './credentials.js';
@@ -113,7 +113,8 @@ export class TokenGrantCredentials implements Credentials {
             throw new StaleCredentialsError('TokenGrantCredentials: missing refresh token.');
         }
 
-        const fetch = oidcFetch(this.sdk.fetch, context.clock, deadlineSignal(this.sdk.timeoutMs));
+        const deadline = deadlineSignal(this.sdk.timeoutMs);
+        const fetch = oidcFetch(this.sdk.fetch, context.clock, deadline);
         try {
             const configuration = await this.configuration.get(() =>
                 buildOidcConfiguration({
@@ -136,6 +137,7 @@ export class TokenGrantCredentials implements Credentials {
             };
             return grant;
         } catch (error) {
+            if (deadline?.aborted) throw abortReason(deadline);
             if (isUnauthorizedError(error)) {
                 throw new AuthenticationError('TokenGrantCredentials: refresh token was rejected.', {
                     cause: error,

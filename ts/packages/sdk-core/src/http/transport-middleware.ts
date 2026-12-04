@@ -9,6 +9,7 @@ import {
     deadlineSignal,
     discardBody,
     IDEMPOTENCY_KEY_PATTERN,
+    isAbortError,
     observeServerDate,
     raceAbort,
     raceAbortResponse,
@@ -258,10 +259,6 @@ function parseRetryAfterMs(headerValue: string | null, nowMs: number): number | 
     const parsedDateMs = Date.parse(trimmed);
     if (Number.isNaN(parsedDateMs)) return undefined;
     return Math.max(0, parsedDateMs - nowMs);
-}
-
-function isAbortError(error: unknown): boolean {
-    return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
 }
 
 function isTerminalCredentialError(error: unknown, signal: AbortSignal | undefined): boolean {

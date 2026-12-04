@@ -129,17 +129,22 @@ class _PlatformKiotaAdapter(HttpxRequestAdapter):
                 headers = {
                     key: value
                     for key, value in base_headers.items()
-                    if not (use_token and key.lower() == "authorization")
+                    if not (
+                        (use_token or not has_explicit_auth) and key.lower() == "authorization"
+                    )
                 }
                 if use_token:
                     headers["Authorization"] = f"{token.token_type} {token.access_token}"
-                return self._http_client.build_request(
+                request = self._http_client.build_request(
                     base_request.method,
                     base_request.url,
                     headers=headers,
                     content=body_bytes,
                     extensions=dict(base_extensions),
                 )
+                if not use_token and not has_explicit_auth:
+                    request.headers.pop("authorization", None)
+                return request
 
             effective_pinned = pinned_token
             if not use_token:
@@ -157,7 +162,6 @@ class _PlatformKiotaAdapter(HttpxRequestAdapter):
                 timeout=self._timeout,
                 pinned_token=effective_pinned,
                 allow_401_retry=use_token and pinned_token is None,
-                use_client_auth=not (use_token or has_explicit_auth),
                 sleep=self._sleep,
             )
 

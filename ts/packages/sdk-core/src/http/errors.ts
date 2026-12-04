@@ -6,6 +6,8 @@
  * from it. Both are always present and consistent.
  */
 
+import { isAbortError } from '../internal.js';
+
 /**
  * Initialiser for {@link PlatformError}. Mirrors the RFC 9457 member names
  * plus the platform-specific `code`, `requestId`, and `fieldErrors`
@@ -169,7 +171,8 @@ export async function parseResponseError(response: Response): Promise<PlatformEr
     let body: unknown;
     try {
         body = await response.clone().json();
-    } catch {
+    } catch (error) {
+        if (isAbortError(error)) throw error;
         return undefined;
     }
 

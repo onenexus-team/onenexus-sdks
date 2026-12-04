@@ -9,6 +9,7 @@ import asyncio
 import math
 import secrets
 import threading
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
@@ -96,6 +97,17 @@ class ParsedTokenGrant:
     scopes: tuple[str, ...]
 
 
+class _AsyncWaiter:
+    """Queued async refresh waiter handed ownership via ``loop.call_soon_threadsafe``."""
+
+    __slots__ = ("future", "handed_off", "loop")
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self.loop = loop
+        self.future: asyncio.Future[None] = loop.create_future()
+        self.handed_off = False
+
+
 class TokenCache:
     """Thread-safe, event-loop-agnostic single-flight cache for :class:`AccessToken`.
 
@@ -105,9 +117,9 @@ class TokenCache:
       per-caller waiter futures so cancelling one caller never cancels another,
       abandoned failures never log warnings, and ``asyncio.eager_task_factory``
       cannot re-enter ``_state_lock``.
-    - Serializes concurrent sync and async refreshes with ``_refresh_lock -> _state_lock``
-      and fails fast if ``get_or_refresh_sync`` is called on the event loop that owns
-      an in-flight async refresh.
+    - Serializes concurrent sync and async refreshes without blocking executor
+      threads on async waits, and fails fast if ``get_or_refresh_sync`` is called
+      on the event loop that owns an in-flight async refresh.
     """
 
     def __init__(
@@ -116,7 +128,9 @@ class TokenCache:
         initial_lifetime: timedelta | None = None,
     ) -> None:
         self._state_lock = threading.Lock()
-        self._refresh_lock = threading.Lock()
+        self._refresh_cond = threading.Condition(self._state_lock)
+        self._refresh_busy = False
+        self._async_waiters: deque[_AsyncWaiter] = deque()
         self._cached: AccessToken | None = initial
         self._cached_lifetime: timedelta | None = initial_lifetime
         self._in_flight: dict[asyncio.AbstractEventLoop, asyncio.Future[AccessToken]] = {}
@@ -195,6 +209,57 @@ class TokenCache:
 
         return await _await_shared_future(loop, shared)
 
+    async def _acquire_refresh_async(self, loop: asyncio.AbstractEventLoop) -> None:
+        with self._state_lock:
+            if not self._refresh_busy:
+                self._refresh_busy = True
+                self._refresh_owner_loop = loop
+                return
+            waiter = _AsyncWaiter(loop)
+            self._async_waiters.append(waiter)
+
+        try:
+            await waiter.future
+        except BaseException:
+            with self._state_lock:
+                if waiter.handed_off:
+                    waiter.handed_off = False
+                    self._release_refresh_locked()
+                else:
+                    try:
+                        self._async_waiters.remove(waiter)
+                    except ValueError:
+                        pass
+            raise
+
+    def _complete_async_waiter(self, waiter: _AsyncWaiter) -> None:
+        with self._state_lock:
+            if not waiter.handed_off:
+                return
+            if waiter.future.done():
+                waiter.handed_off = False
+                self._release_refresh_locked()
+                return
+            waiter.future.set_result(None)
+
+    def _release_refresh_locked(self) -> None:
+        while self._async_waiters:
+            waiter = self._async_waiters.popleft()
+            if waiter.loop.is_closed():
+                continue
+            waiter.handed_off = True
+            self._refresh_busy = True
+            self._refresh_owner_loop = waiter.loop
+            try:
+                waiter.loop.call_soon_threadsafe(self._complete_async_waiter, waiter)
+                return
+            except RuntimeError:
+                waiter.handed_off = False
+                continue
+        self._refresh_busy = False
+        self._refresh_owner_loop = None
+        self._refresh_cond.notify_all()
+
     async def _run_async_refresh(
         self,
         loop: asyncio.AbstractEventLoop,
@@ -204,27 +269,12 @@ class TokenCache:
         *,
         timeout: float | None = None,  # noqa: ASYNC109
     ) -> AccessToken:
-        gate = threading.Lock()
-        abandoned = False
         acquired = False
-
-        def _acquire_blocking() -> None:
-            nonlocal acquired
-            self._refresh_lock.acquire()
-            with gate:
-                if abandoned:
-                    self._refresh_lock.release()
-                    return
-                acquired = True
-
         try:
             async with asyncio.timeout(timeout):
-                if self._refresh_lock.acquire(blocking=False):
-                    acquired = True
-                else:
-                    await asyncio.to_thread(_acquire_blocking)
+                await self._acquire_refresh_async(loop)
+                acquired = True
                 with self._state_lock:
-                    self._refresh_owner_loop = loop
                     fresh = self._fresh_locked(clock, leeway)
                     if fresh is not None:
                         return fresh
@@ -234,14 +284,9 @@ class TokenCache:
                     self._cached_lifetime = lifetime
                 return token
         finally:
-            with gate:
-                abandoned = True
-                should_release = acquired
-            if should_release:
+            if acquired:
                 with self._state_lock:
-                    if self._refresh_owner_loop is loop:
-                        self._refresh_owner_loop = None
-                self._refresh_lock.release()
+                    self._release_refresh_locked()
 
     def get_or_refresh_sync(
         self,
@@ -254,7 +299,7 @@ class TokenCache:
         except RuntimeError:
             running_loop = None
 
-        with self._state_lock:
+        with self._refresh_cond:
             fresh = self._fresh_locked(clock, leeway)
             if fresh is not None:
                 return fresh
@@ -265,16 +310,23 @@ class TokenCache:
                     "Cannot call resolve_sync() on the event loop that owns an in-flight "
                     "async credential refresh; await resolve() instead."
                 )
-        with self._refresh_lock:
-            with self._state_lock:
-                fresh = self._fresh_locked(clock, leeway)
-                if fresh is not None:
-                    return fresh
+            while self._refresh_busy:
+                self._refresh_cond.wait()
+            fresh = self._fresh_locked(clock, leeway)
+            if fresh is not None:
+                return fresh
+            self._refresh_busy = True
+            self._refresh_owner_loop = None
+
+        try:
             token, lifetime = refresher()
             with self._state_lock:
                 self._cached = token
                 self._cached_lifetime = lifetime
             return token
+        finally:
+            with self._state_lock:
+                self._release_refresh_locked()
 
 
 class DiscoveryCache:

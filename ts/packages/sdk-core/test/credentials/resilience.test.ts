@@ -515,6 +515,102 @@ describe('OIDC discovery recovery, OAuth 400 fail-fast, and Date skew correction
         }
     });
 
+    it('enforces timeoutMs through delayed JSON body consumption in token-grant and workload-identity resolve()', async () => {
+        const context = makeContext();
+        const encoder = new TextEncoder();
+        const serverMetadata = {
+            issuer: 'https://auth.acme.test',
+            token_endpoint: 'https://auth.acme.test/oauth/token',
+        };
+
+        let grantCancelled = false;
+        let grantTimer: ReturnType<typeof setTimeout> | undefined;
+        const slowGrantSdk = new OneNexusSdk({
+            context,
+            timeoutMs: 25,
+            fetch: () => {
+                const stream = new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        grantTimer = setTimeout(() => {
+                            controller.enqueue(
+                                encoder.encode(
+                                    JSON.stringify({
+                                        access_token: 'late-token',
+                                        token_type: 'Bearer',
+                                        expires_in: 300,
+                                    }),
+                                ),
+                            );
+                            controller.close();
+                        }, 200);
+                    },
+                    cancel() {
+                        grantCancelled = true;
+                        if (grantTimer !== undefined) clearTimeout(grantTimer);
+                    },
+                });
+                return Promise.resolve(
+                    new Response(stream, {
+                        status: 200,
+                        headers: { 'content-type': 'application/json' },
+                    }),
+                );
+            },
+        });
+        const slowGrant = slowGrantSdk.createTokenGrantCredentials({
+            clientId: 'client-1',
+            refreshToken: 'rt-1',
+            serverMetadata,
+            token: { accessToken: 'expired', tokenType: 'Bearer', expiresAt: new Date(0) },
+        });
+        const grantStarted = Date.now();
+        await expect(slowGrant.resolve(context)).rejects.toMatchObject({ name: 'TimeoutError' });
+        expect(Date.now() - grantStarted).toBeLessThan(150);
+        expect(grantCancelled).toBe(true);
+
+        // WorkloadIdentityFileCredentials non-2xx JSON error body also honors timeoutMs.
+        const dir = await mkdtemp(join(tmpdir(), 'nx-wi-body-'));
+        tempDirs.push(dir);
+        const tokenPath = join(dir, 'token');
+        await writeFile(tokenPath, 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ3b3JrbG9hZCJ9.sig');
+
+        let wiCancelled = false;
+        let wiTimer: ReturnType<typeof setTimeout> | undefined;
+        const slowWiSdk = new OneNexusSdk({
+            context,
+            timeoutMs: 25,
+            fetch: () => {
+                const stream = new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        wiTimer = setTimeout(() => {
+                            controller.enqueue(encoder.encode('{"error":"invalid_grant"}'));
+                            controller.close();
+                        }, 200);
+                    },
+                    cancel() {
+                        wiCancelled = true;
+                        if (wiTimer !== undefined) clearTimeout(wiTimer);
+                    },
+                });
+                return Promise.resolve(
+                    new Response(stream, {
+                        status: 400,
+                        headers: { 'content-type': 'application/json' },
+                    }),
+                );
+            },
+        });
+        const slowWi = new WorkloadIdentityFileCredentials({
+            sdk: slowWiSdk,
+            tokenPath,
+            serverMetadata,
+        });
+        const wiStarted = Date.now();
+        await expect(slowWi.resolve(context)).rejects.toMatchObject({ name: 'TimeoutError' });
+        expect(Date.now() - wiStarted).toBeLessThan(150);
+        expect(wiCancelled).toBe(true);
+    });
+
     it('supports loopback HTTP issuers in OIDC discovery while still rejecting non-loopback HTTP token endpoints', async () => {
         const context = makeContext();
         const loopbackIssuer = 'http://127.0.0.1:18080';

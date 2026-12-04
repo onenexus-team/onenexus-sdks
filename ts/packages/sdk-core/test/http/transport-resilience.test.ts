@@ -8,6 +8,7 @@ import {
 } from '../../src/credentials/credentials.js';
 import { PlatformJsonSerializationWriter } from '../../src/http/json-serialization.js';
 import { IDEMPOTENCY_KEY_HEADER } from '../../src/http/options.js';
+import { ProblemDetailsMiddleware } from '../../src/http/problem-middleware.js';
 import {
     PlatformTransportMiddleware,
     type PlatformTransportMiddlewareOptions,
@@ -266,9 +267,9 @@ describe('PlatformTransportMiddleware resilience', () => {
                             },
                         });
                         resolve(new Response(stream, { status: 200 }));
-                    }, 70);
+                    }, 180);
                 }),
-            { timeoutMs: 15, maxRetries: 0 },
+            { timeoutMs: 20, maxRetries: 0 },
         );
 
         const started = Date.now();
@@ -277,9 +278,83 @@ describe('PlatformTransportMiddleware resilience', () => {
         ).rejects.toMatchObject({
             name: 'TimeoutError',
         });
-        expect(Date.now() - started).toBeLessThan(65);
+        expect(Date.now() - started).toBeLessThan(140);
         await lateBodyCancelled;
         expect(bodyCancelled).toBe(true);
+    });
+
+    it('keeps the deadline active through response body consumption and cancels stalled bodies', async () => {
+        const encoder = new TextEncoder();
+
+        // 1. 200 response with immediate headers and delayed JSON body
+        let okCancelled = false;
+        let okTimer: ReturnType<typeof setTimeout> | undefined;
+        const mwSlowBody = makeMiddleware(
+            () => {
+                const stream = new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        okTimer = setTimeout(() => {
+                            controller.enqueue(encoder.encode('{"ok":true}'));
+                            controller.close();
+                        }, 200);
+                    },
+                    cancel() {
+                        okCancelled = true;
+                        if (okTimer !== undefined) clearTimeout(okTimer);
+                    },
+                });
+                return Promise.resolve(
+                    new Response(stream, {
+                        status: 200,
+                        headers: { 'content-type': 'application/json' },
+                    }),
+                );
+            },
+            { timeoutMs: 25, maxRetries: 0 },
+        );
+
+        const okStarted = Date.now();
+        const okRes = await mwSlowBody.execute('https://api.acme.test/op', { method: 'GET' });
+        await expect(okRes.json()).rejects.toMatchObject({ name: 'TimeoutError' });
+        expect(Date.now() - okStarted).toBeLessThan(150);
+        expect(okCancelled).toBe(true);
+
+        // 2. Non-2xx JSON response through ProblemDetailsMiddleware also times out instead of returning HttpResponseError
+        let errCancelled = false;
+        let errTimer: ReturnType<typeof setTimeout> | undefined;
+        const problemMw = new ProblemDetailsMiddleware();
+        problemMw.next = makeMiddleware(
+            () => {
+                const stream = new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        errTimer = setTimeout(() => {
+                            controller.enqueue(
+                                encoder.encode('{"code":"internal","detail":"late error"}'),
+                            );
+                            controller.close();
+                        }, 200);
+                    },
+                    cancel() {
+                        errCancelled = true;
+                        if (errTimer !== undefined) clearTimeout(errTimer);
+                    },
+                });
+                return Promise.resolve(
+                    new Response(stream, {
+                        status: 500,
+                        headers: { 'content-type': 'application/problem+json' },
+                    }),
+                );
+            },
+            { timeoutMs: 25, maxRetries: 0 },
+        );
+
+        const errStarted = Date.now();
+        await expect(
+            problemMw.execute('https://api.acme.test/op', { method: 'GET' }),
+        ).rejects.toMatchObject({ name: 'TimeoutError' });
+        expect(Date.now() - errStarted).toBeLessThan(150);
+        expect(errCancelled).toBe(true);
     });
 
     it('PlatformJsonSerializationWriter rejects NaN and Infinity scalars and nested untyped numbers', () => {

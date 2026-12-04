@@ -45,6 +45,11 @@ export function abortReason(signal: AbortSignal): Error {
     );
 }
 
+/** Whether `error` represents an abort or deadline expiration. */
+export function isAbortError(error: unknown): boolean {
+    return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
+}
+
 /**
  * Wait for `promise`, but stop waiting when `signal` aborts.
  *
@@ -66,7 +71,8 @@ export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal | undefine
 /**
  * Wait for a `Response`-producing promise while honoring `signal`, even if the
  * underlying `fetch` or middleware ignores `signal`. Any response that arrives
- * after abort has its body cancelled, and late rejections are suppressed.
+ * after abort has its body cancelled, late rejections are suppressed, and the
+ * returned response keeps `signal` active through body consumption.
  */
 export async function raceAbortResponse(
     promise: Promise<Response>,
@@ -85,11 +91,111 @@ export async function raceAbortResponse(
         }
         throw error;
     }
-    if (signal?.aborted) {
+    if (signal === undefined) return response;
+    if (signal.aborted) {
         discardBody(response);
         throw abortReason(signal);
     }
-    return response;
+    return bindResponseBodyAbort(response, signal);
+}
+
+/**
+ * Wrap `response`'s body stream so reading it fails with `abortReason(signal)`
+ * and cancels the upstream body if `signal` aborts before consumption finishes.
+ */
+function bindResponseBodyAbort(response: Response, signal: AbortSignal): Response {
+    const source = response.body;
+    if (source === null || response.bodyUsed || response.status < 200 || response.status > 599) {
+        return response;
+    }
+
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let settled = false;
+    let onAbort: (() => void) | undefined;
+
+    const cleanup = (): void => {
+        if (settled) return;
+        settled = true;
+        if (onAbort !== undefined) {
+            signal.removeEventListener('abort', onAbort);
+            onAbort = undefined;
+        }
+    };
+
+    const cancelSource = (reason?: unknown): Promise<void> => {
+        if (reader !== undefined) {
+            const active = reader;
+            reader = undefined;
+            return active
+                .cancel(reason)
+                .catch(() => {})
+                .finally(() => active.releaseLock());
+        }
+        return source.cancel(reason).catch(() => {});
+    };
+
+    const bounded = new ReadableStream<Uint8Array>({
+        start(controller) {
+            onAbort = (): void => {
+                cleanup();
+                const reason = abortReason(signal);
+                try {
+                    controller.error(reason);
+                } catch {
+                    // Stream may already be closed or errored.
+                }
+                void cancelSource(reason);
+            };
+            if (signal.aborted) {
+                onAbort();
+                return;
+            }
+            signal.addEventListener('abort', onAbort, { once: true });
+        },
+        async pull(controller) {
+            if (signal.aborted) {
+                cleanup();
+                const reason = abortReason(signal);
+                controller.error(reason);
+                await cancelSource(reason);
+                return;
+            }
+            reader ??= source.getReader();
+            let chunk: ReadableStreamReadResult<Uint8Array>;
+            try {
+                chunk = await reader.read();
+            } catch (error) {
+                if (settled) return;
+                cleanup();
+                reader.releaseLock();
+                reader = undefined;
+                if (signal.aborted) {
+                    controller.error(abortReason(signal));
+                    return;
+                }
+                throw error;
+            }
+            if (settled) return;
+            if (chunk.done) {
+                cleanup();
+                reader.releaseLock();
+                reader = undefined;
+                controller.close();
+                return;
+            }
+            controller.enqueue(chunk.value);
+        },
+        cancel(reason) {
+            cleanup();
+            return cancelSource(reason);
+        },
+    });
+
+    return new Response(bounded, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+    });
 }
 
 /** Wait `delayMs`, rejecting early with the abort reason when `signal` aborts. */
