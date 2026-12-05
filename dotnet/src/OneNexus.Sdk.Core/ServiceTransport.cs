@@ -16,24 +16,32 @@ namespace OneNexus.Sdk.Core;
 
 internal static class ServiceTransport
 {
+    private const string IdempotencyKeyHeader = "X-Nx1-Idempotency-Key";
+
     private static readonly SearchValues<char> IdempotencyKeyChars =
         SearchValues.Create("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-.");
 
-    internal static HttpClientRequestAdapter CreateAdapter(OneNexusSdk sdk, Uri baseUrl, IAccessTokenCredential? credentials)
+    internal static HttpClientRequestAdapter CreateAdapter(
+        OneNexusSdk sdk,
+        Uri baseUrl,
+        IAccessTokenCredential? credentials,
+        bool allowInsecureHttp = false,
+        bool publicSeamDefaults = false)
     {
         ArgumentNullException.ThrowIfNull(sdk);
         sdk.ThrowIfDisposed();
-        OidcClient.ValidateServiceEndpoint(baseUrl);
+        var effectiveAllowInsecure = allowInsecureHttp || sdk.Endpoints.AllowsInsecure(baseUrl);
+        Uri validatedBaseUrl = OidcClient.ValidateServiceEndpoint(baseUrl, nameof(baseUrl), effectiveAllowInsecure);
 
         // Pure managed pipeline delegating all network I/O to sdk's shared HttpClient; holds no sockets or unmanaged handles.
-        var handler = new Handler(sdk, credentials);
+        var handler = new Handler(sdk, validatedBaseUrl, credentials, effectiveAllowInsecure, publicSeamDefaults);
         var pipeline = new HttpClient(new ProblemHandler(sdk) { InnerHandler = handler })
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
         return new HttpClientRequestAdapter(new AnonymousAuthenticationProvider(), httpClient: pipeline)
         {
-            BaseUrl = baseUrl.AbsoluteUri.TrimEnd('/'),
+            BaseUrl = validatedBaseUrl.AbsoluteUri.TrimEnd('/'),
         };
     }
 
@@ -44,7 +52,7 @@ internal static class ServiceTransport
         {
             throw new ArgumentException("Expected 16–128 ASCII letters, digits, underscores, dots or hyphens.", nameof(idempotencyKey));
         }
-        return configuration => configuration.Headers.Add("X-Nx1-Idempotency-Key", key);
+        return configuration => configuration.Headers.Add(IdempotencyKeyHeader, key);
     }
 
     internal static async Task<T> RequiredAsync<T>(Task<T?> operation) where T : class =>
@@ -106,12 +114,23 @@ internal static class ServiceTransport
     private sealed class Handler : HttpMessageHandler
     {
         private readonly OneNexusSdk _sdk;
+        private readonly Uri _baseUrl;
         private readonly IAccessTokenCredential? _credentials;
+        private readonly bool _allowInsecureHttp;
+        private readonly bool _publicSeamDefaults;
 
-        internal Handler(OneNexusSdk sdk, IAccessTokenCredential? credentials)
+        internal Handler(
+            OneNexusSdk sdk,
+            Uri baseUrl,
+            IAccessTokenCredential? credentials,
+            bool allowInsecureHttp,
+            bool publicSeamDefaults)
         {
             _sdk = sdk;
+            _baseUrl = baseUrl;
             _credentials = credentials;
+            _allowInsecureHttp = allowInsecureHttp;
+            _publicSeamDefaults = publicSeamDefaults;
         }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -119,13 +138,22 @@ internal static class ServiceTransport
             Uri uri = request.RequestUri ?? throw new InvalidOperationException("Missing generated request URI.");
             TokenRoute? route = request.GetRequestOption<TokenRoute>();
             RequestPolicy? policy = request.GetRequestOption<RequestPolicy>();
-            var useClientCredentials = policy?.UseClientCredentials ?? true;
-            var maxRetries = policy?.AllowRetries == false ? 0 : _sdk.MaxRetries;
+            var useClientCredentials = policy?.UseClientCredentials ?? (!_publicSeamDefaults || _credentials is not null);
+            var allowRetries = policy?.AllowRetries ?? (!_publicSeamDefaults || IsRetrySafeRequest(request));
+            var maxRetries = allowRetries ? _sdk.MaxRetries : 0;
             AccessToken? fixedToken = null;
             if (route is not null)
             {
                 fixedToken = await GetTokenAsync(cancellationToken).ConfigureAwait(false);
                 uri = new Uri(route.SelectOrigin(fixedToken.Value), uri.PathAndQuery);
+            }
+
+            // Validate the effective request URI before attaching bearer credentials or transmitting.
+            OidcClient.ValidateEndpoint(uri, nameof(request), _allowInsecureHttp);
+            if (route is null && useClientCredentials
+                && Uri.Compare(uri, _baseUrl, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) != 0)
+            {
+                throw new InvalidOperationException("Refusing to send bearer credentials to an origin different from the client base URL.");
             }
 
             // Kiota serializes once. Each HTTP attempt owns a fresh message with the same body and operation headers.
@@ -143,7 +171,7 @@ internal static class ServiceTransport
                 HttpResponseMessage response;
                 try
                 {
-                    response = await _sdk.SendAsync(outgoing, cancellationToken).ConfigureAwait(false);
+                    response = await _sdk.SendCoreAsync(outgoing, cancellationToken).ConfigureAwait(false);
                 }
                 catch (HttpRequestException ex) when (attempt < maxRetries && ex.StatusCode is null)
                 {
@@ -158,10 +186,7 @@ internal static class ServiceTransport
                     continue;
                 }
 
-                if (response.Headers.Date is DateTimeOffset serverTime)
-                {
-                    _sdk.Context.Observe(serverTime);
-                }
+                _sdk.ObserveResponseDate(response);
                 if (response.IsSuccessStatusCode || attempt >= maxRetries)
                 {
                     return response;
@@ -205,6 +230,14 @@ internal static class ServiceTransport
                 }
             }
         }
+
+        private static bool IsRetrySafeRequest(HttpRequestMessage request) =>
+            request.Method == HttpMethod.Get
+            || request.Method == HttpMethod.Head
+            || request.Method == HttpMethod.Options
+            || request.Method == HttpMethod.Put
+            || request.Method == HttpMethod.Delete
+            || request.Headers.NonValidated.Contains(IdempotencyKeyHeader);
 
         private ValueTask<AccessToken> GetTokenAsync(CancellationToken cancellationToken) =>
             (_credentials ?? throw new InvalidOperationException("This operation requires CAS credentials. Supply them when constructing the client."))

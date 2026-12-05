@@ -8,10 +8,14 @@ import {
     TokenGrantCredentials,
     type TokenGrantCredentialsConfig,
 } from './credentials/token-credentials.js';
+import {
+    WorkloadIdentityCredentials,
+    type WorkloadIdentityCredentialsConfig,
+} from './credentials/workload-identity.js';
 import type { PlatformFetch, PlatformMiddlewareFactory } from './http/options.js';
-import { validateEndpoint } from './internal.js';
+import { validateEndpoint, type ValidateEndpointOptions } from './internal.js';
 
-export { validateEndpoint } from './internal.js';
+export { validateEndpoint, type ValidateEndpointOptions } from './internal.js';
 
 /** Service catalog key for the CAS customer API and the default OIDC issuer. */
 export const CAS_SERVICE_NAME = 'cas';
@@ -50,10 +54,17 @@ export class ServiceCatalog {
         return ServiceCatalog.empty;
     }
 
-    /** Return a new catalog with `serviceName` mapped to `endpoint`. */
-    with(serviceName: string, endpoint: string): ServiceCatalog {
+    /**
+     * Return a new catalog with `serviceName` mapped to `endpoint`.
+     * Pass `{ allowInsecureHttp: true }` only for trusted in-cluster HTTP endpoints.
+     */
+    with(
+        serviceName: string,
+        endpoint: string,
+        options?: ValidateEndpointOptions,
+    ): ServiceCatalog {
         const copy = new Map(this.entries);
-        copy.set(serviceKey(serviceName), validateServiceEndpoint(endpoint, 'endpoint'));
+        copy.set(serviceKey(serviceName), validateServiceEndpoint(endpoint, 'endpoint', options));
         return new ServiceCatalog(copy);
     }
 
@@ -182,10 +193,18 @@ export class OneNexusSdk {
         throw new Error(`No endpoint is configured for service '${serviceName}'.`);
     }
 
-    /** The OIDC issuer: `explicit`, else the `cas` catalog entry, else {@link DEFAULT_CAS_ENDPOINT}. */
+    /**
+     * The OIDC issuer: `explicit`, else the `cas` catalog entry, else {@link DEFAULT_CAS_ENDPOINT}.
+     *
+     * OIDC discovery decides where credential secrets are posted, so plain-HTTP
+     * service-catalog opt-ins are never inherited here. Pass an explicit HTTPS
+     * `issuer` if your `cas` catalog entry uses plain HTTP.
+     */
     resolveIssuer(explicit?: string): string {
-        if (explicit !== undefined) return validateEndpoint(explicit, 'issuer');
-        return this.resolveEndpoint(CAS_SERVICE_NAME, { defaultEndpoint: DEFAULT_CAS_ENDPOINT });
+        const issuer =
+            explicit ??
+            this.resolveEndpoint(CAS_SERVICE_NAME, { defaultEndpoint: DEFAULT_CAS_ENDPOINT });
+        return validateServiceEndpoint(issuer, 'issuer');
     }
 
     /** Token-grant credentials whose refreshes use this SDK's fetch, clock and timeout. */
@@ -201,6 +220,13 @@ export class OneNexusSdk {
     ): PrivateKeyJwtCredentials {
         return new PrivateKeyJwtCredentials({ ...config, sdk: this });
     }
+
+    /** Workload-identity credentials backed by a custom subject-token provider and this SDK's fetch, clock and timeout. */
+    createWorkloadIdentityCredentials(
+        config: Omit<WorkloadIdentityCredentialsConfig, 'sdk'>,
+    ): WorkloadIdentityCredentials {
+        return new WorkloadIdentityCredentials({ ...config, sdk: this });
+    }
 }
 
 function serviceKey(serviceName: string): string {
@@ -210,8 +236,12 @@ function serviceKey(serviceName: string): string {
     return serviceName.toLowerCase();
 }
 
-function validateServiceEndpoint(value: string, name: string): string {
-    validateEndpoint(value, name);
+function validateServiceEndpoint(
+    value: string,
+    name: string,
+    options?: ValidateEndpointOptions,
+): string {
+    validateEndpoint(value, name, options);
     if (new URL(value).search !== '') {
         throw new TypeError(`${name} must not include a query.`);
     }

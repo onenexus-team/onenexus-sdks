@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import timedelta
 from types import TracebackType
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -18,7 +19,7 @@ from .http.transport import (
     send_authorized,
     validate_endpoint,
 )
-from .sdk import OneNexusSdk
+from .sdk import OneNexusSdk, _extract_origin
 
 
 class ClientBase:
@@ -43,8 +44,25 @@ class ClientBase:
         retry: RetryConfig | None = None,
         timeout: float | None = DEFAULT_TIMEOUT,
         http: httpx.AsyncClient | None = None,
+        allow_insecure_http: bool | None = None,
     ) -> None:
-        self._base_url = validate_endpoint(base_url, "base_url", allow_query=False)
+        effective_allow_insecure = (
+            allow_insecure_http
+            if allow_insecure_http is not None
+            else (
+                sdk.allow_insecure_http or sdk.services._allows_insecure(base_url)
+                if sdk is not None
+                else False
+            )
+        )
+        self._allow_insecure_http = effective_allow_insecure
+        self._base_url = validate_endpoint(
+            base_url,
+            "base_url",
+            allow_query=False,
+            allow_insecure_http=effective_allow_insecure,
+        )
+        self._base_origin = _extract_origin(self._base_url)
         self._credentials = credentials
         if context is not None:
             ctx = context
@@ -76,6 +94,23 @@ class ClientBase:
                 follow_redirects=False,
             )
 
+    def _resolve_request_url(self, path: str) -> str:
+        parsed = urlsplit(path)
+        if parsed.scheme or parsed.netloc:
+            validated = validate_endpoint(
+                path,
+                "request path",
+                allow_query=True,
+                strip_trailing_slash=False,
+                allow_insecure_http=self._allow_insecure_http,
+            )
+            if _extract_origin(validated) != self._base_origin:
+                raise ValueError(
+                    "Refusing to send bearer credentials to an origin different from base_url."
+                )
+            return validated
+        return f"{self._base_url}/{path.lstrip('/')}"
+
     async def request(
         self,
         method: str,
@@ -86,11 +121,7 @@ class ClientBase:
         headers: Mapping[str, str] | None = None,
     ) -> httpx.Response:
         """Send an authorized request through the platform transport."""
-        url = (
-            path
-            if path.startswith(("http://", "https://"))
-            else f"{self._base_url}/{path.lstrip('/')}"
-        )
+        url = self._resolve_request_url(path)
         return await send_authorized(
             self._http,
             self._credentials,

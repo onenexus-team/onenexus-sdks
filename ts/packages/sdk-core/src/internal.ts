@@ -12,28 +12,46 @@ export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_.-]{16,128}$/;
 /** Active abort/deadline signal associated with a bounded Fetch `Response`. */
 const responseSignals = new WeakMap<Response, AbortSignal>();
 
+/** Options for {@link validateEndpoint} and {@link ServiceCatalog.with}. */
+export interface ValidateEndpointOptions {
+    /**
+     * Allow non-loopback `http://` URLs. Set to `true` only for trusted
+     * in-cluster internal endpoints. Defaults to `false`.
+     */
+    readonly allowInsecureHttp?: boolean | undefined;
+}
+
 /**
- * Accept an absolute `https` URL (or `http` on a loopback host) without
- * credentials or fragment. Returns the input unchanged.
+ * Accept an absolute `https` URL (or `http` on a loopback host, or any `http`
+ * host when `options.allowInsecureHttp` is `true`) without credentials or
+ * fragment. Returns the input unchanged.
  */
-export function validateEndpoint(value: string, name: string): string {
+export function validateEndpoint(
+    value: string,
+    name: string,
+    options?: ValidateEndpointOptions,
+): string {
     let url: URL;
     try {
         url = new URL(value);
     } catch {
         throw new TypeError(`${name} must be an absolute URL.`);
     }
+    const allowInsecureHttp = options?.allowInsecureHttp === true;
     const loopback =
         url.hostname === 'localhost' ||
         url.hostname === '[::1]' ||
         /^127(?:\.\d{1,3}){3}$/.test(url.hostname);
     if (
-        !(url.protocol === 'https:' || (url.protocol === 'http:' && loopback)) ||
+        !(url.protocol === 'https:' || (url.protocol === 'http:' && (allowInsecureHttp || loopback))) ||
         url.username !== '' ||
         url.password !== '' ||
         url.hash !== ''
     ) {
-        throw new TypeError(`${name} must be an absolute HTTPS URL or a loopback HTTP URL.`);
+        const message = allowInsecureHttp
+            ? `${name} must be an absolute HTTP or HTTPS URL without credentials or fragment.`
+            : `${name} must be an absolute HTTPS URL or a loopback HTTP URL.`;
+        throw new TypeError(message);
     }
     return value;
 }

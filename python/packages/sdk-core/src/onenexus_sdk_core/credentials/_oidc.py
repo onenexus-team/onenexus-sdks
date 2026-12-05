@@ -474,6 +474,7 @@ async def discover(
     response = await http.get(
         canonical + "/.well-known/openid-configuration",
         headers={"Accept": "application/json"},
+        follow_redirects=False,
     )
     return _handle_discovery_response(response, canonical, clock)
 
@@ -489,6 +490,7 @@ def discover_sync(
     response = http.get(
         canonical + "/.well-known/openid-configuration",
         headers={"Accept": "application/json"},
+        follow_redirects=False,
     )
     return _handle_discovery_response(response, canonical, clock)
 
@@ -505,6 +507,7 @@ async def request_token(
         token_endpoint,
         data=form,
         headers={"Accept": "application/json"},
+        follow_redirects=False,
     )
     return _handle_token_response(response, clock=clock)
 
@@ -521,6 +524,7 @@ def request_token_sync(
         token_endpoint,
         data=form,
         headers={"Accept": "application/json"},
+        follow_redirects=False,
     )
     return _handle_token_response(response, clock=clock)
 

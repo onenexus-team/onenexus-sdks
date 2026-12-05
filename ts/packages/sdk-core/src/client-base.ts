@@ -140,9 +140,10 @@ export abstract class ClientBase {
     }
 
     /**
-     * Request configuration for a mutating operation: the caller's (validated)
-     * idempotency key or a new one. Built once per call, so automatic retries
-     * resend the same key.
+     * Request configuration for a mutating operation: attaches the caller's
+     * idempotency key (validated asynchronously by the transport middleware) or
+     * a new random UUID. Built once per call, so automatic retries resend the
+     * same key.
      */
     protected mutationConfig(options?: PlatformMutationOptions): RequestConfiguration<object> {
         const key = options?.idempotencyKey ?? globalThis.crypto.randomUUID();

@@ -35,7 +35,7 @@ EXPECTED = {
         "OneNexus.Sdk.MLOps",
         "OneNexus.Observability",
     ),
-    "go": ("observability",),
+    "go": ("observability", "sdkcore"),
 }
 
 NEXUSAI_PINNED_DEPS = (
@@ -83,7 +83,7 @@ def verify(language, version, directory):
             f"onenexus-team-{n}-{version}.tgz" for n in EXPECTED["typescript"]
         },
         "dotnet": {f"{n}.{version}.nupkg" for n in EXPECTED["dotnet"]},
-        "go": {f"observability-go-v{version}.zip"},
+        "go": {f"{n}-go-v{version}.zip" for n in EXPECTED["go"]},
     }[language]
     if {p.name for p in root.iterdir()} != expected:
         raise ValueError("unexpected_sdk_artifact_inventory")
@@ -174,8 +174,9 @@ def verify(language, version, directory):
             ):
                 raise ValueError("separate_contract_dependency")
         else:
+            module_name = name.removesuffix(f"-go-v{version}.zip")
             prefix = (
-                f"github.com/onenexus-team/onenexus-sdks/go/packages/observability@v{version}/"
+                f"github.com/onenexus-team/onenexus-sdks/go/packages/{module_name}@v{version}/"
             )
             with zipfile.ZipFile(path) as z:
                 if any(not n.startswith(prefix) for n in z.namelist()):
@@ -183,7 +184,11 @@ def verify(language, version, directory):
                 mod = z.read(prefix + "go.mod").decode()
                 if "contracts/log-correlation" in mod or "\nreplace " in mod:
                     raise ValueError("separate_contract_dependency")
-                z.read(prefix + "schema.json")
+                if module_name == "observability":
+                    z.read(prefix + "schema.json")
+                elif module_name == "sdkcore":
+                    if re.search(r"(?m)^\s*require(?:\s|\()", mod):
+                        raise ValueError("unexpected_go_sdkcore_dependency")
     return len(expected)
 
 
