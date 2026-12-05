@@ -43,13 +43,22 @@ class ClientBase:
         retry: RetryConfig | None = None,
         timeout: float | None = DEFAULT_TIMEOUT,
         http: httpx.AsyncClient | None = None,
-        allow_insecure_http: bool = False,
+        allow_insecure_http: bool | None = None,
     ) -> None:
+        effective_allow_insecure = (
+            allow_insecure_http
+            if allow_insecure_http is not None
+            else (
+                sdk.allow_insecure_http or sdk.services._allows_insecure(base_url)
+                if sdk is not None
+                else False
+            )
+        )
         self._base_url = validate_endpoint(
             base_url,
             "base_url",
             allow_query=False,
-            allow_insecure_http=allow_insecure_http,
+            allow_insecure_http=effective_allow_insecure,
         )
         self._credentials = credentials
         if context is not None:

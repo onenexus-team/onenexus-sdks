@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { AuthenticationError } from '../../src/credentials/credentials.js';
 import { WorkloadIdentityCredentials } from '../../src/credentials/workload-identity.js';
 import {
+    fileSubjectTokenProvider,
     WORKLOAD_IDENTITY_GRANT_TYPE,
     WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE,
     WorkloadIdentityFileCredentials,
@@ -56,6 +57,7 @@ describe('WorkloadIdentityFileCredentials', () => {
             scopes: ['inference:invoke'],
             tokenPath,
         });
+        expect(credentials).toBeInstanceOf(WorkloadIdentityCredentials);
 
         const token = await credentials.resolve(context);
         expect(token.accessToken).toBe('wif-at-1');
@@ -189,6 +191,21 @@ describe('WorkloadIdentityFileCredentials', () => {
 
         await expect(credentials.resolve(context)).rejects.toBeInstanceOf(AuthenticationError);
     });
+
+    it('works with fileSubjectTokenProvider and sdk.createWorkloadIdentityCredentials', async () => {
+        mock.queueTokenResponse({ access_token: 'wif-factory-at', expires_in: 3600 });
+
+        const context = testContext();
+        const sdk = new OneNexusSdk({ context });
+        const credentials = sdk.createWorkloadIdentityCredentials({
+            issuer: mock.issuer,
+            subjectTokenProvider: fileSubjectTokenProvider(tokenPath),
+        });
+
+        const token = await credentials.resolve(context);
+        expect(token.accessToken).toBe('wif-factory-at');
+        expect(mock.tokenRequests[0]!.form['subject_token']).toBe('initial-workload-identity-token');
+    });
 });
 
 describe('WorkloadIdentityCredentials', () => {
@@ -197,18 +214,23 @@ describe('WorkloadIdentityCredentials', () => {
         mock.queueTokenResponse({ access_token: 'svid-cas-2', expires_in: 3600 });
 
         let count = 0;
+        let sawSignal = false;
         const context = testContext();
         const sdk = new OneNexusSdk({ context });
         const credentials = sdk.createWorkloadIdentityCredentials({
             issuer: mock.issuer,
             audience: 'internal-api',
             scopes: ['read'],
-            subjectTokenProvider: () => Promise.resolve(`  svid-${++count}\n`),
+            subjectTokenProvider: ({ signal }) => {
+                sawSignal = signal !== undefined;
+                return Promise.resolve(`  svid-${++count}\n`);
+            },
         });
 
         expect(credentials).toBeInstanceOf(WorkloadIdentityCredentials);
         const first = await credentials.resolve(context);
         expect(first.accessToken).toBe('svid-cas-1');
+        expect(sawSignal).toBe(true);
 
         advanceServerClock(context, 3_700_000);
         const second = await credentials.resolve(context);
@@ -219,12 +241,50 @@ describe('WorkloadIdentityCredentials', () => {
         expect(mock.tokenRequests[0]!.form['scope']).toBe('read');
     });
 
-    it('rejects empty tokens returned by subjectTokenProvider', async () => {
+    it('bounds hung subjectTokenProvider by sdk.timeoutMs and retries on the next resolve()', async () => {
+        mock.queueTokenResponse({ access_token: 'recovered-at', expires_in: 3600 });
+
+        let calls = 0;
         const context = testContext();
-        const credentials = new WorkloadIdentityCredentials({
+        const sdk = new OneNexusSdk({ context, timeoutMs: 40 });
+        const credentials = sdk.createWorkloadIdentityCredentials({
+            issuer: mock.issuer,
+            subjectTokenProvider: () => {
+                calls++;
+                if (calls === 1) {
+                    // Intentionally ignores signal and never settles.
+                    return new Promise<string>(() => {});
+                }
+                return 'recovered-svid';
+            },
+        });
+
+        await expect(credentials.resolve(context)).rejects.toMatchObject({ name: 'TimeoutError' });
+        const recovered = await credentials.resolve(context);
+        expect(recovered.accessToken).toBe('recovered-at');
+        expect(calls).toBe(2);
+    });
+
+    it('validates issuer eagerly in constructor and rejects empty or non-string tokens', async () => {
+        expect(
+            () =>
+                new WorkloadIdentityCredentials({
+                    issuer: 'http://insecure.example.test',
+                    subjectTokenProvider: () => 'tok',
+                }),
+        ).toThrow(TypeError);
+
+        const context = testContext();
+        const emptyCredentials = new WorkloadIdentityCredentials({
             issuer: mock.issuer,
             subjectTokenProvider: () => '   ',
         });
-        await expect(credentials.resolve(context)).rejects.toThrow(/empty/i);
+        await expect(emptyCredentials.resolve(context)).rejects.toThrow(/empty/i);
+
+        const badTypeCredentials = new WorkloadIdentityCredentials({
+            issuer: mock.issuer,
+            subjectTokenProvider: () => ({ token: 'oops' }) as unknown as string,
+        });
+        await expect(badTypeCredentials.resolve(context)).rejects.toThrow(TypeError);
     });
 });

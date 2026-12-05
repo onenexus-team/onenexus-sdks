@@ -1,14 +1,12 @@
 import { readFile } from 'node:fs/promises';
 
-import type { ServerMetadata } from 'openid-client';
-
-import type { AccessToken, ClientContext, Credentials } from '../credentials/credentials.js';
 import {
+    type SubjectTokenProvider,
     WORKLOAD_IDENTITY_GRANT_TYPE,
     WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE,
     WorkloadIdentityCredentials,
+    type WorkloadIdentityCredentialsConfig,
 } from '../credentials/workload-identity.js';
-import type { OneNexusSdk } from '../sdk.js';
 
 export { WORKLOAD_IDENTITY_GRANT_TYPE, WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE };
 
@@ -20,6 +18,31 @@ export { WORKLOAD_IDENTITY_GRANT_TYPE, WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE };
 export const DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH = '/var/run/secrets/onenexus/token';
 
 /**
+ * Create a Node {@link SubjectTokenProvider} that reads and trims a file-mounted
+ * workload identity token on every refresh.
+ *
+ * Useful with `sdk.createWorkloadIdentityCredentials({ subjectTokenProvider: fileSubjectTokenProvider() })`
+ * in Node environments where the root entrypoint cannot import `node:fs/promises`.
+ */
+export function fileSubjectTokenProvider(
+    tokenPath = DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH,
+): SubjectTokenProvider {
+    return async ({ signal }) => {
+        // Read on every refresh — the runtime rotates the projection in place.
+        const identityToken = (
+            await readFile(tokenPath, {
+                encoding: 'utf-8',
+                ...(signal !== undefined && { signal }),
+            })
+        ).trim();
+        if (identityToken.length === 0) {
+            throw new Error(`Workload identity token file '${tokenPath}' is empty.`);
+        }
+        return identityToken;
+    };
+}
+
+/**
  * Configuration for {@link WorkloadIdentityFileCredentials}.
  *
  * Runtime-agnostic by design: the credential knows only about *a file that
@@ -28,26 +51,14 @@ export const DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH = '/var/run/secrets/onenexus/t
  * projected ServiceAccount token), and CAS exchanges that token for a CAS
  * access token.
  */
-export interface WorkloadIdentityFileCredentialsConfig {
-    /** OIDC issuer. Defaults to the SDK's `cas` endpoint, else `https://auth.onenexus.cloud`. */
-    readonly issuer?: string;
+export interface WorkloadIdentityFileCredentialsConfig
+    extends Omit<WorkloadIdentityCredentialsConfig, 'subjectTokenProvider'> {
     /**
      * Path to the runtime-mounted identity token. Defaults to
      * {@link DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH}. Override in tests or for
      * non-standard projections.
      */
     readonly tokenPath?: string;
-    /**
-     * Optional OAuth `client_id` compatibility override. By default this
-     * credential sends no `client_id`; the workload identity is the file token.
-     */
-    readonly clientId?: string;
-    readonly audience?: string;
-    readonly scopes?: readonly string[];
-    /** Pre-resolved server metadata. When supplied, skips OIDC discovery. */
-    readonly serverMetadata?: ServerMetadata;
-    /** SDK whose fetch, timeout and endpoints OIDC calls use. Defaults to a new `OneNexusSdk()`. */
-    readonly sdk?: OneNexusSdk;
 }
 
 /**
@@ -62,30 +73,11 @@ export interface WorkloadIdentityFileCredentialsConfig {
  * token mount is a Node filesystem read. Browser bundles cannot include this;
  * importing this subpath in a browser build errors on `node:fs/promises`.
  */
-export class WorkloadIdentityFileCredentials implements Credentials {
-    private readonly inner: WorkloadIdentityCredentials;
-
-    constructor(config: WorkloadIdentityFileCredentialsConfig = {}) {
-        const tokenPath = config.tokenPath ?? DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH;
-        this.inner = new WorkloadIdentityCredentials({
+export class WorkloadIdentityFileCredentials extends WorkloadIdentityCredentials {
+    constructor({ tokenPath, ...config }: WorkloadIdentityFileCredentialsConfig = {}) {
+        super({
             ...config,
-            subjectTokenProvider: async (signal?: AbortSignal) => {
-                // Read on every refresh — the runtime rotates the projection in place.
-                const identityToken = (
-                    await readFile(tokenPath, {
-                        encoding: 'utf-8',
-                        ...(signal !== undefined && { signal }),
-                    })
-                ).trim();
-                if (identityToken.length === 0) {
-                    throw new Error(`Workload identity token file '${tokenPath}' is empty.`);
-                }
-                return identityToken;
-            },
+            subjectTokenProvider: fileSubjectTokenProvider(tokenPath),
         });
-    }
-
-    resolve(context: ClientContext, signal?: AbortSignal): Promise<AccessToken> {
-        return this.inner.resolve(context, signal);
     }
 }

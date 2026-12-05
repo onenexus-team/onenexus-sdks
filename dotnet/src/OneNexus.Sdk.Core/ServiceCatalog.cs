@@ -9,15 +9,19 @@ namespace OneNexus.Sdk.Core;
 public sealed class ServiceCatalog
 {
     private readonly Dictionary<string, Uri> _endpoints;
+    private readonly HashSet<string> _insecureServices;
 
-    private ServiceCatalog(Dictionary<string, Uri> endpoints)
+    private ServiceCatalog(Dictionary<string, Uri> endpoints, HashSet<string> insecureServices)
     {
         _endpoints = endpoints;
+        _insecureServices = insecureServices;
         Endpoints = new ReadOnlyDictionary<string, Uri>(_endpoints);
     }
 
     /// <summary>An empty catalog with no configured service overrides.</summary>
-    public static ServiceCatalog Empty { get; } = new ServiceCatalog(new Dictionary<string, Uri>(StringComparer.OrdinalIgnoreCase));
+    public static ServiceCatalog Empty { get; } = new ServiceCatalog(
+        new Dictionary<string, Uri>(StringComparer.OrdinalIgnoreCase),
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>The configured service endpoints indexed by case-insensitive service name.</summary>
     public IReadOnlyDictionary<string, Uri> Endpoints { get; }
@@ -41,7 +45,17 @@ public sealed class ServiceCatalog
         {
             [serviceName] = validated,
         };
-        return new ServiceCatalog(copy);
+        var insecureCopy = new HashSet<string>(_insecureServices, StringComparer.OrdinalIgnoreCase);
+        if (allowInsecureHttp && validated.Scheme == Uri.UriSchemeHttp && !validated.IsLoopback)
+        {
+            insecureCopy.Add(serviceName);
+        }
+        else
+        {
+            insecureCopy.Remove(serviceName);
+        }
+
+        return new ServiceCatalog(copy, insecureCopy);
     }
 
     /// <summary>Looks up a configured endpoint for <paramref name="serviceName"/>.</summary>
@@ -49,5 +63,24 @@ public sealed class ServiceCatalog
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
         return _endpoints.TryGetValue(serviceName, out endpoint);
+    }
+
+    internal bool AllowsInsecure(Uri uri)
+    {
+        if (_insecureServices.Count == 0 || !uri.IsAbsoluteUri)
+        {
+            return false;
+        }
+
+        foreach (var serviceName in _insecureServices)
+        {
+            if (_endpoints.TryGetValue(serviceName, out Uri? configured)
+                && Uri.Compare(configured, uri, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) == 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

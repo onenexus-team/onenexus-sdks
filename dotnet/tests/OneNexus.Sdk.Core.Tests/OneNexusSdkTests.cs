@@ -4,6 +4,7 @@ using System.Collections.Specialized;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
@@ -94,8 +95,34 @@ public sealed class OneNexusSdkTests
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions { Endpoints = catalog });
         Assert.AreEqual(internalHttp, sdk.ResolveEndpoint("utility"));
         Assert.ThrowsExactly<ArgumentException>(() => sdk.ResolveEndpoint("other", overrideEndpoint: internalHttp));
-        Assert.AreEqual(internalHttp, sdk.ResolveEndpoint("other", allowInsecureHttp: true, overrideEndpoint: internalHttp));
-        Assert.AreEqual(internalHttp, sdk.ResolveEndpoint("other", allowInsecureHttp: true, defaultEndpoint: internalHttp));
+        Assert.AreEqual(internalHttp, sdk.ResolveEndpoint("other", overrideEndpoint: internalHttp, allowInsecureHttp: true));
+        Assert.AreEqual(internalHttp, sdk.ResolveEndpoint("other", defaultEndpoint: internalHttp, allowInsecureHttp: true));
+    }
+
+    [TestMethod]
+    public void ServiceCatalogInsecureHttpOptInFlowsToAdapterWithoutLeakingIntoOidcIssuer()
+    {
+        var billingHttp = new Uri("http://billing.platform.svc.cluster.local:8080");
+        var casHttp = new Uri("http://cas.platform.svc.cluster.local:8080");
+
+        ServiceCatalog catalog = ServiceCatalog.Create()
+            .With("billing", billingHttp, allowInsecureHttp: true)
+            .With("cas", casHttp, allowInsecureHttp: true);
+
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { Endpoints = catalog });
+
+        // Catalog HTTP opt-in carries into CreateRequestAdapter for that service origin.
+        IRequestAdapter adapter = sdk.CreateRequestAdapter(sdk.ResolveEndpoint("billing"));
+        Assert.AreEqual("http://billing.platform.svc.cluster.local:8080", adapter.BaseUrl);
+
+        // Overwriting the entry with HTTPS revokes the insecure opt-in for the prior HTTP origin.
+        ServiceCatalog hardened = catalog.With("billing", new Uri("https://billing.onenexus.cloud"));
+        using var hardenedSdk = new OneNexusSdk(new OneNexusSdkOptions { Endpoints = hardened });
+        Assert.ThrowsExactly<ArgumentException>(() => hardenedSdk.CreateRequestAdapter(billingHttp));
+
+        // OIDC discovery NEVER inherits a plain-HTTP catalog entry for "cas", and OidcOptions rejects query strings.
+        Assert.ThrowsExactly<ArgumentException>(() => sdk.CreateWorkloadIdentityCredentials(options: null));
+        Assert.ThrowsExactly<ArgumentException>(() => new OidcOptions(new Uri("https://issuer.example.test/?q=1")));
     }
 
     [TestMethod]
@@ -154,6 +181,15 @@ public sealed class OneNexusSdkTests
         var internalBase = new Uri("http://utility-service.platform.svc.cluster.local");
         Assert.ThrowsExactly<ArgumentException>(() => sdk.CreateRequestAdapter(internalBase));
 
+        // Null credentials send anonymous requests without failing.
+        IRequestAdapter anonymousAdapter = sdk.CreateRequestAdapter(internalBase, credentials: null, allowInsecureHttp: true);
+        await anonymousAdapter.SendNoContentAsync(new RequestInformation
+        {
+            HttpMethod = Method.GET,
+            UrlTemplate = "{+baseurl}/v1/public",
+        });
+        Assert.IsNull(observedAuth);
+
         TokenGrantCredentials credentials = sdk.CreateTokenGrantCredentials(
             new AccessToken("internal-token", DateTimeOffset.UtcNow.AddMinutes(5)));
         IRequestAdapter adapter = sdk.CreateRequestAdapter(internalBase, credentials, allowInsecureHttp: true);
@@ -166,9 +202,134 @@ public sealed class OneNexusSdkTests
         };
         await adapter.SendNoContentAsync(requestInfo);
 
-        Assert.AreEqual(2, requests);
+        Assert.AreEqual(3, requests);
         Assert.AreEqual(new Uri("http://utility-service.platform.svc.cluster.local/v1/ping"), observedUri);
         Assert.AreEqual("Bearer internal-token", observedAuth);
+    }
+
+    [TestMethod]
+    public async Task CreateRequestAdapterProtectsCredentialsAndNonIdempotentMutations()
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.FromUnixTimeSeconds(1800000000));
+        var attempts = 0;
+
+        using var http = new HttpClient(new TestHandler((request, _) =>
+        {
+            attempts++;
+            if (attempts == 1)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = new StringContent("""{"title":"Unavailable","status":503,"detail":"try later"}""", Encoding.UTF8, "application/problem+json"),
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+        }));
+
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions
+        {
+            HttpClient = http,
+            Context = new ClientContext(clock),
+            MaxRetries = 2,
+            MaxRetryDelay = TimeSpan.Zero,
+        });
+
+        TokenGrantCredentials credentials = sdk.CreateTokenGrantCredentials(
+            new AccessToken("secret-token", clock.GetUtcNow().AddMinutes(5)));
+        IRequestAdapter adapter = sdk.CreateRequestAdapter(new Uri("https://service.example.test"), credentials);
+
+        // Non-idempotent POST without X-Nx1-Idempotency-Key must NOT be retried on 503.
+        await Assert.ThrowsExactlyAsync<PlatformException>(() => adapter.SendNoContentAsync(new RequestInformation
+        {
+            HttpMethod = Method.POST,
+            UrlTemplate = "{+baseurl}/v1/jobs",
+        }));
+        Assert.AreEqual(1, attempts);
+
+        // POST with X-Nx1-Idempotency-Key IS retry-safe and succeeds on the second attempt.
+        attempts = 0;
+        var idempotentPost = new RequestInformation
+        {
+            HttpMethod = Method.POST,
+            UrlTemplate = "{+baseurl}/v1/jobs",
+        };
+        idempotentPost.Headers.Add("X-Nx1-Idempotency-Key", "job-create-1234567890");
+        await adapter.SendNoContentAsync(idempotentPost);
+        Assert.AreEqual(2, attempts);
+
+        // GET IS retry-safe and succeeds on the second attempt.
+        attempts = 0;
+        await adapter.SendNoContentAsync(new RequestInformation
+        {
+            HttpMethod = Method.GET,
+            UrlTemplate = "{+baseurl}/v1/jobs",
+        });
+        Assert.AreEqual(2, attempts);
+
+        // Refuses to send bearer credentials to a different origin.
+        attempts = 0;
+        var crossOrigin = new RequestInformation
+        {
+            HttpMethod = Method.GET,
+            URI = new Uri("https://evil.example.test/steal"),
+        };
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => adapter.SendNoContentAsync(crossOrigin));
+        Assert.AreEqual(0, attempts);
+
+        // Refuses plain HTTP when not opted in.
+        var plainHttp = new RequestInformation
+        {
+            HttpMethod = Method.GET,
+            URI = new Uri("http://service.example.test/downgrade"),
+        };
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => adapter.SendNoContentAsync(plainHttp));
+        Assert.AreEqual(0, attempts);
+    }
+
+    [TestMethod]
+    public async Task PublicSendAsyncEnforcesTimeoutAndObservesServerDateHeader()
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.FromUnixTimeSeconds(1800000000));
+        var serverDate = DateTimeOffset.FromUnixTimeSeconds(1800000120);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var mode = 0;
+
+        using var http = new HttpClient(new TestHandler(async (_, ct) =>
+        {
+            if (mode == 0)
+            {
+                var ok = new HttpResponseMessage(HttpStatusCode.OK);
+                ok.Headers.Date = serverDate;
+                return ok;
+            }
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }));
+
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions
+        {
+            HttpClient = http,
+            Context = new ClientContext(clock),
+            Timeout = TimeSpan.FromSeconds(15),
+        });
+
+        using (var probe = new HttpRequestMessage(HttpMethod.Get, new Uri("https://service.example.test/date")))
+        using (HttpResponseMessage response = await sdk.SendAsync(probe))
+        {
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        }
+        Assert.AreEqual(serverDate, sdk.Context.UtcNow);
+
+        mode = 1;
+        using var slow = new HttpRequestMessage(HttpMethod.Get, new Uri("https://service.example.test/slow"));
+        Task<HttpResponseMessage> pending = sdk.SendAsync(slow);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await clock.WaitForTimersAsync(1).WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Advance(TimeSpan.FromSeconds(15));
+
+        TaskCanceledException error = await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => pending);
+        Assert.IsInstanceOfType<TimeoutException>(error.InnerException);
     }
 
     [TestMethod]
@@ -193,14 +354,19 @@ public sealed class OneNexusSdkTests
         }));
 
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, Context = context });
+
+        // Regression check: calling CreateWorkloadIdentityCredentials(null) must compile unambiguously (no CS0121).
+        WorkloadIdentityFileCredentials defaultFileCredentials = sdk.CreateWorkloadIdentityCredentials(null);
+        Assert.IsNotNull(defaultFileCredentials);
+
         WorkloadIdentityCredentials credential = sdk.CreateWorkloadIdentityCredentials(
-            _ => Task.FromResult($"  svid-{++callCount}\n"),
             new OidcOptions(issuer)
             {
                 TokenEndpoint = endpoint,
                 Audience = "internal-api",
                 Scope = "read",
-            });
+            },
+            _ => Task.FromResult($"  svid-{++callCount}\n"));
 
         AccessToken first = await credential.GetTokenAsync(context);
         Assert.AreEqual("cas-1", first.Value);
@@ -212,8 +378,8 @@ public sealed class OneNexusSdkTests
         CollectionAssert.AreEqual(ExpectedRotatedTokens, observedSubjects);
 
         WorkloadIdentityCredentials emptyCredential = sdk.CreateWorkloadIdentityCredentials(
-            _ => Task.FromResult("   "),
-            new OidcOptions(issuer) { TokenEndpoint = endpoint });
+            new OidcOptions(issuer) { TokenEndpoint = endpoint },
+            _ => Task.FromResult("   "));
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() => emptyCredential.GetTokenAsync(context).AsTask());
     }
 
@@ -228,15 +394,15 @@ public sealed class OneNexusSdkTests
             Timeout = TimeSpan.FromSeconds(15),
         });
         WorkloadIdentityCredentials credential = sdk.CreateWorkloadIdentityCredentials(
+            new OidcOptions(new Uri("https://issuer.example.test"))
+            {
+                TokenEndpoint = new Uri("https://issuer.example.test/connect/token"),
+            },
             async ct =>
             {
                 started.TrySetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, ct);
                 return "never";
-            },
-            new OidcOptions(new Uri("https://issuer.example.test"))
-            {
-                TokenEndpoint = new Uri("https://issuer.example.test/connect/token"),
             });
 
         Task<AccessToken> pending = credential.GetTokenAsync(sdk.Context).AsTask();

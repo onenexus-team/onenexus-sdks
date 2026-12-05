@@ -74,11 +74,8 @@ public sealed class OneNexusSdk : IDisposable
     internal TimeSpan Timeout { get; }
 
     /// <summary>Resolves a service endpoint from an explicit override, the configured catalog, or a default URI.</summary>
-    public Uri ResolveEndpoint(string serviceName, Uri? overrideEndpoint = null, Uri? defaultEndpoint = null, string? fallbackServiceName = null)
-    {
-        ThrowIfDisposed();
-        return ResolveServiceEndpoint(serviceName, overrideEndpoint, defaultEndpoint, fallbackServiceName, allowInsecureHttp: false, nameof(overrideEndpoint));
-    }
+    public Uri ResolveEndpoint(string serviceName, Uri? overrideEndpoint, Uri? defaultEndpoint, string? fallbackServiceName) =>
+        ResolveEndpoint(serviceName, overrideEndpoint, defaultEndpoint, fallbackServiceName, allowInsecureHttp: false);
 
     /// <summary>
     /// Resolves a service endpoint from an explicit override, the configured catalog, or a default URI.
@@ -86,32 +83,29 @@ public sealed class OneNexusSdk : IDisposable
     /// </summary>
     public Uri ResolveEndpoint(
         string serviceName,
-        bool allowInsecureHttp,
         Uri? overrideEndpoint = null,
         Uri? defaultEndpoint = null,
-        string? fallbackServiceName = null)
+        string? fallbackServiceName = null,
+        bool allowInsecureHttp = false)
     {
         ThrowIfDisposed();
         return ResolveServiceEndpoint(serviceName, overrideEndpoint, defaultEndpoint, fallbackServiceName, allowInsecureHttp, nameof(overrideEndpoint));
     }
 
     /// <summary>
-    /// Sends an HTTP request through this SDK instance's shared <see cref="HttpClient"/>.
+    /// Sends an HTTP request through this SDK instance's shared <see cref="HttpClient"/> under the SDK's logical timeout
+    /// and updates the shared server clock from any returned HTTP <c>Date</c> header.
     /// </summary>
     /// <remarks>
     /// Use this seam for custom or internal service clients that do not use Kiota while still sharing the SDK's
-    /// connection pool, handler defaults, and disposal lifetime.
+    /// connection pool, handler defaults, logical timeout, clock observation, and disposal lifetime.
     /// </remarks>
-    public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        ThrowIfDisposed();
-        return _http.SendAsync(request, cancellationToken);
-    }
+    public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken = default) =>
+        SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken);
 
     /// <summary>
     /// Sends an HTTP request through this SDK instance's shared <see cref="HttpClient"/> with an explicit completion option
-    /// (for example, <see cref="HttpCompletionOption.ResponseHeadersRead"/> for streaming responses).
+    /// (for example, <see cref="HttpCompletionOption.ResponseHeadersRead"/> for streaming responses) under the SDK's logical timeout.
     /// </summary>
     public Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
@@ -120,18 +114,33 @@ public sealed class OneNexusSdk : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         ThrowIfDisposed();
-        return _http.SendAsync(request, completionOption, cancellationToken);
+        return WithTimeoutAsync(async ct =>
+        {
+            HttpResponseMessage response = await _http.SendAsync(request, completionOption, ct).ConfigureAwait(false);
+            if (response.Headers.Date is DateTimeOffset serverTime)
+            {
+                Context.Observe(serverTime);
+            }
+
+            return response;
+        }, cancellationToken);
     }
 
     /// <summary>
     /// Creates a Kiota <see cref="IRequestAdapter"/> wired to this SDK instance's shared HTTP transport, retry policy,
-    /// timeout budget, server clock observation, bearer authentication, and Problem Details error handling.
+    /// timeout budget, server clock observation, bearer authentication, and RFC 9457 Problem Details error handling.
     /// </summary>
+    /// <remarks>
+    /// Non-success HTTP responses are converted into <see cref="PlatformException"/> before Kiota's generated error
+    /// mappings run. When <paramref name="credentials"/> is <see langword="null"/>, requests are sent anonymously.
+    /// Only retry-safe methods (<c>GET</c>, <c>HEAD</c>, <c>OPTIONS</c>, <c>PUT</c>, <c>DELETE</c>) or requests carrying
+    /// an <c>X-Nx1-Idempotency-Key</c> header are retried automatically.
+    /// </remarks>
     public IRequestAdapter CreateRequestAdapter(
         Uri baseUrl,
         IAccessTokenCredential? credentials = null,
         bool allowInsecureHttp = false) =>
-        ServiceTransport.CreateAdapter(this, baseUrl, credentials, allowInsecureHttp);
+        ServiceTransport.CreateAdapter(this, baseUrl, credentials, allowInsecureHttp, publicSeamDefaults: true);
 
     /// <summary>Wraps a static access token obtained outside the SDK.</summary>
     public TokenGrantCredentials CreateTokenGrantCredentials(AccessToken accessToken)
@@ -156,8 +165,8 @@ public sealed class OneNexusSdk : IDisposable
 
     /// <summary>Creates workload identity credentials backed by a caller-supplied subject-token provider and this SDK instance's HTTP transport.</summary>
     public WorkloadIdentityCredentials CreateWorkloadIdentityCredentials(
-        Func<CancellationToken, Task<string>> subjectTokenProvider,
-        OidcOptions? options = null) =>
+        OidcOptions? options,
+        Func<CancellationToken, Task<string>> subjectTokenProvider) =>
         new WorkloadIdentityCredentials(this, subjectTokenProvider, options);
 
     /// <summary>Disposes the SDK-owned HTTP transport. An injected <see cref="HttpClient"/> remains caller-owned.</summary>
@@ -166,6 +175,27 @@ public sealed class OneNexusSdk : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) == 0 && _ownsHttp)
         {
             _http.Dispose();
+        }
+    }
+
+    internal Task<HttpResponseMessage> SendCoreAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        ThrowIfDisposed();
+        return _http.SendAsync(request, cancellationToken);
+    }
+
+    internal async Task<T> WithTimeoutAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        using TimeoutScope? timeout = CreateTimeoutScope(cancellationToken);
+        CancellationToken effectiveCt = timeout?.Token ?? cancellationToken;
+        try
+        {
+            return await operation(effectiveCt).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (timeout?.IsTimedOut == true)
+        {
+            throw CreateTimeoutException(ex);
         }
     }
 
@@ -182,9 +212,9 @@ public sealed class OneNexusSdk : IDisposable
     internal Uri ResolveCasIssuer(Uri? issuer)
     {
         ThrowIfDisposed();
-        return issuer is not null
-            ? OidcClient.ValidateEndpoint(issuer, nameof(issuer))
-            : ResolveServiceEndpoint(CasServiceName, null, DefaultCasEndpoint);
+        Uri resolved = issuer ?? ResolveServiceEndpoint(CasServiceName, null, DefaultCasEndpoint);
+        // OIDC discovery decides where secrets are posted; never inherit a catalog plain-HTTP opt-in.
+        return OidcClient.ValidateServiceEndpoint(resolved, nameof(issuer), allowInsecureHttp: false);
     }
 
     internal Uri ResolveServiceEndpoint(

@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace OneNexus.Sdk.Core;
@@ -26,28 +24,11 @@ public sealed class WorkloadIdentityFileCredentials : CachedCredentials
         _tokenPath = tokenPath;
     }
 
-    private protected override async Task<TokenGrant> RefreshAsync(ClientContext context)
-    {
-        using OneNexusSdk.TimeoutScope? timeout = _sdk.CreateTimeoutScope(CancellationToken.None);
-        CancellationToken cancellationToken = timeout?.Token ?? CancellationToken.None;
-        try
-        {
-            var subject = (await File.ReadAllTextAsync(_tokenPath, cancellationToken).ConfigureAwait(false)).Trim();
-            if (subject.Length == 0)
-            {
-                throw new InvalidDataException("The workload identity token file is empty.");
-            }
-
-            return await _oidc.ExchangeCoreAsync(new Dictionary<string, string>
-            {
-                ["grant_type"] = WorkloadIdentityCredentials.GrantType,
-                ["subject_token_type"] = WorkloadIdentityCredentials.SubjectTokenType,
-                ["subject_token"] = subject,
-            }, context, prior: null, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException ex) when (timeout?.IsTimedOut == true)
-        {
-            throw _sdk.CreateTimeoutException(ex);
-        }
-    }
+    private protected override Task<TokenGrant> RefreshAsync(ClientContext context) =>
+        WorkloadIdentityCredentials.ExchangeSubjectTokenAsync(
+            _sdk,
+            _oidc,
+            cancellationToken => File.ReadAllTextAsync(_tokenPath, cancellationToken),
+            "The workload identity token file is empty.",
+            context);
 }

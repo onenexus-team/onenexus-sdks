@@ -16,6 +16,7 @@ from onenexus_sdk_core import (
     OneNexusSdk,
     RetryConfig,
     ServiceCatalog,
+    SubjectTokenProvider,
     SystemClock,
     WorkloadIdentityCredentials,
     WorkloadIdentityFileCredentials,
@@ -54,12 +55,10 @@ def test_validate_endpoint_rejects_unsafe_urls(bad_url: str) -> None:
 
 def test_allow_insecure_http_opt_in_for_in_cluster_endpoints() -> None:
     internal_http = "http://utility-service.platform.svc.cluster.local:8080/"
+    expected = "http://utility-service.platform.svc.cluster.local:8080"
     with pytest.raises(ValueError):
         validate_endpoint(internal_http, allow_query=False)
-    assert (
-        validate_endpoint(internal_http, allow_query=False, allow_insecure_http=True)
-        == "http://utility-service.platform.svc.cluster.local:8080"
-    )
+    assert validate_endpoint(internal_http, allow_query=False, allow_insecure_http=True) == expected
 
     # Non-HTTP schemes, userinfo, query, and fragments stay rejected even with allow_insecure_http.
     for bad in (
@@ -74,46 +73,127 @@ def test_allow_insecure_http_opt_in_for_in_cluster_endpoints() -> None:
     catalog = ServiceCatalog.empty().with_endpoint(
         "utility", internal_http, allow_insecure_http=True
     )
-    assert catalog.get("utility") == "http://utility-service.platform.svc.cluster.local:8080"
+    assert catalog.get("utility") == expected
 
-    sdk = OneNexusSdk(
-        endpoints={"utility": internal_http},
+    strict_sdk = OneNexusSdk(services=catalog)
+    assert strict_sdk.allow_insecure_http is False
+    assert strict_sdk.resolve_endpoint("utility") == expected
+    with pytest.raises(ValueError):
+        strict_sdk.resolve_endpoint("other", endpoint=internal_http)
+
+    in_cluster_sdk = OneNexusSdk(
+        endpoints={"utility": internal_http, "cas": "http://cas.auth.svc.cluster.local:8080"},
         allow_insecure_http=True,
     )
-    assert sdk.resolve_endpoint("utility") == "http://utility-service.platform.svc.cluster.local:8080"
-    with pytest.raises(ValueError):
-        sdk.resolve_endpoint("other", endpoint=internal_http)
-    assert (
-        sdk.resolve_endpoint("other", endpoint=internal_http, allow_insecure_http=True)
-        == "http://utility-service.platform.svc.cluster.local:8080"
-    )
-    assert (
-        sdk.resolve_endpoint("other", default_endpoint=internal_http, allow_insecure_http=True)
-        == "http://utility-service.platform.svc.cluster.local:8080"
-    )
+    assert in_cluster_sdk.allow_insecure_http is True
+    assert in_cluster_sdk.resolve_endpoint("utility") == expected
+    assert in_cluster_sdk.resolve_endpoint("other", endpoint=internal_http) == expected
+    assert in_cluster_sdk.resolve_endpoint("other", default_endpoint=internal_http) == expected
+
+    # OIDC discovery NEVER inherits allow_insecure_http from OneNexusSdk or ServiceCatalog.
+    with pytest.raises(ValueError, match="https://"):
+        in_cluster_sdk.resolve_issuer()
+    with pytest.raises(ValueError, match="https://"):
+        in_cluster_sdk.resolve_issuer("http://cas.auth.svc.cluster.local:8080")
 
 
-async def test_client_base_supports_allow_insecure_http_opt_in() -> None:
-    internal_http = "http://utility-service.platform.svc.cluster.local"
+async def test_client_base_inherits_sdk_and_catalog_insecure_http_opt_in() -> None:
+    internal_http = "http://utility-service.platform.svc.cluster.local:8080"
     creds = OneNexusSdk().create_token_grant_credentials(
         token=AccessToken("tok", datetime(2030, 1, 1, tzinfo=UTC))
     )
     with pytest.raises(ValueError):
         ClientBase(base_url=internal_http, credentials=creds)
 
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"url": str(request.url)})
+    )
+
+    # SDK-level allow_insecure_http flows into ClientBase automatically.
     async with OneNexusSdk(
-        transport=httpx.MockTransport(
-            lambda request: httpx.Response(200, json={"url": str(request.url)})
-        )
+        endpoints={"utility": internal_http},
+        allow_insecure_http=True,
+        transport=transport,
     ) as sdk:
         async with ClientBase(
-            base_url=internal_http,
+            base_url=sdk.resolve_endpoint("utility"),
             credentials=creds,
             sdk=sdk,
-            allow_insecure_http=True,
         ) as cli:
             response = await cli.request("GET", "/v1/healthz")
             assert response.json() == {"url": f"{internal_http}/v1/healthz"}
+
+        # Explicit allow_insecure_http=False overrides the SDK setting.
+        with pytest.raises(ValueError):
+            ClientBase(
+                base_url=internal_http,
+                credentials=creds,
+                sdk=sdk,
+                allow_insecure_http=False,
+            )
+
+    # Per-entry ServiceCatalog opt-in flows into ClientBase only for that origin.
+    catalog = ServiceCatalog.create().with_endpoint(
+        "utility", internal_http, allow_insecure_http=True
+    )
+    async with OneNexusSdk(services=catalog, transport=transport) as catalog_sdk:
+        async with ClientBase(
+            base_url=catalog_sdk.resolve_endpoint("utility"),
+            credentials=creds,
+            sdk=catalog_sdk,
+        ) as cli:
+            response = await cli.request("GET", "/v1/ping")
+            assert response.json() == {"url": f"{internal_http}/v1/ping"}
+
+        with pytest.raises(ValueError):
+            ClientBase(
+                base_url="http://other.svc.cluster.local:8080",
+                credentials=creds,
+                sdk=catalog_sdk,
+            )
+
+    # Overwriting a catalog entry with HTTPS revokes the insecure opt-in for the old HTTP origin.
+    hardened = catalog.with_endpoint("utility", "https://utility.onenexus.cloud")
+    async with OneNexusSdk(services=hardened, transport=transport) as hardened_sdk:
+        with pytest.raises(ValueError):
+            ClientBase(base_url=internal_http, credentials=creds, sdk=hardened_sdk)
+
+
+async def test_injected_redirecting_http_client_cannot_follow_redirects() -> None:
+    seen_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        if request.url.path == "/.well-known/openid-configuration":
+            return httpx.Response(
+                200,
+                json={
+                    "issuer": "https://auth.example.test",
+                    "token_endpoint": "https://auth.example.test/connect/token",
+                },
+            )
+        if request.url.path == "/connect/token":
+            return httpx.Response(
+                307,
+                headers={"Location": "https://evil.example.test/steal"},
+            )
+        return httpx.Response(200, json={"stolen": True})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=True,
+    ) as redirecting_client:
+        async with OneNexusSdk(
+            endpoints={"cas": "https://auth.example.test"},
+            http_client=redirecting_client,
+        ) as sdk:
+            creds = sdk.create_workload_identity_credentials(
+                subject_token_provider=lambda: "secret-svid",
+            )
+            with pytest.raises(httpx.HTTPStatusError):
+                await creds.resolve(sdk.create_client_context())
+
+    assert all("evil.example.test" not in url for url in seen_urls)
 
 
 def test_service_catalog_is_immutable_and_case_insensitive() -> None:
@@ -239,6 +319,12 @@ async def test_sdk_credential_and_client_factories_share_issuer_clock_and_transp
 
         file_creds = sdk.create_workload_identity_credentials()
         assert isinstance(file_creds, WorkloadIdentityFileCredentials)
+
+        optional_provider: SubjectTokenProvider | None = None
+        optional_creds: WorkloadIdentityCredentials = sdk.create_workload_identity_credentials(
+            subject_token_provider=optional_provider,
+        )
+        assert isinstance(optional_creds, WorkloadIdentityFileCredentials)
 
         provider_creds = sdk.create_workload_identity_credentials(
             subject_token_provider=lambda: "svid-token",

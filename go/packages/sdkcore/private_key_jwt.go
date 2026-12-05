@@ -27,6 +27,7 @@ const (
 
 	clientAssertionJWTType   = "client-authentication+jwt"
 	clientAssertionLifetimeS = 60
+	minRSAKeyBits            = 2048
 )
 
 // SigningKey holds a registered private signing key and its JWT key ID.
@@ -41,11 +42,13 @@ type SigningKey struct {
 	Signer crypto.Signer
 }
 
-// SigningKeyProvider supplies a SigningKey on each token mint, supporting live key rotation.
+// SigningKeyProvider supplies a SigningKey on each token mint, supporting live
+// key rotation. Implementations must honor ctx cancellation and deadlines so
+// token acquisition stays bounded by the SDK timeout.
 type SigningKeyProvider func(ctx context.Context) (SigningKey, error)
 
-// PrivateKeyJwtConfig configures PrivateKeyJwtCredentials.
-type PrivateKeyJwtConfig struct {
+// PrivateKeyJWTConfig configures PrivateKeyJWTCredentials.
+type PrivateKeyJWTConfig struct {
 	OIDCOptions
 	// SigningKey is a static signing key. Supply either SigningKey or SigningKeyProvider.
 	SigningKey *SigningKey
@@ -53,18 +56,20 @@ type PrivateKeyJwtConfig struct {
 	SigningKeyProvider SigningKeyProvider
 }
 
-// PrivateKeyJwtCredentials acquires CAS access tokens via OAuth 2.0
+// PrivateKeyJWTCredentials acquires CAS access tokens via OAuth 2.0
 // client_credentials authenticated with a signed private_key_jwt assertion.
-type PrivateKeyJwtCredentials struct {
-	oidc        *oidcClient
-	cache       *TokenCache
-	keyProvider SigningKeyProvider
+type PrivateKeyJWTCredentials struct {
+	cache *TokenCache
 }
 
-// NewPrivateKeyJwtCredentials constructs PrivateKeyJwtCredentials backed by this SDK's HTTP transport.
-func (s *SDK) NewPrivateKeyJwtCredentials(cfg PrivateKeyJwtConfig) (*PrivateKeyJwtCredentials, error) {
+// NewPrivateKeyJWTCredentials constructs PrivateKeyJWTCredentials backed by
+// this SDK's HTTP transport.
+func (s *SDK) NewPrivateKeyJWTCredentials(cfg PrivateKeyJWTConfig) (*PrivateKeyJWTCredentials, error) {
+	if s == nil {
+		return nil, errors.New("sdkcore: SDK must not be nil")
+	}
 	if strings.TrimSpace(cfg.ClientID) == "" {
-		return nil, errors.New("sdkcore: PrivateKeyJwtCredentials requires ClientID")
+		return nil, errors.New("sdkcore: PrivateKeyJWTCredentials requires ClientID")
 	}
 	if (cfg.SigningKey == nil) == (cfg.SigningKeyProvider == nil) {
 		return nil, errors.New("sdkcore: supply exactly one of SigningKey or SigningKeyProvider")
@@ -87,26 +92,18 @@ func (s *SDK) NewPrivateKeyJwtCredentials(cfg PrivateKeyJwtConfig) (*PrivateKeyJ
 	if err != nil {
 		return nil, err
 	}
-	return &PrivateKeyJwtCredentials{
-		oidc:        oidc,
-		cache:       NewTokenCache(s.clock, s.refreshLeeway),
-		keyProvider: provider,
-	}, nil
-}
 
-// Token returns a fresh CAS access token, minting a new one via private_key_jwt when needed.
-func (c *PrivateKeyJwtCredentials) Token(ctx context.Context) (AccessToken, error) {
-	return c.cache.GetOrRefresh(ctx, func(refreshCtx context.Context, _ *TokenGrant) (TokenGrant, error) {
-		reqCtx, cancel := c.oidc.withTimeout(refreshCtx)
+	mint := func(refreshCtx context.Context, _ *TokenGrant) (TokenGrant, error) {
+		reqCtx, cancel := oidc.withTimeout(refreshCtx)
 		defer cancel()
 
 		// Discover before signing so any server Date header adjusts the clock
-		// before the first client assertion timestamps are stamped.
-		if _, err := c.oidc.discoverTokenEndpoint(reqCtx); err != nil {
+		// and the exact discovered issuer value is available for the aud claim.
+		if _, err := oidc.discoverTokenEndpoint(reqCtx); err != nil {
 			return TokenGrant{}, err
 		}
 
-		rawKey, err := c.keyProvider(reqCtx)
+		rawKey, err := provider(reqCtx)
 		if err != nil {
 			return TokenGrant{}, fmt.Errorf("sdkcore: resolve signing key: %w", err)
 		}
@@ -115,18 +112,27 @@ func (c *PrivateKeyJwtCredentials) Token(ctx context.Context) (AccessToken, erro
 			return TokenGrant{}, err
 		}
 
-		assertion, err := signClientAssertion(key, c.oidc.options.ClientID, c.oidc.issuer, c.oidc.sdk.clock.Now().Unix())
+		assertion, err := signClientAssertion(key, oidc.options.ClientID, oidc.audienceIssuer(), oidc.sdk.clock.Now().Unix())
 		if err != nil {
 			return TokenGrant{}, err
 		}
 		form := url.Values{
 			"grant_type":            {"client_credentials"},
-			"client_id":             {c.oidc.options.ClientID},
+			"client_id":             {oidc.options.ClientID},
 			"client_assertion_type": {ClientAssertionType},
 			"client_assertion":      {assertion},
 		}
-		return c.oidc.exchangeWithContext(reqCtx, form, nil)
-	})
+		return oidc.exchange(reqCtx, form, nil)
+	}
+
+	return &PrivateKeyJWTCredentials{
+		cache: NewTokenCache(mint, s.clock, s.refreshLeeway),
+	}, nil
+}
+
+// Token returns a fresh CAS access token, minting a new one via private_key_jwt when needed.
+func (c *PrivateKeyJWTCredentials) Token(ctx context.Context) (AccessToken, error) {
+	return c.cache.Token(ctx)
 }
 
 // ParsePEMPrivateKey decodes a PEM-encoded PKCS#8, PKCS#1 (RSA), or SEC 1 (EC)
@@ -174,8 +180,12 @@ func validateSigningKey(key SigningKey) (SigningKey, error) {
 	}
 	switch alg {
 	case "RS256", "PS256":
-		if _, ok := key.Signer.Public().(*rsa.PublicKey); !ok {
+		pub, ok := key.Signer.Public().(*rsa.PublicKey)
+		if !ok {
 			return SigningKey{}, fmt.Errorf("sdkcore: %s requires an RSA signing key", alg)
+		}
+		if pub.N == nil || pub.N.BitLen() < minRSAKeyBits {
+			return SigningKey{}, fmt.Errorf("sdkcore: %s requires an RSA signing key of at least %d bits", alg, minRSAKeyBits)
 		}
 	case "ES256":
 		pub, ok := key.Signer.Public().(*ecdsa.PublicKey)

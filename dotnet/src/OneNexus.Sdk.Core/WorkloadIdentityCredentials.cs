@@ -37,29 +37,30 @@ public sealed class WorkloadIdentityCredentials : CachedCredentials
         _subjectTokenProvider = subjectTokenProvider;
     }
 
-    private protected override async Task<TokenGrant> RefreshAsync(ClientContext context)
-    {
-        using OneNexusSdk.TimeoutScope? timeout = _sdk.CreateTimeoutScope(CancellationToken.None);
-        CancellationToken cancellationToken = timeout?.Token ?? CancellationToken.None;
-        try
+    private protected override Task<TokenGrant> RefreshAsync(ClientContext context) =>
+        ExchangeSubjectTokenAsync(_sdk, _oidc, _subjectTokenProvider, "The workload identity subject token is empty.", context);
+
+    internal static Task<TokenGrant> ExchangeSubjectTokenAsync(
+        OneNexusSdk sdk,
+        OidcClient oidc,
+        Func<CancellationToken, Task<string>> subjectTokenProvider,
+        string emptyTokenMessage,
+        ClientContext context) =>
+        sdk.WithTimeoutAsync(async cancellationToken =>
         {
-            string? raw = await _subjectTokenProvider(cancellationToken).ConfigureAwait(false);
+            await oidc.EnsureTokenEndpointAsync(cancellationToken).ConfigureAwait(false);
+            string? raw = await subjectTokenProvider(cancellationToken).ConfigureAwait(false);
             var subject = raw?.Trim() ?? string.Empty;
             if (subject.Length == 0)
             {
-                throw new InvalidDataException("The workload identity subject token is empty.");
+                throw new InvalidDataException(emptyTokenMessage);
             }
 
-            return await _oidc.ExchangeCoreAsync(new Dictionary<string, string>
+            return await oidc.ExchangeCoreAsync(new Dictionary<string, string>
             {
                 ["grant_type"] = GrantType,
                 ["subject_token_type"] = SubjectTokenType,
                 ["subject_token"] = subject,
             }, context, prior: null, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException ex) when (timeout?.IsTimedOut == true)
-        {
-            throw _sdk.CreateTimeoutException(ex);
-        }
-    }
+        });
 }

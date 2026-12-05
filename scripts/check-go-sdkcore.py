@@ -31,6 +31,7 @@ import (
 
 func TestInstalledSdkCoreSmoke(t *testing.T) {
 \tvar server *httptest.Server
+\tvar gotBearer string
 \tserver = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 \t\tw.Header().Set("Content-Type", "application/json")
 \t\tswitch r.URL.Path {
@@ -45,19 +46,21 @@ func TestInstalledSdkCoreSmoke(t *testing.T) {
 \t\t\t\t"token_type":   "Bearer",
 \t\t\t\t"expires_in":   120,
 \t\t\t})
+\t\tcase "/ping":
+\t\t\tgotBearer = r.Header.Get("Authorization")
+\t\t\tw.WriteHeader(http.StatusOK)
 \t\tdefault:
 \t\t\thttp.NotFound(w, r)
 \t\t}
 \t}))
 \tdefer server.Close()
 
-\tcatalog, err := sdkcore.DefaultServiceCatalog().WithOptions(
+\tcatalog, err := sdkcore.DefaultServiceCatalog().WithInsecureHTTP(
 \t\t"internal-svc",
 \t\t"http://internal-svc.cluster.local:8080/",
-\t\tsdkcore.ValidateEndpointOptions{AllowInsecureHTTP: true},
 \t)
 \tif err != nil {
-\t\tt.Fatalf("WithOptions failed: %v", err)
+\t\tt.Fatalf("WithInsecureHTTP failed: %v", err)
 \t}
 
 \tsdk, err := sdkcore.New(sdkcore.Options{Endpoints: catalog})
@@ -80,16 +83,20 @@ func TestInstalledSdkCoreSmoke(t *testing.T) {
 \tif err != nil {
 \t\tt.Fatalf("NewWorkloadIdentityCredentials failed: %v", err)
 \t}
-\ttok, err := wi.Token(context.Background())
-\tif err != nil || tok.Value != "installed-sdkcore-token" {
-\t\tt.Fatalf("wi.Token = (%+v, %v)", tok, err)
+\tresp, err := sdk.AuthorizedClient(wi).Get(server.URL + "/ping")
+\tif err != nil {
+\t\tt.Fatalf("AuthorizedClient.Get failed: %v", err)
+\t}
+\tresp.Body.Close()
+\tif gotBearer != "Bearer installed-sdkcore-token" {
+\t\tt.Fatalf("Authorization = %q, want %q", gotBearer, "Bearer installed-sdkcore-token")
 \t}
 
 \tecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 \tif err != nil {
 \t\tt.Fatalf("GenerateKey failed: %v", err)
 \t}
-\tpk, err := sdk.NewPrivateKeyJwtCredentials(sdkcore.PrivateKeyJwtConfig{
+\tpk, err := sdk.NewPrivateKeyJWTCredentials(sdkcore.PrivateKeyJWTConfig{
 \t\tOIDCOptions: sdkcore.OIDCOptions{
 \t\t\tIssuer:   server.URL,
 \t\t\tClientID: "smoke-client",
@@ -100,7 +107,7 @@ func TestInstalledSdkCoreSmoke(t *testing.T) {
 \t\t},
 \t})
 \tif err != nil {
-\t\tt.Fatalf("NewPrivateKeyJwtCredentials failed: %v", err)
+\t\tt.Fatalf("NewPrivateKeyJWTCredentials failed: %v", err)
 \t}
 \ttok2, err := pk.Token(context.Background())
 \tif err != nil || tok2.Value != "installed-sdkcore-token" {

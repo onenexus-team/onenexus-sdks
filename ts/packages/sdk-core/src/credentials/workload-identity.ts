@@ -6,10 +6,10 @@ import {
     discardBody,
     getResponseSignal,
     isResponseAbortError,
+    raceAbort,
     validateEndpoint,
 } from '../internal.js';
-import type { OneNexusSdk } from '../sdk.js';
-import { OneNexusSdk as DefaultOneNexusSdk } from '../sdk.js';
+import { OneNexusSdk } from '../sdk.js';
 import type { AccessToken, ClientContext, Credentials } from './credentials.js';
 import { AuthenticationError } from './credentials.js';
 import {
@@ -33,11 +33,21 @@ import {
 export const WORKLOAD_IDENTITY_GRANT_TYPE =
     'urn:onenexus:params:oauth:grant-type:workload-identity';
 
-/** Custom `subject_token_type` value for workload-identity JWT tokens. */
+/** Standard RFC 8693 `subject_token_type` value for JWT workload-identity tokens. */
 export const WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:jwt';
 
+/** Context passed to a {@link SubjectTokenProvider} on each refresh. */
+export interface SubjectTokenRequest {
+    /**
+     * Deadline signal for the shared refresh (`sdk.timeoutMs`), or `undefined`
+     * when `sdk.timeoutMs` is `Infinity`. This reflects the refresh budget
+     * rather than an individual caller's cancellation signal.
+     */
+    readonly signal?: AbortSignal;
+}
+
 /** Callback returning a fresh workload subject token on every refresh. */
-export type SubjectTokenProvider = (signal?: AbortSignal) => string | Promise<string>;
+export type SubjectTokenProvider = (request: SubjectTokenRequest) => string | Promise<string>;
 
 /** Configuration for {@link WorkloadIdentityCredentials}. */
 export interface WorkloadIdentityCredentialsConfig {
@@ -45,7 +55,10 @@ export interface WorkloadIdentityCredentialsConfig {
     readonly subjectTokenProvider: SubjectTokenProvider;
     /** OIDC issuer. Defaults to the SDK's `cas` endpoint, else `https://auth.onenexus.cloud`. */
     readonly issuer?: string;
-    /** Optional OAuth `client_id` compatibility override. */
+    /**
+     * Optional OAuth `client_id` compatibility override. By default this
+     * credential sends no `client_id`; the workload identity is the subject token.
+     */
     readonly clientId?: string;
     readonly audience?: string;
     readonly scopes?: readonly string[];
@@ -65,6 +78,7 @@ export interface WorkloadIdentityCredentialsConfig {
 export class WorkloadIdentityCredentials implements Credentials {
     private readonly config: WorkloadIdentityCredentialsConfig;
     private readonly sdk: OneNexusSdk;
+    private readonly resolvedIssuer: string | undefined;
     private readonly cache = new TokenCache();
     private readonly tokenEndpoint = new RetryableLazy<string>();
 
@@ -73,7 +87,10 @@ export class WorkloadIdentityCredentials implements Credentials {
             throw new TypeError('subjectTokenProvider must be a function.');
         }
         this.config = config;
-        this.sdk = config.sdk ?? new DefaultOneNexusSdk();
+        this.sdk = config.sdk ?? new OneNexusSdk();
+        if (config.serverMetadata === undefined) {
+            this.resolvedIssuer = this.sdk.resolveIssuer(config.issuer);
+        }
     }
 
     resolve(context: ClientContext, signal?: AbortSignal): Promise<AccessToken> {
@@ -85,7 +102,7 @@ export class WorkloadIdentityCredentials implements Credentials {
     private async discoverTokenEndpoint(fetch: ReturnType<typeof oidcFetch>): Promise<string> {
         let metadata: Partial<ServerMetadata> | undefined = this.config.serverMetadata;
         if (metadata === undefined) {
-            const issuer = this.sdk.resolveIssuer(this.config.issuer);
+            const issuer = this.resolvedIssuer ?? this.sdk.resolveIssuer(this.config.issuer);
             const response = await fetch(
                 `${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`,
                 {
@@ -97,11 +114,15 @@ export class WorkloadIdentityCredentials implements Credentials {
             );
             if (!response.ok) {
                 discardBody(response);
-                throw Object.assign(new Error('Workload identity OIDC discovery failed.'), {
-                    response: { status: response.status },
-                });
+                throw new Error(
+                    `Workload identity OIDC discovery failed with HTTP ${String(response.status)}.`,
+                );
             }
-            metadata = (await response.json()) as Partial<ServerMetadata>;
+            const parsed: unknown = await response.json();
+            if (parsed === null || typeof parsed !== 'object') {
+                throw new Error('Workload identity OIDC discovery response is not a JSON object.');
+            }
+            metadata = parsed;
             if (typeof metadata.issuer !== 'string' || !sameUrl(metadata.issuer, issuer)) {
                 throw new Error(
                     'Workload identity OIDC discovery issuer does not match the configured issuer.',
@@ -117,28 +138,38 @@ export class WorkloadIdentityCredentials implements Credentials {
 
     private async refresh(context: ClientContext): Promise<OidcTokenGrant> {
         const deadline = deadlineSignal(this.sdk.timeoutMs);
-        const raw = await this.config.subjectTokenProvider(deadline);
-        const identityToken = raw.trim();
-        if (identityToken.length === 0) {
-            throw new Error('Workload identity subject token provider returned an empty token.');
-        }
-
-        const parameters: Record<string, string> = {
-            grant_type: WORKLOAD_IDENTITY_GRANT_TYPE,
-            subject_token: identityToken,
-            subject_token_type: WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE,
-        };
-        if (this.config.clientId !== undefined) parameters['client_id'] = this.config.clientId;
-        if (this.config.audience !== undefined) parameters['audience'] = this.config.audience;
-        if (this.config.scopes !== undefined && this.config.scopes.length > 0) {
-            parameters['scope'] = this.config.scopes.join(' ');
-        }
-
         const fetch = oidcFetch(this.sdk.fetch, context.clock, deadline);
+        const request: SubjectTokenRequest = deadline === undefined ? {} : { signal: deadline };
+
         try {
             const tokenEndpoint = await this.tokenEndpoint.get(() =>
                 this.discoverTokenEndpoint(fetch),
             );
+            const raw: unknown = await raceAbort(
+                Promise.resolve().then(() => this.config.subjectTokenProvider(request)),
+                deadline,
+            );
+            if (typeof raw !== 'string') {
+                throw new TypeError(
+                    'Workload identity subject token provider must return a string.',
+                );
+            }
+            const identityToken = raw.trim();
+            if (identityToken.length === 0) {
+                throw new Error('Workload identity subject token provider returned an empty token.');
+            }
+
+            const parameters: Record<string, string> = {
+                grant_type: WORKLOAD_IDENTITY_GRANT_TYPE,
+                subject_token: identityToken,
+                subject_token_type: WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE,
+            };
+            if (this.config.clientId !== undefined) parameters['client_id'] = this.config.clientId;
+            if (this.config.audience !== undefined) parameters['audience'] = this.config.audience;
+            if (this.config.scopes !== undefined && this.config.scopes.length > 0) {
+                parameters['scope'] = this.config.scopes.join(' ');
+            }
+
             const response = await fetch(tokenEndpoint, {
                 method: 'POST',
                 body: new URLSearchParams(parameters),

@@ -10,5 +10,6 @@ export {
     WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE,
     WorkloadIdentityCredentials,
     type SubjectTokenProvider,
+    type SubjectTokenRequest,
     type WorkloadIdentityCredentialsConfig,
 } from './workload-identity.js';

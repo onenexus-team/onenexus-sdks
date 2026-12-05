@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -15,6 +18,9 @@ from onenexus_sdk_core import (
     SystemClock,
     WorkloadIdentityCredentials,
     WorkloadIdentityFileCredentials,
+)
+from onenexus_sdk_core.credentials.workload_identity import (
+    WorkloadIdentityCredentials as DirectWorkloadIdentityCredentials,
 )
 
 
@@ -38,6 +44,7 @@ def test_satisfies_credentials_protocol(tmp_path: Path) -> None:
     mock = MockOidc()
     token_file = tmp_path / "token"
     token_file.write_text("file-token")
+    assert DirectWorkloadIdentityCredentials is WorkloadIdentityCredentials
     assert isinstance(_creds(mock, token_file), Credentials)
 
 
@@ -167,6 +174,68 @@ async def test_pluggable_async_subject_token_provider_rotates() -> None:
     assert mock.token_requests[0]["scope"] == "read"
 
 
+async def test_sync_subject_token_provider_runs_off_event_loop() -> None:
+    mock = MockOidc()
+    mock.queue_token(access_token="offloaded-at", expires_in=3600)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocking_provider() -> str:
+        entered.set()
+        release.wait(timeout=5.0)
+        return "blocking-svid"
+
+    creds = WorkloadIdentityCredentials(
+        issuer=mock.issuer,
+        subject_token_provider=blocking_provider,
+        transport=mock.transport(),
+    )
+
+    resolve_task = asyncio.create_task(creds.resolve(_context()))
+
+    # Wait for the sync provider to enter on a worker thread while the event loop stays responsive.
+    loop_ticks = 0
+    deadline = time.monotonic() + 5.0
+    while not entered.is_set() and time.monotonic() < deadline:
+        await asyncio.sleep(0.01)
+        loop_ticks += 1
+    assert entered.is_set()
+
+    # Concurrent async task must still run while the blocking provider is parked.
+    concurrent_ran = False
+
+    async def concurrent_work() -> None:
+        nonlocal concurrent_ran
+        await asyncio.sleep(0.01)
+        concurrent_ran = True
+
+    await concurrent_work()
+    assert concurrent_ran is True
+
+    release.set()
+    token = await resolve_task
+    assert token.access_token == "offloaded-at"
+    assert mock.token_requests[0]["subject_token"] == "blocking-svid"
+
+
+async def test_non_string_subject_token_raises_type_error() -> None:
+    mock = MockOidc()
+
+    class FakeSvid:
+        token = "forgot-dot-token"
+
+    creds = WorkloadIdentityCredentials(
+        issuer=mock.issuer,
+        subject_token_provider=lambda: FakeSvid(),  # type: ignore[arg-type,return-value]
+        transport=mock.transport(),
+        sync_transport=mock.transport(),
+    )
+    with pytest.raises(TypeError, match="FakeSvid"):
+        await creds.resolve(_context())
+    with pytest.raises(TypeError, match="FakeSvid"):
+        creds.resolve_sync(_context())
+
+
 def test_pluggable_sync_provider_and_error_cases() -> None:
     mock = MockOidc()
     mock.queue_token(access_token="sync-svid-at", expires_in=3600)
@@ -186,7 +255,11 @@ def test_pluggable_sync_provider_and_error_cases() -> None:
     with pytest.raises(AuthenticationError, match="empty"):
         empty_creds.resolve_sync(_context())
 
+    called = False
+
     async def async_provider() -> str:
+        nonlocal called
+        called = True
         return "async-only"
 
     async_creds = WorkloadIdentityCredentials(
@@ -196,3 +269,4 @@ def test_pluggable_sync_provider_and_error_cases() -> None:
     )
     with pytest.raises(TypeError, match="synchronous"):
         async_creds.resolve_sync(_context())
+    assert called is False

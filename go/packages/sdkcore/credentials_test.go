@@ -1,6 +1,7 @@
 package sdkcore_test
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -13,6 +14,8 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -58,21 +61,30 @@ func (c *manualClock) Advance(d time.Duration) {
 	c.local = c.local.Add(d)
 }
 
-func TestTokenCacheSingleFlightAndCallerCancellation(t *testing.T) {
+type traceCtxKey struct{}
+
+func TestTokenCacheSingleFlightCallerCancellationAndContextValues(t *testing.T) {
 	t.Parallel()
 
 	clock := newManualClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
-	cache := sdkcore.NewTokenCache(clock, 30*time.Second)
 
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var mintCalls atomic.Int32
+	var seenTraceID atomic.Value
 
-	mint := func(_ context.Context, _ *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
+	mint := func(ctx context.Context, _ *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
+		if v, ok := ctx.Value(traceCtxKey{}).(string); ok {
+			seenTraceID.Store(v)
+		}
 		if mintCalls.Add(1) == 1 {
 			close(started)
 		}
 		<-release
+		// Leader cancellation must NOT cancel the shared refresh context.
+		if ctx.Err() != nil {
+			return sdkcore.TokenGrant{}, fmt.Errorf("shared refresh context unexpectedly canceled: %w", ctx.Err())
+		}
 		return sdkcore.TokenGrant{
 			AccessToken: sdkcore.AccessToken{
 				Value:     "tok-coalesced",
@@ -83,11 +95,14 @@ func TestTokenCacheSingleFlightAndCallerCancellation(t *testing.T) {
 		}, nil
 	}
 
-	// Start waiter 1 with a cancelable context.
-	ctx1, cancel1 := context.WithCancel(context.Background())
+	cache := sdkcore.NewTokenCache(mint, clock, 30*time.Second)
+
+	// Start waiter 1 with a cancelable context carrying a trace value.
+	baseCtx := context.WithValue(context.Background(), traceCtxKey{}, "trace-abc-123")
+	ctx1, cancel1 := context.WithCancel(baseCtx)
 	err1Ch := make(chan error, 1)
 	go func() {
-		_, err := cache.GetOrRefresh(ctx1, mint)
+		_, err := cache.Token(ctx1)
 		err1Ch <- err
 	}()
 
@@ -101,7 +116,7 @@ func TestTokenCacheSingleFlightAndCallerCancellation(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			tok, err := cache.GetOrRefresh(context.Background(), mint)
+			tok, err := cache.Token(context.Background())
 			tokens[idx] = tok.Value
 			errs[idx] = err
 		}(i)
@@ -119,6 +134,9 @@ func TestTokenCacheSingleFlightAndCallerCancellation(t *testing.T) {
 	if got := mintCalls.Load(); got != 1 {
 		t.Fatalf("mintCalls = %d, want 1", got)
 	}
+	if gotTrace, _ := seenTraceID.Load().(string); gotTrace != "trace-abc-123" {
+		t.Fatalf("mint saw trace value = %q, want %q", gotTrace, "trace-abc-123")
+	}
 	for i := range 4 {
 		if errs[i] != nil || tokens[i] != "tok-coalesced" {
 			t.Fatalf("waiter %d got (%q, %v), want (tok-coalesced, nil)", i, tokens[i], errs[i])
@@ -126,11 +144,17 @@ func TestTokenCacheSingleFlightAndCallerCancellation(t *testing.T) {
 	}
 }
 
-func TestTokenCacheShortLifetimeLeewayAndNoStaleFallback(t *testing.T) {
+func TestTokenCacheShortLifetimeLeewayNoStaleFallbackAndMintValidation(t *testing.T) {
 	t.Parallel()
 
 	clock := newManualClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
-	cache := sdkcore.NewTokenCache(clock, 30*time.Second)
+	boom := errors.New("upstream unavailable")
+	var mintCalled atomic.Bool
+
+	cache := sdkcore.NewTokenCache(func(context.Context, *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
+		mintCalled.Store(true)
+		return sdkcore.TokenGrant{}, boom
+	}, clock, 30*time.Second)
 
 	// 20s lifetime clamps leeway to 10s (lifetime / 2).
 	cache.Seed(sdkcore.TokenGrant{
@@ -144,28 +168,91 @@ func TestTokenCacheShortLifetimeLeewayAndNoStaleFallback(t *testing.T) {
 
 	// At t+5s (15s remaining > 10s clamped leeway), cache hit.
 	clock.Advance(5 * time.Second)
-	tok, err := cache.GetOrRefresh(context.Background(), func(context.Context, *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
-		t.Fatal("mint should not run while token is fresh")
-		return sdkcore.TokenGrant{}, nil
-	})
-	if err != nil || tok.Value != "short-lived" {
-		t.Fatalf("cache hit = (%q, %v), want short-lived", tok.Value, err)
+	tok, err := cache.Token(context.Background())
+	if err != nil || tok.Value != "short-lived" || mintCalled.Load() {
+		t.Fatalf("cache hit = (%q, %v), mintCalled=%t", tok.Value, err, mintCalled.Load())
 	}
 
 	// At t+11s (9s remaining <= 10s clamped leeway), refresh triggers; if mint fails, error is returned (never stale token).
 	clock.Advance(6 * time.Second)
-	boom := errors.New("upstream unavailable")
-	if _, err := cache.GetOrRefresh(context.Background(), func(context.Context, *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
-		return sdkcore.TokenGrant{}, boom
-	}); !errors.Is(err, boom) {
+	if _, err := cache.Token(context.Background()); !errors.Is(err, boom) {
 		t.Fatalf("failed refresh err = %v, want %v", err, boom)
+	}
+
+	// Mint returning blank token value is rejected.
+	blankCache := sdkcore.NewTokenCache(func(context.Context, *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
+		return sdkcore.TokenGrant{
+			AccessToken: sdkcore.AccessToken{
+				Value:     "   ",
+				ExpiresAt: clock.Now().Add(time.Minute),
+			},
+		}, nil
+	}, clock, 0)
+	if _, err := blankCache.Token(context.Background()); err == nil {
+		t.Fatal("TokenCache accepted blank minted access token")
+	}
+
+	// Mint returning non-future ExpiresAt is rejected.
+	expiredCache := sdkcore.NewTokenCache(func(context.Context, *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
+		return sdkcore.TokenGrant{
+			AccessToken: sdkcore.AccessToken{
+				Value:     "already-expired",
+				ExpiresAt: clock.Now(),
+			},
+		}, nil
+	}, clock, 0)
+	if _, err := expiredCache.Token(context.Background()); err == nil {
+		t.Fatal("TokenCache accepted non-future minted ExpiresAt")
 	}
 }
 
-func TestTokenGrantCredentialsStaticAndRefreshRotation(t *testing.T) {
+func TestSecretRedactionInFmtAndSlog(t *testing.T) {
+	t.Parallel()
+
+	grant := sdkcore.TokenGrant{
+		AccessToken: sdkcore.AccessToken{
+			Value:     "super-secret-access-token",
+			TokenType: "Bearer",
+			ExpiresAt: time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC),
+		},
+		RefreshToken: "super-secret-refresh-token",
+		IDToken:      "super-secret-id-token",
+		Scopes:       []string{"openid", "cas.read"},
+	}
+
+	formatted := fmt.Sprintf("%s | %v | %+v | %#v | %s | %v | %+v | %#v",
+		grant.AccessToken, grant.AccessToken, grant.AccessToken, grant.AccessToken,
+		grant, grant, grant, grant,
+	)
+	for _, secret := range []string{"super-secret-access-token", "super-secret-refresh-token", "super-secret-id-token"} {
+		if strings.Contains(formatted, secret) {
+			t.Fatalf("fmt output leaked %q: %s", secret, formatted)
+		}
+	}
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	logger.Info("grant snapshot", "token", grant.AccessToken, "grant", grant)
+	logged := buf.String()
+	for _, secret := range []string{"super-secret-access-token", "super-secret-refresh-token", "super-secret-id-token"} {
+		if strings.Contains(logged, secret) {
+			t.Fatalf("slog output leaked %q: %s", secret, logged)
+		}
+	}
+	if !strings.Contains(logged, "[REDACTED]") {
+		t.Fatalf("expected [REDACTED] marker in slog output: %s", logged)
+	}
+}
+
+func TestTokenGrantCredentialsStaticRefreshRotationAndOnRefresh(t *testing.T) {
 	t.Parallel()
 
 	clock := newManualClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+
+	// Zero ExpiresAt rejected on NewStaticTokenCredentials.
+	if _, err := sdkcore.NewStaticTokenCredentials(sdkcore.AccessToken{Value: "static-no-exp"}, clock, 30*time.Second); err == nil {
+		t.Fatal("NewStaticTokenCredentials accepted zero ExpiresAt")
+	}
 
 	// Static token returns ErrStaleCredentials once within leeway.
 	staticCreds, err := sdkcore.NewStaticTokenCredentials(sdkcore.AccessToken{
@@ -185,7 +272,7 @@ func TestTokenGrantCredentialsStaticAndRefreshRotation(t *testing.T) {
 		t.Fatalf("stale static token err = %v, want ErrStaleCredentials", err)
 	}
 
-	// Refreshable token rotates access token and preserves prior refresh_token / id_token / scopes when omitted.
+	// Refreshable token rotates access token, invokes OnRefresh, and preserves prior fields.
 	var refreshCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header()["Date"] = nil
@@ -206,9 +293,10 @@ func TestTokenGrantCredentialsStaticAndRefreshRotation(t *testing.T) {
 			refreshCalls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"access_token": "at-2",
-				"token_type":   "Bearer",
-				"expires_in":   120,
+				"access_token":  "at-2",
+				"refresh_token": "rt-2",
+				"token_type":    "Bearer",
+				"expires_in":    120,
 			})
 		default:
 			http.NotFound(w, r)
@@ -220,18 +308,42 @@ func TestTokenGrantCredentialsStaticAndRefreshRotation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sdkcore.New failed: %v", err)
 	}
-	creds, err := sdk.NewTokenGrantCredentials(sdkcore.TokenGrant{
-		AccessToken: sdkcore.AccessToken{
-			Value:     "at-1",
-			ExpiresAt: clock.Now().Add(5 * time.Second),
-			Lifetime:  60 * time.Second,
+
+	// Access token with zero ExpiresAt rejected on NewTokenGrantCredentials.
+	if _, err := sdk.NewTokenGrantCredentials(sdkcore.TokenGrantConfig{
+		Grant: sdkcore.TokenGrant{
+			AccessToken:  sdkcore.AccessToken{Value: "at-zero-exp"},
+			RefreshToken: "rt-1",
 		},
-		RefreshToken: "rt-1",
-		IDToken:      "id-1",
-		Scopes:       []string{"openid", "cas.read"},
-	}, sdkcore.OIDCOptions{
-		Issuer:   server.URL,
-		ClientID: "cli-client",
+		OIDCOptions: sdkcore.OIDCOptions{Issuer: server.URL},
+	}); err == nil {
+		t.Fatal("NewTokenGrantCredentials accepted access token with zero ExpiresAt")
+	}
+
+	var onRefreshCount atomic.Int32
+	var persisted sdkcore.TokenGrant
+	var creds *sdkcore.TokenGrantCredentials
+	creds, err = sdk.NewTokenGrantCredentials(sdkcore.TokenGrantConfig{
+		OIDCOptions: sdkcore.OIDCOptions{
+			Issuer:   server.URL,
+			ClientID: "cli-client",
+		},
+		Grant: sdkcore.TokenGrant{
+			AccessToken: sdkcore.AccessToken{
+				Value:     "at-1",
+				ExpiresAt: clock.Now().Add(5 * time.Second),
+				Lifetime:  60 * time.Second,
+			},
+			RefreshToken: "rt-1",
+			IDToken:      "id-1",
+			Scopes:       []string{"openid", "cas.read"},
+		},
+		OnRefresh: func(g sdkcore.TokenGrant) {
+			onRefreshCount.Add(1)
+			persisted = g
+			// Calling Snapshot inside OnRefresh must not deadlock.
+			_, _ = creds.Snapshot()
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewTokenGrantCredentials failed: %v", err)
@@ -244,13 +356,16 @@ func TestTokenGrantCredentialsStaticAndRefreshRotation(t *testing.T) {
 	if refreshCalls.Load() != 1 {
 		t.Fatalf("refreshCalls = %d, want 1", refreshCalls.Load())
 	}
+	if onRefreshCount.Load() != 1 || persisted.RefreshToken != "rt-2" || persisted.AccessToken.Value != "at-2" {
+		t.Fatalf("OnRefresh saw count=%d grant=(at=%q rt=%q)", onRefreshCount.Load(), persisted.AccessToken.Value, persisted.RefreshToken)
+	}
 	snap, ok := creds.Snapshot()
-	if !ok || snap.RefreshToken != "rt-1" || snap.IDToken != "id-1" || len(snap.Scopes) != 2 {
-		t.Fatalf("snapshot did not preserve prior fields: %+v", snap)
+	if !ok || snap.RefreshToken != "rt-2" || snap.IDToken != "id-1" || len(snap.Scopes) != 2 {
+		t.Fatalf("snapshot did not preserve/rotate fields: %+v", snap)
 	}
 }
 
-func TestPrivateKeyJwtCredentialsAlgorithmsAndSignatureVerification(t *testing.T) {
+func TestPrivateKeyJWTCredentialsAlgorithmsAndSignatureVerification(t *testing.T) {
 	t.Parallel()
 
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -260,6 +375,28 @@ func TestPrivateKeyJwtCredentialsAlgorithmsAndSignatureVerification(t *testing.T
 	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("ecdsa.GenerateKey failed: %v", err)
+	}
+
+	// Weak 1024-bit RSA key must be rejected.
+	weakRSA, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatalf("rsa.GenerateKey(1024) failed: %v", err)
+	}
+	sdkForWeak, err := sdkcore.New(sdkcore.Options{})
+	if err != nil {
+		t.Fatalf("sdkcore.New failed: %v", err)
+	}
+	if _, err := sdkForWeak.NewPrivateKeyJWTCredentials(sdkcore.PrivateKeyJWTConfig{
+		OIDCOptions: sdkcore.OIDCOptions{
+			Issuer:   "https://auth.onenexus.cloud",
+			ClientID: "svc-weak",
+		},
+		SigningKey: &sdkcore.SigningKey{
+			KeyID:  "kid-weak",
+			Signer: weakRSA,
+		},
+	}); err == nil {
+		t.Fatal("NewPrivateKeyJWTCredentials accepted 1024-bit RSA key")
 	}
 
 	cases := []struct {
@@ -336,8 +473,9 @@ func TestPrivateKeyJwtCredentialsAlgorithmsAndSignatureVerification(t *testing.T
 				switch r.URL.Path {
 				case "/.well-known/openid-configuration":
 					w.Header().Set("Content-Type", "application/json")
+					// Advertise trailing slash in discovery issuer to verify exact aud preservation.
 					_ = json.NewEncoder(w).Encode(map[string]any{
-						"issuer":         issuerURL,
+						"issuer":         issuerURL + "/",
 						"token_endpoint": issuerURL + "/oauth/token",
 					})
 				case "/oauth/token":
@@ -371,7 +509,7 @@ func TestPrivateKeyJwtCredentialsAlgorithmsAndSignatureVerification(t *testing.T
 				t.Fatalf("sdkcore.New failed: %v", err)
 			}
 
-			creds, err := sdk.NewPrivateKeyJwtCredentials(sdkcore.PrivateKeyJwtConfig{
+			creds, err := sdk.NewPrivateKeyJWTCredentials(sdkcore.PrivateKeyJWTConfig{
 				OIDCOptions: sdkcore.OIDCOptions{
 					Issuer:   issuerURL,
 					ClientID: "svc-billing",
@@ -385,15 +523,12 @@ func TestPrivateKeyJwtCredentialsAlgorithmsAndSignatureVerification(t *testing.T
 				},
 			})
 			if err != nil {
-				t.Fatalf("NewPrivateKeyJwtCredentials failed: %v", err)
+				t.Fatalf("NewPrivateKeyJWTCredentials failed: %v", err)
 			}
 
 			tok, err := creds.Token(context.Background())
-			if err != nil {
-				t.Fatalf("Token() failed: %v", err)
-			}
-			if tok.Value != "cas-tok-"+tc.wantAlg {
-				t.Fatalf("token = %q, want %q", tok.Value, "cas-tok-"+tc.wantAlg)
+			if err != nil || tok.Value != "cas-tok-"+tc.wantAlg {
+				t.Fatalf("token = (%q, %v), want %q", tok.Value, err, "cas-tok-"+tc.wantAlg)
 			}
 			if gotAudience != "onenexus-cas" || gotScope != "billing.write cas.read" {
 				t.Fatalf("audience=%q scope=%q", gotAudience, gotScope)
@@ -432,8 +567,9 @@ func TestPrivateKeyJwtCredentialsAlgorithmsAndSignatureVerification(t *testing.T
 			if err := json.Unmarshal(payloadBytes, &claims); err != nil {
 				t.Fatalf("unmarshal payload: %v", err)
 			}
-			if claims.Iss != "svc-billing" || claims.Sub != "svc-billing" || claims.Aud != issuerURL {
-				t.Fatalf("unexpected identity claims: %+v", claims)
+			// aud must match the exact discovered issuer string (including trailing slash).
+			if claims.Iss != "svc-billing" || claims.Sub != "svc-billing" || claims.Aud != issuerURL+"/" {
+				t.Fatalf("unexpected identity claims: %+v (want aud=%q)", claims, issuerURL+"/")
 			}
 			if claims.Iat != now.Unix() || claims.Nbf != now.Unix() || claims.Exp != now.Unix()+60 {
 				t.Fatalf("unexpected timestamps: iat=%d nbf=%d exp=%d want=%d", claims.Iat, claims.Nbf, claims.Exp, now.Unix())
@@ -451,7 +587,7 @@ func TestPrivateKeyJwtCredentialsAlgorithmsAndSignatureVerification(t *testing.T
 	}
 }
 
-func TestPrivateKeyJwtKeyRotationAndClockSkewCorrection(t *testing.T) {
+func TestPrivateKeyJWTKeyRotationAndClockSkewCorrection(t *testing.T) {
 	t.Parallel()
 
 	ecKey1, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -496,7 +632,10 @@ func TestPrivateKeyJwtKeyRotationAndClockSkewCorrection(t *testing.T) {
 			// Reject first attempt due to skewed iat with 400 invalid_client + Date header.
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid_client"})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error":             "invalid_client",
+				"error_description": "assertion iat outside allowed clock skew",
+			})
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -514,7 +653,7 @@ func TestPrivateKeyJwtKeyRotationAndClockSkewCorrection(t *testing.T) {
 	}
 
 	var keyCall atomic.Int32
-	creds, err := sdk.NewPrivateKeyJwtCredentials(sdkcore.PrivateKeyJwtConfig{
+	creds, err := sdk.NewPrivateKeyJWTCredentials(sdkcore.PrivateKeyJWTConfig{
 		OIDCOptions: sdkcore.OIDCOptions{
 			Issuer:        server.URL,
 			TokenEndpoint: server.URL + "/oauth/token",
@@ -528,14 +667,14 @@ func TestPrivateKeyJwtKeyRotationAndClockSkewCorrection(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("NewPrivateKeyJwtCredentials failed: %v", err)
+		t.Fatalf("NewPrivateKeyJWTCredentials failed: %v", err)
 	}
 
-	// First attempt returns *AuthenticationError with invalid_client, AND observes Date header.
+	// First attempt returns *AuthenticationError with Code + Description, AND observes Date header.
 	_, err = creds.Token(context.Background())
 	var authErr *sdkcore.AuthenticationError
-	if !errors.As(err, &authErr) || authErr.OAuthError != "invalid_client" || authErr.StatusCode != http.StatusBadRequest {
-		t.Fatalf("first attempt err = %v, want AuthenticationError(invalid_client, 400)", err)
+	if !errors.As(err, &authErr) || authErr.Code != "invalid_client" || authErr.StatusCode != http.StatusBadRequest || !strings.Contains(authErr.Description, "clock skew") {
+		t.Fatalf("first attempt err = %v, want AuthenticationError(invalid_client, 400, clock skew)", err)
 	}
 
 	// Second attempt uses rotated key AND corrected server timestamp!
@@ -552,39 +691,230 @@ func TestPrivateKeyJwtKeyRotationAndClockSkewCorrection(t *testing.T) {
 	}
 }
 
-func TestOIDCDiscoveryIssuerMismatchReturnsAuthenticationError(t *testing.T) {
+func TestOIDCSecurityAndErrorSemantics(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"issuer":         "https://evil-issuer.example.com",
-			"token_endpoint": "http://" + r.Host + "/oauth/token",
+	t.Run("issuer mismatch returns ErrIssuerMismatch and skips subject provider", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":         "https://evil-issuer.example.com",
+				"token_endpoint": "http://" + r.Host + "/oauth/token",
+			})
+		}))
+		defer server.Close()
+
+		sdk, err := sdkcore.New(sdkcore.Options{})
+		if err != nil {
+			t.Fatalf("sdkcore.New failed: %v", err)
+		}
+		var providerCalls atomic.Int32
+		creds, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
+			OIDCOptions: sdkcore.OIDCOptions{Issuer: server.URL},
+			SubjectTokenProvider: func(context.Context) (string, error) {
+				providerCalls.Add(1)
+				return "svid-jwt-1", nil
+			},
 		})
-	}))
-	defer server.Close()
+		if err != nil {
+			t.Fatalf("NewWorkloadIdentityCredentials failed: %v", err)
+		}
 
-	sdk, err := sdkcore.New()
-	if err != nil {
-		t.Fatalf("sdkcore.New failed: %v", err)
-	}
-	creds, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
-		OIDCOptions: sdkcore.OIDCOptions{
-			Issuer: server.URL,
-		},
-		SubjectTokenProvider: func(context.Context) (string, error) {
-			return "svid-jwt-1", nil
-		},
+		_, err = creds.Token(context.Background())
+		if !errors.Is(err, sdkcore.ErrIssuerMismatch) {
+			t.Fatalf("err = %v, want ErrIssuerMismatch", err)
+		}
+		var authErr *sdkcore.AuthenticationError
+		if errors.As(err, &authErr) {
+			t.Fatalf("issuer mismatch must not be *AuthenticationError: %v", err)
+		}
+		if providerCalls.Load() != 0 {
+			t.Fatalf("SubjectTokenProvider was called %d times before discovery validated issuer, want 0", providerCalls.Load())
+		}
 	})
-	if err != nil {
-		t.Fatalf("NewWorkloadIdentityCredentials failed: %v", err)
-	}
 
-	_, err = creds.Token(context.Background())
-	var authErr *sdkcore.AuthenticationError
-	if !errors.As(err, &authErr) {
-		t.Fatalf("err = %v, want *AuthenticationError", err)
-	}
+	t.Run("injected redirecting HTTP client is blocked on 307 during OIDC", func(t *testing.T) {
+		t.Parallel()
+		var redirectedHits atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/oauth/token":
+				http.Redirect(w, r, "/evil-token", http.StatusTemporaryRedirect)
+			case "/evil-token":
+				redirectedHits.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "leaked", "expires_in": 60})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+
+		// Caller injects a default &http.Client{} which normally follows 307 redirects!
+		sdk, err := sdkcore.New(sdkcore.Options{HTTPClient: &http.Client{}})
+		if err != nil {
+			t.Fatalf("sdkcore.New failed: %v", err)
+		}
+		creds, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
+			OIDCOptions: sdkcore.OIDCOptions{
+				Issuer:        server.URL,
+				TokenEndpoint: server.URL + "/oauth/token",
+			},
+			SubjectTokenProvider: func(context.Context) (string, error) { return "svid", nil },
+		})
+		if err != nil {
+			t.Fatalf("NewWorkloadIdentityCredentials failed: %v", err)
+		}
+
+		_, err = creds.Token(context.Background())
+		var oidcErr *sdkcore.OIDCError
+		if !errors.As(err, &oidcErr) || oidcErr.StatusCode != http.StatusTemporaryRedirect {
+			t.Fatalf("err = %v, want *OIDCError(307)", err)
+		}
+		if redirectedHits.Load() != 0 {
+			t.Fatalf("OIDC followed 307 redirect (%d hits)", redirectedHits.Load())
+		}
+	})
+
+	t.Run("cached response with Age header does not skew clock", func(t *testing.T) {
+		t.Parallel()
+		localNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		staleDate := localNow.Add(-15 * time.Minute)
+		clock := newManualClock(localNow)
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Date", staleDate.Format(http.TimeFormat))
+			w.Header().Set("Age", "900")
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "tok-aged",
+				"token_type":   "Bearer",
+				"expires_in":   120,
+			})
+		}))
+		defer server.Close()
+
+		sdk, err := sdkcore.New(sdkcore.Options{Clock: clock})
+		if err != nil {
+			t.Fatalf("sdkcore.New failed: %v", err)
+		}
+		creds, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
+			OIDCOptions: sdkcore.OIDCOptions{
+				Issuer:        server.URL,
+				TokenEndpoint: server.URL + "/oauth/token",
+			},
+			SubjectTokenProvider: func(context.Context) (string, error) { return "svid", nil },
+		})
+		if err != nil {
+			t.Fatalf("NewWorkloadIdentityCredentials failed: %v", err)
+		}
+		if _, err := creds.Token(context.Background()); err != nil {
+			t.Fatalf("Token failed: %v", err)
+		}
+		if !clock.Now().Equal(localNow) {
+			t.Fatalf("clock was skewed by cached Age response: got %v, want %v", clock.Now(), localNow)
+		}
+	})
+
+	t.Run("503 returns OIDCError with truncated description and huge expires_in is capped", func(t *testing.T) {
+		t.Parallel()
+		var attempt atomic.Int32
+		longDesc := strings.Repeat("x", 400)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header()["Date"] = nil
+			w.Header().Set("Content-Type", "application/json")
+			if attempt.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"error":             "temporarily_unavailable",
+					"error_description": longDesc,
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "tok-capped",
+				"token_type":   "Bearer",
+				"expires_in":   999999999999,
+			})
+		}))
+		defer server.Close()
+
+		sdk, err := sdkcore.New(sdkcore.Options{})
+		if err != nil {
+			t.Fatalf("sdkcore.New failed: %v", err)
+		}
+		creds, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
+			OIDCOptions: sdkcore.OIDCOptions{
+				Issuer:        server.URL,
+				TokenEndpoint: server.URL + "/oauth/token",
+			},
+			SubjectTokenProvider: func(context.Context) (string, error) { return "svid", nil },
+		})
+		if err != nil {
+			t.Fatalf("NewWorkloadIdentityCredentials failed: %v", err)
+		}
+
+		_, err = creds.Token(context.Background())
+		var oidcErr *sdkcore.OIDCError
+		if !errors.As(err, &oidcErr) || oidcErr.StatusCode != http.StatusServiceUnavailable || oidcErr.Code != "temporarily_unavailable" {
+			t.Fatalf("err = %v, want *OIDCError(503, temporarily_unavailable)", err)
+		}
+		if len(oidcErr.Description) > 260 || !strings.HasSuffix(oidcErr.Description, "...") {
+			t.Fatalf("description was not truncated: len=%d", len(oidcErr.Description))
+		}
+
+		tok, err := creds.Token(context.Background())
+		if err != nil {
+			t.Fatalf("second Token call failed: %v", err)
+		}
+		if !tok.ExpiresAt.After(time.Now().Add(300 * 24 * time.Hour)) {
+			t.Fatalf("capped ExpiresAt unexpectedly too soon or wrapped: %v", tok.ExpiresAt)
+		}
+	})
+
+	t.Run("catalog HTTP cas rejected by OIDC without explicit AllowInsecureHTTP and cross-origin HTTP token_endpoint rejected", func(t *testing.T) {
+		t.Parallel()
+		catalog, err := sdkcore.NewServiceCatalog().WithInsecureHTTP("cas", "http://cas.internal.svc:8080")
+		if err != nil {
+			t.Fatalf("WithInsecureHTTP failed: %v", err)
+		}
+		sdk, err := sdkcore.New(sdkcore.Options{Endpoints: catalog})
+		if err != nil {
+			t.Fatalf("sdkcore.New failed: %v", err)
+		}
+		if _, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
+			SubjectTokenProvider: func(context.Context) (string, error) { return "svid", nil },
+		}); err == nil {
+			t.Fatal("OIDC accepted plain-HTTP catalog cas without OIDCOptions.AllowInsecureHTTP")
+		}
+
+		// Even with AllowInsecureHTTP: true on an https:// issuer (or loopback http:// issuer),
+		// a discovered non-loopback http:// token_endpoint on a different host must be rejected.
+		var server *httptest.Server
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":         server.URL,
+				"token_endpoint": "http://evil-other-host.internal:8080/oauth/token",
+			})
+		}))
+		defer server.Close()
+
+		creds, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
+			OIDCOptions: sdkcore.OIDCOptions{
+				Issuer:            server.URL,
+				AllowInsecureHTTP: true,
+			},
+			SubjectTokenProvider: func(context.Context) (string, error) { return "svid", nil },
+		})
+		if err != nil {
+			t.Fatalf("NewWorkloadIdentityCredentials failed: %v", err)
+		}
+		if _, err := creds.Token(context.Background()); err == nil || !strings.Contains(err.Error(), "same") && !strings.Contains(err.Error(), "origin") {
+			t.Fatalf("cross-origin http token_endpoint err = %v, want origin rejection", err)
+		}
+	})
 }
 
 func TestParsePEMPrivateKeyFormats(t *testing.T) {
@@ -715,7 +1045,7 @@ func TestWorkloadIdentityCredentialsProviderAndRotation(t *testing.T) {
 		t.Fatalf("seenSubjects = %v", seenSubjects)
 	}
 
-	// Empty subject token returns *AuthenticationError.
+	// Empty subject token returns a plain local error (NOT *AuthenticationError).
 	emptyCreds, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
 		OIDCOptions: sdkcore.OIDCOptions{
 			Issuer:        server.URL,
@@ -729,9 +1059,12 @@ func TestWorkloadIdentityCredentialsProviderAndRotation(t *testing.T) {
 		t.Fatalf("NewWorkloadIdentityCredentials empty failed: %v", err)
 	}
 	_, err = emptyCreds.Token(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "empty") {
+		t.Fatalf("empty subject token err = %v, want empty error", err)
+	}
 	var authErr *sdkcore.AuthenticationError
-	if !errors.As(err, &authErr) {
-		t.Fatalf("empty subject token err = %v, want *AuthenticationError", err)
+	if errors.As(err, &authErr) {
+		t.Fatalf("empty subject token must not be *AuthenticationError: %v", err)
 	}
 }
 
@@ -764,7 +1097,8 @@ func TestWorkloadIdentityFileCredentialsReReadsRotatedFile(t *testing.T) {
 		t.Fatalf("sdkcore.New failed: %v", err)
 	}
 
-	creds, err := sdk.NewWorkloadIdentityFileCredentials(sdkcore.WorkloadIdentityFileConfig{
+	var creds *sdkcore.WorkloadIdentityCredentials
+	creds, err = sdk.NewWorkloadIdentityFileCredentials(sdkcore.WorkloadIdentityFileConfig{
 		OIDCOptions: sdkcore.OIDCOptions{
 			Issuer:        server.URL,
 			TokenEndpoint: server.URL + "/oauth/token",
@@ -791,14 +1125,17 @@ func TestWorkloadIdentityFileCredentialsReReadsRotatedFile(t *testing.T) {
 		t.Fatalf("tok2 = (%+v, %v)", tok2, err)
 	}
 
-	// Empty file returns *AuthenticationError.
+	// Empty file returns a plain local error (not *AuthenticationError).
 	if err := os.WriteFile(tokenFile, []byte(" \n "), 0o600); err != nil {
 		t.Fatalf("WriteFile empty: %v", err)
 	}
 	clock.Advance(95 * time.Second)
 	_, err = creds.Token(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "empty") {
+		t.Fatalf("empty file err = %v, want empty error", err)
+	}
 	var authErr *sdkcore.AuthenticationError
-	if !errors.As(err, &authErr) {
-		t.Fatalf("empty file err = %v, want *AuthenticationError", err)
+	if errors.As(err, &authErr) {
+		t.Fatalf("empty file must not be *AuthenticationError: %v", err)
 	}
 }

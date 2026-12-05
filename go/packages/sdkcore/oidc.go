@@ -14,7 +14,11 @@ import (
 	"time"
 )
 
-const maxOIDCResponseBytes = 1 << 20 // 1 MiB
+const (
+	maxOIDCResponseBytes   = 1 << 20 // 1 MiB
+	maxErrorDescriptionLen = 256
+	maxExpiresInSeconds    = 365 * 24 * 3600 // 1 year cap prevents time.Duration overflow
+)
 
 // OIDCOptions configures OIDC discovery and token requests for a credential.
 type OIDCOptions struct {
@@ -35,31 +39,45 @@ type OIDCOptions struct {
 }
 
 type oidcClient struct {
-	sdk      *SDK
-	options  OIDCOptions
-	issuer   string
-	validate ValidateEndpointOptions
+	sdk        *SDK
+	httpClient *http.Client
+	options    OIDCOptions
+	issuer     string
+	issuerURL  *url.URL
 
-	mu            sync.Mutex
-	tokenEndpoint string
+	mu               sync.Mutex
+	tokenEndpoint    string
+	discoveredIssuer string
 }
 
 func newOIDCClient(sdk *SDK, opts OIDCOptions) (*oidcClient, error) {
 	if sdk == nil {
 		return nil, errors.New("sdkcore: SDK must not be nil")
 	}
-	validate := ValidateEndpointOptions{
+
+	candidate := strings.TrimSpace(opts.Issuer)
+	if candidate == "" {
+		if configured, ok := sdk.endpoints.Lookup(CASServiceName); ok {
+			candidate = configured
+		}
+	}
+	if candidate == "" {
+		candidate = DefaultCASEndpoint
+	}
+	// Always validate the resolved issuer against opts.AllowInsecureHTTP so a
+	// plain-HTTP catalog entry cannot silently bypass OIDC HTTPS enforcement.
+	issuer, err := ValidateEndpoint(candidate, ValidateEndpointOptions{
 		AllowInsecureHTTP: opts.AllowInsecureHTTP,
 		AllowQuery:        false,
-	}
-	issuer, err := sdk.ResolveEndpoint(CASServiceName, ResolveEndpointOptions{
-		Explicit:          opts.Issuer,
-		DefaultEndpoint:   DefaultCASEndpoint,
-		AllowInsecureHTTP: opts.AllowInsecureHTTP,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("issuer: %w", err)
 	}
+	issuerURL, err := url.Parse(issuer)
+	if err != nil {
+		return nil, fmt.Errorf("issuer: %w", err)
+	}
+
 	var tokenEndpoint string
 	if strings.TrimSpace(opts.TokenEndpoint) != "" {
 		tokenEndpoint, err = ValidateEndpoint(opts.TokenEndpoint, ValidateEndpointOptions{
@@ -70,11 +88,18 @@ func newOIDCClient(sdk *SDK, opts OIDCOptions) (*oidcClient, error) {
 			return nil, fmt.Errorf("token_endpoint: %w", err)
 		}
 	}
+
+	// Copy Scopes defensively so later caller slice mutations do not affect requests.
+	if len(opts.Scopes) > 0 {
+		opts.Scopes = append([]string(nil), opts.Scopes...)
+	}
+
 	return &oidcClient{
 		sdk:           sdk,
+		httpClient:    safeHTTPClient(sdk.httpClient),
 		options:       opts,
 		issuer:        issuer,
-		validate:      validate,
+		issuerURL:     issuerURL,
 		tokenEndpoint: tokenEndpoint,
 	}, nil
 }
@@ -84,6 +109,15 @@ func (c *oidcClient) withTimeout(ctx context.Context) (context.Context, context.
 		return context.WithTimeout(ctx, c.sdk.timeout)
 	}
 	return ctx, func() {}
+}
+
+func (c *oidcClient) audienceIssuer() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.discoveredIssuer != "" {
+		return c.discoveredIssuer
+	}
+	return c.issuer
 }
 
 func (c *oidcClient) discoverTokenEndpoint(ctx context.Context) (string, error) {
@@ -101,7 +135,7 @@ func (c *oidcClient) discoverTokenEndpoint(ctx context.Context) (string, error) 
 	}
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := c.sdk.httpClient.Do(req)
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("sdkcore: OIDC discovery request failed: %w", err)
 	}
@@ -113,7 +147,12 @@ func (c *oidcClient) discoverTokenEndpoint(ctx context.Context) (string, error) 
 		return "", fmt.Errorf("sdkcore: read discovery response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("sdkcore: OIDC discovery failed with HTTP %d", resp.StatusCode)
+		code, desc := extractOAuthError(resp.Header.Get("Content-Type"), body)
+		return "", &OIDCError{
+			StatusCode:  resp.StatusCode,
+			Code:        code,
+			Description: desc,
+		}
 	}
 
 	var meta struct {
@@ -123,39 +162,52 @@ func (c *oidcClient) discoverTokenEndpoint(ctx context.Context) (string, error) 
 	if err := json.Unmarshal(body, &meta); err != nil {
 		return "", fmt.Errorf("sdkcore: invalid OIDC discovery JSON: %w", err)
 	}
-	if strings.TrimSpace(meta.Issuer) == "" {
+	metaIssuer := strings.TrimSpace(meta.Issuer)
+	if metaIssuer == "" {
 		return "", errors.New("sdkcore: OIDC discovery metadata is missing issuer")
 	}
-	if !sameNormalizedIssuer(meta.Issuer, c.issuer) {
-		return "", &AuthenticationError{
-			Message:    "OIDC discovery issuer does not match configured issuer",
-			StatusCode: resp.StatusCode,
-		}
+	if !sameNormalizedIssuer(metaIssuer, c.issuer) {
+		return "", fmt.Errorf("%w: got %q, want %q", ErrIssuerMismatch, metaIssuer, c.issuer)
 	}
 	if strings.TrimSpace(meta.TokenEndpoint) == "" {
 		return "", errors.New("sdkcore: OIDC discovery metadata is missing token_endpoint")
 	}
-	endpoint, err := ValidateEndpoint(meta.TokenEndpoint, ValidateEndpointOptions{
-		AllowInsecureHTTP: c.options.AllowInsecureHTTP,
-		AllowQuery:        true,
-	})
+
+	endpoint, err := c.validateDiscoveredTokenEndpoint(meta.TokenEndpoint)
 	if err != nil {
 		return "", fmt.Errorf("sdkcore: invalid discovery token_endpoint: %w", err)
 	}
 
 	c.mu.Lock()
 	c.tokenEndpoint = endpoint
+	c.discoveredIssuer = metaIssuer
 	c.mu.Unlock()
 	return endpoint, nil
 }
 
-func (c *oidcClient) exchange(ctx context.Context, form url.Values, prior *TokenGrant) (TokenGrant, error) {
-	reqCtx, cancel := c.withTimeout(ctx)
-	defer cancel()
-	return c.exchangeWithContext(reqCtx, form, prior)
+func (c *oidcClient) validateDiscoveredTokenEndpoint(raw string) (string, error) {
+	// Never allow a discovered token_endpoint to downgrade an https:// issuer
+	// to non-loopback http://, or redirect an opted-in http:// issuer to a
+	// different plain-HTTP origin.
+	allowHTTP := c.options.AllowInsecureHTTP && c.issuerURL.Scheme == "http"
+	endpoint, err := ValidateEndpoint(raw, ValidateEndpointOptions{
+		AllowInsecureHTTP: allowHTTP,
+		AllowQuery:        true,
+	})
+	if err != nil {
+		return "", err
+	}
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return "", err
+	}
+	if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) && !sameOrigin(parsed, c.issuerURL) {
+		return "", errors.New("non-loopback http:// token_endpoint must match the issuer origin")
+	}
+	return endpoint, nil
 }
 
-func (c *oidcClient) exchangeWithContext(ctx context.Context, form url.Values, prior *TokenGrant) (TokenGrant, error) {
+func (c *oidcClient) exchange(ctx context.Context, form url.Values, prior *TokenGrant) (TokenGrant, error) {
 	tokenEndpoint, err := c.discoverTokenEndpoint(ctx)
 	if err != nil {
 		return TokenGrant{}, err
@@ -184,7 +236,8 @@ func (c *oidcClient) exchangeWithContext(ctx context.Context, form url.Values, p
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	resp, err := c.sdk.httpClient.Do(req)
+	reqStart := time.Now()
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return TokenGrant{}, fmt.Errorf("sdkcore: token request failed: %w", err)
 	}
@@ -197,30 +250,50 @@ func (c *oidcClient) exchangeWithContext(ctx context.Context, form url.Values, p
 	}
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		code, desc := extractOAuthError(resp.Header.Get("Content-Type"), body)
 		return TokenGrant{}, &AuthenticationError{
-			Message:    "CAS rejected the token grant",
-			OAuthError: extractOAuthError(resp.Header.Get("Content-Type"), body),
-			StatusCode: resp.StatusCode,
+			StatusCode:  resp.StatusCode,
+			Code:        code,
+			Description: desc,
 		}
 	}
 	if resp.StatusCode == http.StatusBadRequest {
-		oauthErr := extractOAuthError(resp.Header.Get("Content-Type"), body)
-		if oauthErr == "invalid_grant" || oauthErr == "invalid_client" {
+		code, desc := extractOAuthError(resp.Header.Get("Content-Type"), body)
+		if code == "invalid_grant" || code == "invalid_client" {
 			return TokenGrant{}, &AuthenticationError{
-				Message:    "CAS rejected the token grant",
-				OAuthError: oauthErr,
-				StatusCode: resp.StatusCode,
+				StatusCode:  resp.StatusCode,
+				Code:        code,
+				Description: desc,
 			}
+		}
+		return TokenGrant{}, &OIDCError{
+			StatusCode:  resp.StatusCode,
+			Code:        code,
+			Description: desc,
 		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return TokenGrant{}, fmt.Errorf("sdkcore: token endpoint returned HTTP %d", resp.StatusCode)
+		code, desc := extractOAuthError(resp.Header.Get("Content-Type"), body)
+		return TokenGrant{}, &OIDCError{
+			StatusCode:  resp.StatusCode,
+			Code:        code,
+			Description: desc,
+		}
 	}
 
-	return parseTokenResponse(body, c.sdk.clock.Now(), prior)
+	// Anchor expiry conservatively to request start adjusted by any newly
+	// observed server clock skew so round-trip latency never overstates expiry.
+	elapsed := max(time.Since(reqStart), 0)
+	baseTime := c.sdk.clock.Now().Add(-elapsed)
+	return parseTokenResponse(body, baseTime, prior)
 }
 
 func (c *oidcClient) observeDate(resp *http.Response) {
+	// Cached responses carry an Age header; ignore Date so stale caches do not
+	// pull the client's clock backwards.
+	if strings.TrimSpace(resp.Header.Get("Age")) != "" {
+		return
+	}
 	dateHeader := strings.TrimSpace(resp.Header.Get("Date"))
 	if dateHeader == "" {
 		return
@@ -242,18 +315,40 @@ func readBoundedBody(r io.Reader) ([]byte, error) {
 	return data, nil
 }
 
-func extractOAuthError(contentType string, body []byte) string {
-	mediaType, _, err := mime.ParseMediaType(contentType)
-	if err == nil && mediaType != "application/json" && mediaType != "application/problem+json" {
-		return ""
+func extractOAuthError(contentType string, body []byte) (code, description string) {
+	if strings.TrimSpace(contentType) != "" {
+		mediaType, _, err := mime.ParseMediaType(contentType)
+		if err != nil || (mediaType != "application/json" && mediaType != "application/problem+json") {
+			return "", ""
+		}
 	}
 	var payload struct {
-		Error string `json:"error"`
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+		Detail           string `json:"detail"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return ""
+		return "", ""
 	}
-	return payload.Error
+	desc := strings.TrimSpace(payload.ErrorDescription)
+	if desc == "" {
+		desc = strings.TrimSpace(payload.Detail)
+	}
+	return strings.TrimSpace(payload.Error), truncateRunes(desc, maxErrorDescriptionLen)
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || len(s) <= maxRunes {
+		return s
+	}
+	count := 0
+	for idx := range s {
+		if count == maxRunes {
+			return s[:idx] + "..."
+		}
+		count++
+	}
+	return s
 }
 
 func parseTokenResponse(body []byte, now time.Time, prior *TokenGrant) (TokenGrant, error) {
@@ -287,7 +382,7 @@ func parseTokenResponse(body []byte, now time.Time, prior *TokenGrant) (TokenGra
 		if err := json.Unmarshal(v, &parsed); err != nil || parsed == nil || *parsed <= 0 {
 			return TokenGrant{}, errors.New("sdkcore: invalid token lifetime")
 		}
-		expiresIn = *parsed
+		expiresIn = min(*parsed, maxExpiresInSeconds)
 	}
 
 	lifetime := time.Duration(expiresIn) * time.Second
@@ -332,4 +427,24 @@ func parseTokenResponse(body []byte, now time.Time, prior *TokenGrant) (TokenGra
 
 func sameNormalizedIssuer(left, right string) bool {
 	return strings.TrimRight(strings.TrimSpace(left), "/") == strings.TrimRight(strings.TrimSpace(right), "/")
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) &&
+		strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		effectivePort(a) == effectivePort(b)
+}
+
+func effectivePort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	default:
+		return ""
+	}
 }

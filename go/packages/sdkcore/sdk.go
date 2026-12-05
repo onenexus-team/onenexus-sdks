@@ -61,7 +61,7 @@ func (c *SystemClock) ObserveServerTime(serverTime time.Time) {
 	c.offsetNanos.Store(int64(offset))
 }
 
-// ValidateEndpointOptions controls URL validation in ValidateEndpoint and ServiceCatalog.
+// ValidateEndpointOptions controls URL validation in ValidateEndpoint.
 type ValidateEndpointOptions struct {
 	// AllowInsecureHTTP allows non-loopback http:// URLs. Enable only for
 	// trusted in-cluster internal endpoints.
@@ -74,23 +74,28 @@ type ValidateEndpointOptions struct {
 //
 // By default, only absolute https:// URLs and loopback http:// URLs
 // (localhost, 127.0.0.0/8, ::1) are accepted. Embedded userinfo, URL fragments,
-// and (unless AllowQuery is true) query strings are always rejected. Trailing
-// slashes are stripped.
+// and (unless AllowQuery is true) query strings are always rejected. Scheme and
+// host are lowercased and trailing slashes on the path are stripped without
+// modifying any query string.
 func ValidateEndpoint(raw string, opts ValidateEndpointOptions) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", errors.New("sdkcore: endpoint must be a non-empty URL")
 	}
+	if strings.Contains(trimmed, "#") {
+		return "", errors.New("sdkcore: endpoint must not contain a URL fragment")
+	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil || !parsed.IsAbs() || parsed.Host == "" {
-		return "", fmt.Errorf("sdkcore: endpoint must be an absolute URL")
+		return "", errors.New("sdkcore: endpoint must be an absolute URL")
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	host := strings.ToLower(parsed.Hostname())
 	if host == "" {
 		return "", errors.New("sdkcore: endpoint must include a host")
 	}
-	if port := parsed.Port(); port != "" {
+	port := parsed.Port()
+	if port != "" {
 		portNum, err := strconv.Atoi(port)
 		if err != nil || portNum < 1 || portNum > 65535 {
 			return "", fmt.Errorf("sdkcore: endpoint has an invalid port %q", port)
@@ -115,7 +120,18 @@ func ValidateEndpoint(raw string, opts ValidateEndpointOptions) (string, error) 
 	if !opts.AllowQuery && (parsed.RawQuery != "" || parsed.ForceQuery) {
 		return "", errors.New("sdkcore: endpoint must not contain a query string")
 	}
-	return strings.TrimRight(trimmed, "/"), nil
+
+	parsed.Scheme = scheme
+	if port != "" {
+		parsed.Host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		parsed.Host = "[" + host + "]"
+	} else {
+		parsed.Host = host
+	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
+	parsed.RawPath = strings.TrimRight(parsed.RawPath, "/")
+	return parsed.String(), nil
 }
 
 func isLoopbackHost(host string) bool {
@@ -150,28 +166,41 @@ func DefaultServiceCatalog() *ServiceCatalog {
 }
 
 // With returns a new ServiceCatalog with serviceName mapped to endpoint using
-// default strict HTTPS/loopback validation.
+// strict HTTPS/loopback validation. Calling With on a nil catalog starts from
+// an empty catalog.
 func (c *ServiceCatalog) With(serviceName, endpoint string) (*ServiceCatalog, error) {
-	return c.WithOptions(serviceName, endpoint, ValidateEndpointOptions{})
+	return c.withEndpoint(serviceName, endpoint, false)
 }
 
-// WithOptions returns a new ServiceCatalog with serviceName mapped to endpoint
-// validated according to opts.
-func (c *ServiceCatalog) WithOptions(serviceName, endpoint string, opts ValidateEndpointOptions) (*ServiceCatalog, error) {
+// WithInsecureHTTP returns a new ServiceCatalog with serviceName mapped to
+// endpoint, explicitly allowing non-loopback http:// URLs for trusted
+// in-cluster services. Calling WithInsecureHTTP on a nil catalog starts from an
+// empty catalog.
+func (c *ServiceCatalog) WithInsecureHTTP(serviceName, endpoint string) (*ServiceCatalog, error) {
+	return c.withEndpoint(serviceName, endpoint, true)
+}
+
+func (c *ServiceCatalog) withEndpoint(serviceName, endpoint string, allowInsecureHTTP bool) (*ServiceCatalog, error) {
 	key, err := normalizeServiceName(serviceName)
 	if err != nil {
 		return nil, err
 	}
 	validated, err := ValidateEndpoint(endpoint, ValidateEndpointOptions{
-		AllowInsecureHTTP: opts.AllowInsecureHTTP,
+		AllowInsecureHTTP: allowInsecureHTTP,
 		AllowQuery:        false,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("service %q: %w", serviceName, err)
 	}
-	next := make(map[string]string, len(c.entries)+1)
-	for k, v := range c.entries {
-		next[k] = v
+	existingLen := 0
+	if c != nil {
+		existingLen = len(c.entries)
+	}
+	next := make(map[string]string, existingLen+1)
+	if c != nil {
+		for k, v := range c.entries {
+			next[k] = v
+		}
 	}
 	next[key] = validated
 	return &ServiceCatalog{entries: next}, nil
@@ -188,15 +217,6 @@ func (c *ServiceCatalog) Lookup(serviceName string) (string, bool) {
 	}
 	val, ok := c.entries[key]
 	return val, ok
-}
-
-// Get returns the configured endpoint for serviceName or an error if absent.
-func (c *ServiceCatalog) Get(serviceName string) (string, error) {
-	endpoint, ok := c.Lookup(serviceName)
-	if !ok {
-		return "", fmt.Errorf("sdkcore: no endpoint configured for service %q", serviceName)
-	}
-	return endpoint, nil
 }
 
 // ResolveEndpointOptions configures endpoint resolution on SDK.ResolveEndpoint.
@@ -239,48 +259,41 @@ type SDK struct {
 	timeout        time.Duration
 }
 
-// New constructs an SDK instance using default options or the single supplied Options value.
-func New(opts ...Options) (*SDK, error) {
-	if len(opts) > 1 {
-		return nil, errors.New("sdkcore: New accepts at most one Options value")
-	}
-	var cfg Options
-	if len(opts) == 1 {
-		cfg = opts[0]
-	}
-	if cfg.RefreshLeeway < 0 {
+// New constructs an SDK instance using opts. Pass Options{} for defaults.
+func New(opts Options) (*SDK, error) {
+	if opts.RefreshLeeway < 0 {
 		return nil, errors.New("sdkcore: RefreshLeeway must not be negative")
 	}
-	if cfg.Timeout < 0 {
+	if opts.Timeout < 0 {
 		return nil, errors.New("sdkcore: Timeout must not be negative")
 	}
-	if cfg.ConnectTimeout < 0 {
+	if opts.ConnectTimeout < 0 {
 		return nil, errors.New("sdkcore: ConnectTimeout must not be negative")
 	}
 
-	refreshLeeway := cfg.RefreshLeeway
+	refreshLeeway := opts.RefreshLeeway
 	if refreshLeeway == 0 {
 		refreshLeeway = DefaultRefreshLeeway
 	}
-	timeout := cfg.Timeout
+	timeout := opts.Timeout
 	if timeout == 0 {
 		timeout = DefaultTimeout
 	}
-	connectTimeout := cfg.ConnectTimeout
+	connectTimeout := opts.ConnectTimeout
 	if connectTimeout == 0 {
 		connectTimeout = DefaultConnectTimeout
 	}
 
-	endpoints := cfg.Endpoints
+	endpoints := opts.Endpoints
 	if endpoints == nil {
 		endpoints = DefaultServiceCatalog()
 	}
-	clock := cfg.Clock
+	clock := opts.Clock
 	if clock == nil {
 		clock = NewSystemClock(nil)
 	}
 
-	httpClient := cfg.HTTPClient
+	httpClient := opts.HTTPClient
 	ownsHTTP := false
 	if httpClient == nil {
 		httpClient = NewDefaultHTTPClient(connectTimeout)
@@ -295,6 +308,20 @@ func New(opts ...Options) (*SDK, error) {
 		refreshLeeway:  refreshLeeway,
 		timeout:        timeout,
 	}, nil
+}
+
+func noRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+func safeHTTPClient(base *http.Client) *http.Client {
+	if base == nil {
+		return NewDefaultHTTPClient(DefaultConnectTimeout)
+	}
+	copied := *base
+	copied.CheckRedirect = noRedirect
+	copied.Jar = nil
+	return &copied
 }
 
 // NewDefaultHTTPClient returns an *http.Client with SDK defaults: automatic
@@ -315,11 +342,60 @@ func NewDefaultHTTPClient(connectTimeout time.Duration) *http.Client {
 	}
 	transport.DialContext = dialer.DialContext
 	return &http.Client{
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+		Transport:     transport,
+		CheckRedirect: noRedirect,
 	}
+}
+
+// Transport is an http.RoundTripper that attaches bearer tokens from
+// Credentials to outgoing HTTP requests without mutating caller requests.
+type Transport struct {
+	// Base is the underlying RoundTripper. When nil, http.DefaultTransport is used.
+	Base http.RoundTripper
+	// Credentials supplies bearer tokens for outgoing requests.
+	Credentials Credentials
+}
+
+// RoundTrip acquires a bearer token from Credentials, clones req, sets the
+// Authorization header, and delegates to Base.
+func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.Credentials == nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, errors.New("sdkcore: Transport requires non-nil Credentials")
+	}
+	token, err := t.Credentials.Token(req.Context())
+	if err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, err
+	}
+	cloned := req.Clone(req.Context())
+	cloned.Header.Set("Authorization", token.AuthorizationHeader())
+	base := t.Base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(cloned)
+}
+
+// AuthorizedClient returns a shallow copy of the SDK's HTTP client wrapped with
+// Transport so every outgoing request carries a bearer token from creds.
+// Automatic redirects are disabled and cookies are cleared on the returned
+// client so bearer tokens cannot leak across origins on 3xx responses.
+func (s *SDK) AuthorizedClient(creds Credentials) *http.Client {
+	var base *http.Client
+	if s != nil {
+		base = s.httpClient
+	}
+	client := safeHTTPClient(base)
+	client.Transport = &Transport{
+		Base:        client.Transport,
+		Credentials: creds,
+	}
+	return client
 }
 
 // HTTPClient returns the shared *http.Client configured on this SDK instance.
@@ -377,11 +453,22 @@ func (s *SDK) ResolveEndpoint(serviceName string, opts ResolveEndpointOptions) (
 }
 
 // ResolveIssuer resolves the OIDC issuer URL from explicit, else the "cas"
-// catalog entry, else DefaultCASEndpoint.
+// catalog entry, else DefaultCASEndpoint. The resolved issuer is always
+// validated strictly (HTTPS or loopback HTTP only); a plain-HTTP catalog entry
+// for "cas" is rejected here.
 func (s *SDK) ResolveIssuer(explicit string) (string, error) {
-	return s.ResolveEndpoint(CASServiceName, ResolveEndpointOptions{
-		Explicit:        explicit,
-		DefaultEndpoint: DefaultCASEndpoint,
+	candidate := strings.TrimSpace(explicit)
+	if candidate == "" && s != nil {
+		if configured, ok := s.endpoints.Lookup(CASServiceName); ok {
+			candidate = configured
+		}
+	}
+	if candidate == "" {
+		candidate = DefaultCASEndpoint
+	}
+	return ValidateEndpoint(candidate, ValidateEndpointOptions{
+		AllowInsecureHTTP: false,
+		AllowQuery:        false,
 	})
 }
 

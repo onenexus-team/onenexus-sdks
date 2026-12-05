@@ -176,14 +176,10 @@ export class OneNexusSdk {
             readonly explicit?: string | undefined;
             readonly fallbackServiceName?: string | undefined;
             readonly defaultEndpoint?: string | undefined;
-            readonly allowInsecureHttp?: boolean | undefined;
         } = {},
     ): string {
-        const validationOptions: ValidateEndpointOptions = {
-            allowInsecureHttp: options.allowInsecureHttp,
-        };
         if (options.explicit !== undefined) {
-            return validateServiceEndpoint(options.explicit, 'baseUrl', validationOptions);
+            return validateServiceEndpoint(options.explicit, 'baseUrl');
         }
         const configured =
             this.endpoints.tryGetEndpoint(serviceName) ??
@@ -192,19 +188,23 @@ export class OneNexusSdk {
                 : this.endpoints.tryGetEndpoint(options.fallbackServiceName));
         if (configured !== undefined) return configured;
         if (options.defaultEndpoint !== undefined) {
-            return validateServiceEndpoint(
-                options.defaultEndpoint,
-                'defaultEndpoint',
-                validationOptions,
-            );
+            return validateServiceEndpoint(options.defaultEndpoint, 'defaultEndpoint');
         }
         throw new Error(`No endpoint is configured for service '${serviceName}'.`);
     }
 
-    /** The OIDC issuer: `explicit`, else the `cas` catalog entry, else {@link DEFAULT_CAS_ENDPOINT}. */
+    /**
+     * The OIDC issuer: `explicit`, else the `cas` catalog entry, else {@link DEFAULT_CAS_ENDPOINT}.
+     *
+     * OIDC discovery decides where credential secrets are posted, so plain-HTTP
+     * service-catalog opt-ins are never inherited here. Pass an explicit HTTPS
+     * `issuer` if your `cas` catalog entry uses plain HTTP.
+     */
     resolveIssuer(explicit?: string): string {
-        if (explicit !== undefined) return validateEndpoint(explicit, 'issuer');
-        return this.resolveEndpoint(CAS_SERVICE_NAME, { defaultEndpoint: DEFAULT_CAS_ENDPOINT });
+        const issuer =
+            explicit ??
+            this.resolveEndpoint(CAS_SERVICE_NAME, { defaultEndpoint: DEFAULT_CAS_ENDPOINT });
+        return validateServiceEndpoint(issuer, 'issuer');
     }
 
     /** Token-grant credentials whose refreshes use this SDK's fetch, clock and timeout. */

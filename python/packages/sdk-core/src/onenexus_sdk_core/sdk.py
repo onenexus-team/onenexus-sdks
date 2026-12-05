@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from datetime import timedelta
 from types import MappingProxyType, TracebackType
 from typing import Any, overload
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -19,10 +20,12 @@ from .credentials.model import (
 )
 from .credentials.private_key_jwt import PrivateKeyJwtCredentials
 from .credentials.token_grant import TokenGrantCredentials
-from .credentials.workload_identity_file import (
-    DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH,
+from .credentials.workload_identity import (
     SubjectTokenProvider,
     WorkloadIdentityCredentials,
+)
+from .credentials.workload_identity_file import (
+    DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH,
     WorkloadIdentityFileCredentials,
 )
 from .http.transport import (
@@ -39,11 +42,28 @@ CAS_SERVICE_NAME = "cas"
 #: Default production endpoint for the Central Auth Service.
 DEFAULT_CAS_ENDPOINT = "https://auth.onenexus.cloud"
 
+_Origin = tuple[str, str, int | None]
+
+
+def _extract_origin(url: str) -> _Origin | None:
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if not scheme or not host:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is None:
+        port = 443 if scheme == "https" else (80 if scheme == "http" else None)
+    return (scheme, host, port)
+
 
 class ServiceCatalog:
     """Immutable, case-insensitive registry mapping OneNexus service names to endpoints."""
 
-    __slots__ = ("_endpoints",)
+    __slots__ = ("_endpoints", "_insecure_origins")
 
     def __init__(
         self,
@@ -52,16 +72,23 @@ class ServiceCatalog:
         allow_insecure_http: bool = False,
     ) -> None:
         normalized: dict[str, str] = {}
+        insecure: dict[str, _Origin] = {}
         if endpoints is not None:
             for name, endpoint in endpoints.items():
                 key = _normalize_service_name(name)
-                normalized[key] = validate_endpoint(
+                validated = validate_endpoint(
                     endpoint,
                     f"service endpoint {name!r}",
                     allow_query=False,
                     allow_insecure_http=allow_insecure_http,
                 )
+                normalized[key] = validated
+                if allow_insecure_http:
+                    origin = _extract_origin(validated)
+                    if origin is not None and origin[0] == "http":
+                        insecure[key] = origin
         self._endpoints = normalized
+        self._insecure_origins = insecure
 
     @classmethod
     def create(
@@ -94,15 +121,27 @@ class ServiceCatalog:
         allow_insecure_http: bool = False,
     ) -> ServiceCatalog:
         """Return a new :class:`ServiceCatalog` with ``service_name`` set to ``endpoint``."""
-        updated = dict(self._endpoints)
-        updated[_normalize_service_name(service_name)] = validate_endpoint(
+        key = _normalize_service_name(service_name)
+        validated = validate_endpoint(
             endpoint,
             f"service endpoint {service_name!r}",
             allow_query=False,
             allow_insecure_http=allow_insecure_http,
         )
+        updated = dict(self._endpoints)
+        updated[key] = validated
+        insecure = dict(self._insecure_origins)
+        if allow_insecure_http:
+            origin = _extract_origin(validated)
+            if origin is not None and origin[0] == "http":
+                insecure[key] = origin
+            else:
+                insecure.pop(key, None)
+        else:
+            insecure.pop(key, None)
         result = ServiceCatalog.__new__(ServiceCatalog)
         result._endpoints = updated
+        result._insecure_origins = insecure
         return result
 
     def try_get_endpoint(self, service_name: str) -> str | None:
@@ -117,6 +156,12 @@ class ServiceCatalog:
         if endpoint is None:
             raise KeyError(f"Service {service_name!r} is not registered in the service catalog.")
         return endpoint
+
+    def _allows_insecure(self, url: str) -> bool:
+        if not self._insecure_origins:
+            return False
+        origin = _extract_origin(url)
+        return origin is not None and origin in self._insecure_origins.values()
 
 
 class OneNexusSdk:
@@ -147,12 +192,13 @@ class OneNexusSdk:
         self._httpx_timeout = default_httpx_timeout(timeout, connect_timeout)
         self._timeout = timeout
         self._connect_timeout = connect_timeout
+        self._allow_insecure_http = bool(allow_insecure_http)
 
         catalog = services if services is not None else ServiceCatalog.create()
         if endpoints is not None:
             for name, endpoint in endpoints.items():
                 catalog = catalog.with_endpoint(
-                    name, endpoint, allow_insecure_http=allow_insecure_http
+                    name, endpoint, allow_insecure_http=self._allow_insecure_http
                 )
         self._services = catalog
         self._retry = retry if retry is not None else RetryConfig()
@@ -169,6 +215,11 @@ class OneNexusSdk:
     @property
     def services(self) -> ServiceCatalog:
         return self._services
+
+    @property
+    def allow_insecure_http(self) -> bool:
+        """Whether this SDK instance permits non-loopback ``http://`` service endpoints."""
+        return self._allow_insecure_http
 
     @property
     def timeout(self) -> float | None:
@@ -230,7 +281,6 @@ class OneNexusSdk:
         endpoint: str | None = None,
         fallback_service_name: str | None = None,
         default_endpoint: str | None = None,
-        allow_insecure_http: bool = False,
     ) -> str:
         """Resolve a service endpoint using standard precedence:
 
@@ -245,7 +295,7 @@ class OneNexusSdk:
                 endpoint,
                 f"{service_name} endpoint",
                 allow_query=False,
-                allow_insecure_http=allow_insecure_http,
+                allow_insecure_http=self._allow_insecure_http,
             )
         resolved = self._services.try_get_endpoint(service_name)
         if resolved is not None:
@@ -259,7 +309,7 @@ class OneNexusSdk:
                 default_endpoint,
                 f"{service_name} default endpoint",
                 allow_query=False,
-                allow_insecure_http=allow_insecure_http,
+                allow_insecure_http=self._allow_insecure_http,
             )
         raise ValueError(
             f"No endpoint configured for service {service_name!r}. "
@@ -267,11 +317,22 @@ class OneNexusSdk:
         )
 
     def resolve_issuer(self, issuer: str | None = None) -> str:
-        """Resolve the OIDC issuer URL (explicit override or catalog CAS endpoint)."""
-        return self.resolve_endpoint(
-            CAS_SERVICE_NAME,
-            endpoint=issuer,
-            default_endpoint=DEFAULT_CAS_ENDPOINT,
+        """Resolve the OIDC issuer URL (explicit override or catalog CAS endpoint).
+
+        OIDC discovery decides where credential secrets are posted, so plain-HTTP
+        service-catalog or SDK opt-ins are never inherited here. Only ``https://``
+        and loopback ``http://`` issuers are permitted.
+        """
+        candidate = (
+            issuer
+            if issuer is not None
+            else (self._services.try_get_endpoint(CAS_SERVICE_NAME) or DEFAULT_CAS_ENDPOINT)
+        )
+        return validate_endpoint(
+            candidate,
+            "issuer",
+            allow_query=False,
+            allow_insecure_http=False,
         )
 
     def create_token_grant_credentials(
@@ -340,6 +401,7 @@ class OneNexusSdk:
     def create_workload_identity_credentials(
         self,
         *,
+        subject_token_provider: None = None,
         issuer: str | None = None,
         token_path: str = DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH,
         client_id: str | None = None,

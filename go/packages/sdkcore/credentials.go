@@ -4,35 +4,81 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 )
 
-// ErrStaleCredentials is returned when a credential's stored access token is
-// stale or expired and no refresh mechanism is configured.
-var ErrStaleCredentials = errors.New("sdkcore: access token is stale and no refresh grant is configured")
+var (
+	// ErrStaleCredentials is returned when a credential's stored access token is
+	// stale or expired and no refresh mechanism is configured.
+	ErrStaleCredentials = errors.New("sdkcore: access token is stale and no refresh grant is configured")
+
+	// ErrIssuerMismatch is returned when an OIDC discovery document advertises an
+	// issuer that does not match the configured issuer URL.
+	ErrIssuerMismatch = errors.New("sdkcore: discovered issuer does not match configured issuer")
+)
+
+var (
+	_ Credentials = (*TokenCache)(nil)
+	_ Credentials = (*TokenGrantCredentials)(nil)
+	_ Credentials = (*PrivateKeyJWTCredentials)(nil)
+	_ Credentials = (*WorkloadIdentityCredentials)(nil)
+)
 
 // AuthenticationError indicates that CAS rejected the presented credentials
-// (for example, HTTP 401/403 or HTTP 400 invalid_grant / invalid_client).
+// (HTTP 401/403, or HTTP 400 with OAuth error invalid_grant or invalid_client).
 type AuthenticationError struct {
-	Message    string
-	OAuthError string
-	StatusCode int
-	Err        error
+	StatusCode  int
+	Code        string
+	Description string
 }
 
 func (e *AuthenticationError) Error() string {
-	if e.OAuthError != "" {
-		return fmt.Sprintf("sdkcore: authentication failed (%s): %s", e.OAuthError, e.Message)
+	var b strings.Builder
+	b.WriteString("sdkcore: authentication failed")
+	if e.StatusCode != 0 {
+		fmt.Fprintf(&b, " (HTTP %d", e.StatusCode)
+		if e.Code != "" {
+			fmt.Fprintf(&b, ", %s", e.Code)
+		}
+		b.WriteByte(')')
+	} else if e.Code != "" {
+		fmt.Fprintf(&b, " (%s)", e.Code)
 	}
-	return fmt.Sprintf("sdkcore: authentication failed: %s", e.Message)
+	if e.Description != "" {
+		b.WriteString(": ")
+		b.WriteString(e.Description)
+	}
+	return b.String()
 }
 
-func (e *AuthenticationError) Unwrap() error { return e.Err }
+// OIDCError indicates a non-2xx OIDC discovery or token endpoint response that
+// is not an authentication rejection (for example HTTP 429 or 503).
+type OIDCError struct {
+	StatusCode  int
+	Code        string
+	Description string
+}
+
+func (e *OIDCError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "sdkcore: OIDC request failed (HTTP %d", e.StatusCode)
+	if e.Code != "" {
+		fmt.Fprintf(&b, ", %s", e.Code)
+	}
+	b.WriteByte(')')
+	if e.Description != "" {
+		b.WriteString(": ")
+		b.WriteString(e.Description)
+	}
+	return b.String()
+}
 
 // AccessToken represents a bearer token and its server-adjusted expiry time.
+// Formatting via fmt or log/slog redacts the raw token value.
 type AccessToken struct {
 	Value     string
 	TokenType string
@@ -40,21 +86,51 @@ type AccessToken struct {
 	Lifetime  time.Duration
 }
 
+func (t AccessToken) effectiveTokenType() string {
+	if t.TokenType == "" {
+		return "Bearer"
+	}
+	return t.TokenType
+}
+
 // AuthorizationHeader returns the HTTP Authorization header value for this token.
 func (t AccessToken) AuthorizationHeader() string {
-	tokenType := t.TokenType
-	if tokenType == "" {
-		tokenType = "Bearer"
+	return t.effectiveTokenType() + " " + t.Value
+}
+
+// String redacts the raw bearer token value when formatted with fmt.
+func (t AccessToken) String() string {
+	expiry := "zero"
+	if !t.ExpiresAt.IsZero() {
+		expiry = t.ExpiresAt.UTC().Format(time.RFC3339)
 	}
-	return tokenType + " " + t.Value
+	return fmt.Sprintf("AccessToken{TokenType:%q, ExpiresAt:%s, Value:[REDACTED]}", t.effectiveTokenType(), expiry)
+}
+
+// GoString redacts the raw bearer token value when formatted with %#v.
+func (t AccessToken) GoString() string {
+	return t.String()
+}
+
+// LogValue redacts the raw bearer token value when logged with log/slog.
+func (t AccessToken) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("token_type", t.effectiveTokenType()),
+		slog.Time("expires_at", t.ExpiresAt),
+		slog.String("value", "[REDACTED]"),
+	)
 }
 
 // TokenGrant is a grant returned by CAS or supplied by an external login flow.
+// Formatting via fmt or log/slog redacts access, refresh, and ID token values.
 type TokenGrant struct {
 	AccessToken  AccessToken
 	RefreshToken string
-	IDToken      string
-	Scopes       []string
+	// IDToken is stored verbatim as returned by the issuer without signature or
+	// claim verification. Callers that rely on ID token claims must verify the
+	// token against the issuer's JWKS before trusting them.
+	IDToken string
+	Scopes  []string
 }
 
 func (g TokenGrant) clone() TokenGrant {
@@ -65,10 +141,40 @@ func (g TokenGrant) clone() TokenGrant {
 	return out
 }
 
+// String redacts secret token material when formatted with fmt.
+func (g TokenGrant) String() string {
+	return fmt.Sprintf(
+		"TokenGrant{AccessToken:%s, HasRefreshToken:%t, HasIDToken:%t, Scopes:%q}",
+		g.AccessToken.String(),
+		g.RefreshToken != "",
+		g.IDToken != "",
+		g.Scopes,
+	)
+}
+
+// GoString redacts secret token material when formatted with %#v.
+func (g TokenGrant) GoString() string {
+	return g.String()
+}
+
+// LogValue redacts secret token material when logged with log/slog.
+func (g TokenGrant) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Any("access_token", g.AccessToken),
+		slog.Bool("has_refresh_token", g.RefreshToken != ""),
+		slog.Bool("has_id_token", g.IDToken != ""),
+		slog.Any("scopes", g.Scopes),
+	)
+}
+
 // Credentials supplies valid bearer tokens for OneNexus service requests.
 type Credentials interface {
 	Token(ctx context.Context) (AccessToken, error)
 }
+
+// MintFunc acquires a fresh TokenGrant for TokenCache. prior is a copy of the
+// previously stored grant, or nil if the cache has never held a grant.
+type MintFunc func(ctx context.Context, prior *TokenGrant) (TokenGrant, error)
 
 type refreshFlight struct {
 	done  chan struct{}
@@ -78,9 +184,12 @@ type refreshFlight struct {
 
 // TokenCache caches a TokenGrant and coalesces concurrent refreshes into a
 // single in-flight mint operation while honoring individual caller cancellations.
+// TokenCache implements Credentials.
 type TokenCache struct {
-	clock  Clock
-	leeway time.Duration
+	mint      MintFunc
+	clock     Clock
+	leeway    time.Duration
+	onRefresh func(TokenGrant)
 
 	mu       sync.Mutex
 	hasGrant bool
@@ -88,8 +197,14 @@ type TokenCache struct {
 	inFlight *refreshFlight
 }
 
-// NewTokenCache constructs a TokenCache using clock (or SystemClock) and leeway.
-func NewTokenCache(clock Clock, leeway time.Duration) *TokenCache {
+// NewTokenCache constructs a TokenCache backed by mint, using clock (or
+// NewSystemClock(nil) when nil) and proactive refresh leeway.
+//
+// A zero or negative leeway disables proactive refresh (tokens refresh only at
+// or after ExpiresAt). Supply DefaultRefreshLeeway for standard proactive
+// refresh behavior. A nil mint creates a cache that returns ErrStaleCredentials
+// once any seeded grant becomes stale.
+func NewTokenCache(mint MintFunc, clock Clock, leeway time.Duration) *TokenCache {
 	if clock == nil {
 		clock = NewSystemClock(nil)
 	}
@@ -97,6 +212,7 @@ func NewTokenCache(clock Clock, leeway time.Duration) *TokenCache {
 		leeway = 0
 	}
 	return &TokenCache{
+		mint:   mint,
 		clock:  clock,
 		leeway: leeway,
 	}
@@ -120,14 +236,13 @@ func (c *TokenCache) Grant() (TokenGrant, bool) {
 	return c.grant.clone(), true
 }
 
-// GetOrRefresh returns the cached AccessToken if fresh, otherwise starts or
-// joins a single-flight refresh. Canceling ctx stops waiting for this caller
-// without canceling the shared refresh for other concurrent waiters.
-// If mint fails, an expired cached token is never returned.
-func (c *TokenCache) GetOrRefresh(
-	ctx context.Context,
-	mint func(ctx context.Context, prior *TokenGrant) (TokenGrant, error),
-) (AccessToken, error) {
+// Token returns the cached AccessToken if fresh, otherwise starts or joins a
+// single-flight refresh. Canceling ctx stops waiting for this caller without
+// canceling the shared refresh for other concurrent waiters. Context values
+// (such as trace or request metadata) are propagated to mint via
+// context.WithoutCancel. If mint fails, an expired cached token is never
+// returned.
+func (c *TokenCache) Token(ctx context.Context) (AccessToken, error) {
 	if err := ctx.Err(); err != nil {
 		return AccessToken{}, err
 	}
@@ -140,6 +255,10 @@ func (c *TokenCache) GetOrRefresh(
 
 	flight := c.inFlight
 	if flight == nil {
+		if c.mint == nil {
+			c.mu.Unlock()
+			return AccessToken{}, ErrStaleCredentials
+		}
 		flight = &refreshFlight{done: make(chan struct{})}
 		c.inFlight = flight
 		var prior *TokenGrant
@@ -147,7 +266,7 @@ func (c *TokenCache) GetOrRefresh(
 			snapshot := c.grant.clone()
 			prior = &snapshot
 		}
-		go c.runRefresh(flight, prior, mint)
+		go c.runRefresh(context.WithoutCancel(ctx), flight, prior)
 	}
 	c.mu.Unlock()
 
@@ -159,27 +278,43 @@ func (c *TokenCache) GetOrRefresh(
 	}
 }
 
-func (c *TokenCache) runRefresh(
-	flight *refreshFlight,
-	prior *TokenGrant,
-	mint func(ctx context.Context, prior *TokenGrant) (TokenGrant, error),
-) {
+func (c *TokenCache) runRefresh(refreshCtx context.Context, flight *refreshFlight, prior *TokenGrant) {
 	defer close(flight.done)
-	// Shared refresh is not tied to any single waiter's context; the mint
-	// function applies the SDK's logical timeout.
-	grant, err := mint(context.Background(), prior)
+
+	grant, err := c.mint(refreshCtx, prior)
+	if err == nil {
+		if strings.TrimSpace(grant.AccessToken.Value) == "" {
+			err = errors.New("sdkcore: minted access token value must not be empty")
+		} else if !grant.AccessToken.ExpiresAt.After(c.clock.Now()) {
+			err = errors.New("sdkcore: minted access token expiry must be in the future")
+		} else if grant.AccessToken.TokenType == "" {
+			grant.AccessToken.TokenType = "Bearer"
+		}
+	}
+
+	var refreshed TokenGrant
+	var onRefresh func(TokenGrant)
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if err == nil {
-		c.grant = grant.clone()
+		stored := grant.clone()
+		c.grant = stored
 		c.hasGrant = true
-		flight.token = grant.AccessToken
+		flight.token = stored.AccessToken
+		if c.onRefresh != nil {
+			refreshed = stored.clone()
+			onRefresh = c.onRefresh
+		}
 	} else {
 		flight.err = err
 	}
 	if c.inFlight == flight {
 		c.inFlight = nil
+	}
+	c.mu.Unlock()
+
+	if onRefresh != nil {
+		onRefresh(refreshed)
 	}
 }
 
@@ -201,46 +336,85 @@ func (c *TokenCache) freshTokenLocked() (AccessToken, bool) {
 	return AccessToken{}, false
 }
 
+// TokenGrantConfig configures TokenGrantCredentials created via
+// SDK.NewTokenGrantCredentials.
+type TokenGrantConfig struct {
+	OIDCOptions
+	// Grant is the initial externally obtained token grant.
+	Grant TokenGrant
+	// OnRefresh is an optional callback invoked with a copy of the newly stored
+	// TokenGrant whenever a refresh succeeds (for example, to persist rotated
+	// refresh tokens). It runs without holding the cache lock before waiting
+	// Token calls return.
+	OnRefresh func(TokenGrant)
+}
+
 // TokenGrantCredentials wraps a static AccessToken or a refreshable TokenGrant.
 type TokenGrantCredentials struct {
 	cache *TokenCache
-	oidc  *oidcClient
 }
 
-// NewStaticTokenCredentials wraps an externally obtained AccessToken with no refresh path.
-// Once the token enters the refresh leeway window, Token returns ErrStaleCredentials.
+// NewStaticTokenCredentials wraps an externally obtained AccessToken with no
+// refresh path. Once the token enters the refresh leeway window, Token returns
+// ErrStaleCredentials.
 func NewStaticTokenCredentials(token AccessToken, clock Clock, leeway time.Duration) (*TokenGrantCredentials, error) {
 	if strings.TrimSpace(token.Value) == "" {
 		return nil, errors.New("sdkcore: access token value must not be empty")
 	}
+	if token.ExpiresAt.IsZero() {
+		return nil, errors.New("sdkcore: access token ExpiresAt must not be zero")
+	}
 	if token.TokenType == "" {
 		token.TokenType = "Bearer"
 	}
-	cache := NewTokenCache(clock, leeway)
+	cache := NewTokenCache(nil, clock, leeway)
 	cache.Seed(TokenGrant{AccessToken: token})
 	return &TokenGrantCredentials{cache: cache}, nil
 }
 
-// NewTokenGrantCredentials wraps grant and optionally refreshes it through sdk's HTTP transport
-// when grant.RefreshToken is non-empty.
-func (s *SDK) NewTokenGrantCredentials(grant TokenGrant, opts OIDCOptions) (*TokenGrantCredentials, error) {
-	if strings.TrimSpace(grant.AccessToken.Value) == "" && strings.TrimSpace(grant.RefreshToken) == "" {
+// NewTokenGrantCredentials wraps cfg.Grant and optionally refreshes it through
+// this SDK's HTTP transport when cfg.Grant.RefreshToken is non-empty.
+func (s *SDK) NewTokenGrantCredentials(cfg TokenGrantConfig) (*TokenGrantCredentials, error) {
+	if s == nil {
+		return nil, errors.New("sdkcore: SDK must not be nil")
+	}
+	grant := cfg.Grant
+	hasAccess := strings.TrimSpace(grant.AccessToken.Value) != ""
+	hasRefresh := strings.TrimSpace(grant.RefreshToken) != ""
+	if !hasAccess && !hasRefresh {
 		return nil, errors.New("sdkcore: grant must include an access token or refresh token")
 	}
-	if grant.AccessToken.TokenType == "" && grant.AccessToken.Value != "" {
+	if hasAccess && grant.AccessToken.ExpiresAt.IsZero() {
+		return nil, errors.New("sdkcore: access token ExpiresAt must not be zero when access token is provided")
+	}
+	if hasAccess && grant.AccessToken.TokenType == "" {
 		grant.AccessToken.TokenType = "Bearer"
 	}
-	var oidc *oidcClient
-	if strings.TrimSpace(grant.RefreshToken) != "" {
-		var err error
-		oidc, err = newOIDCClient(s, opts)
+
+	var mint MintFunc
+	if hasRefresh {
+		oidc, err := newOIDCClient(s, cfg.OIDCOptions)
 		if err != nil {
 			return nil, err
 		}
+		mint = func(refreshCtx context.Context, prior *TokenGrant) (TokenGrant, error) {
+			if prior == nil || strings.TrimSpace(prior.RefreshToken) == "" {
+				return TokenGrant{}, ErrStaleCredentials
+			}
+			reqCtx, cancel := oidc.withTimeout(refreshCtx)
+			defer cancel()
+			form := url.Values{
+				"grant_type":    {"refresh_token"},
+				"refresh_token": {prior.RefreshToken},
+			}
+			return oidc.exchange(reqCtx, form, prior)
+		}
 	}
-	cache := NewTokenCache(s.clock, s.refreshLeeway)
+
+	cache := NewTokenCache(mint, s.clock, s.refreshLeeway)
+	cache.onRefresh = cfg.OnRefresh
 	cache.Seed(grant)
-	return &TokenGrantCredentials{cache: cache, oidc: oidc}, nil
+	return &TokenGrantCredentials{cache: cache}, nil
 }
 
 // Snapshot returns the most recently stored TokenGrant.
@@ -250,14 +424,5 @@ func (c *TokenGrantCredentials) Snapshot() (TokenGrant, bool) {
 
 // Token returns a fresh AccessToken, refreshing via OAuth refresh_token when configured.
 func (c *TokenGrantCredentials) Token(ctx context.Context) (AccessToken, error) {
-	return c.cache.GetOrRefresh(ctx, func(refreshCtx context.Context, prior *TokenGrant) (TokenGrant, error) {
-		if c.oidc == nil || prior == nil || strings.TrimSpace(prior.RefreshToken) == "" {
-			return TokenGrant{}, ErrStaleCredentials
-		}
-		form := url.Values{
-			"grant_type":    {"refresh_token"},
-			"refresh_token": {prior.RefreshToken},
-		}
-		return c.oidc.exchange(refreshCtx, form, prior)
-	})
+	return c.cache.Token(ctx)
 }

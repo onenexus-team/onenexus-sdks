@@ -191,7 +191,7 @@ async def send_authorized_request(
                 has_idempotency_key = _validate_request_idempotency_header(request.headers)
 
             try:
-                response = await http.send(request, auth=None)
+                response = await http.send(request, auth=None, follow_redirects=False)
             except httpx.TransportError as exc:
                 if deadline is not None and time.monotonic() >= deadline:
                     raise TimeoutError("OneNexus HTTP request timed out.") from exc

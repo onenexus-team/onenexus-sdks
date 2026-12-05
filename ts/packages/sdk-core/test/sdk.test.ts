@@ -43,17 +43,18 @@ describe('ServiceCatalog', () => {
         expect(validateEndpoint('http://127.0.0.1:8080', 'endpoint')).toBe('http://127.0.0.1:8080');
     });
 
-    it('supports explicit allowInsecureHttp opt-in for in-cluster endpoints while rejecting unsafe URLs', () => {
+    it('supports explicit per-entry allowInsecureHttp opt-in without leaking into resolveIssuer', () => {
         const internalHttp = 'http://utility-service.platform.svc.cluster.local:8080';
+        const casHttp = 'http://cas.platform.svc.cluster.local:8080';
 
         expect(() => validateEndpoint(internalHttp, 'endpoint')).toThrow(TypeError);
         expect(validateEndpoint(internalHttp, 'endpoint', { allowInsecureHttp: true })).toBe(
             internalHttp,
         );
 
-        const catalog = ServiceCatalog.create().with('utility', internalHttp, {
-            allowInsecureHttp: true,
-        });
+        const catalog = ServiceCatalog.create()
+            .with('utility', internalHttp, { allowInsecureHttp: true })
+            .with('cas', casHttp, { allowInsecureHttp: true });
         expect(catalog.get('utility')).toBe(internalHttp);
 
         expect(() =>
@@ -80,15 +81,14 @@ describe('ServiceCatalog', () => {
         const sdk = new OneNexusSdk({ endpoints: catalog });
         expect(sdk.resolveEndpoint('utility')).toBe(internalHttp);
         expect(() => sdk.resolveEndpoint('other', { explicit: internalHttp })).toThrow(TypeError);
-        expect(
-            sdk.resolveEndpoint('other', { explicit: internalHttp, allowInsecureHttp: true }),
-        ).toBe(internalHttp);
-        expect(
-            sdk.resolveEndpoint('other', {
-                defaultEndpoint: internalHttp,
-                allowInsecureHttp: true,
-            }),
-        ).toBe(internalHttp);
+        expect(() => sdk.resolveEndpoint('other', { defaultEndpoint: internalHttp })).toThrow(
+            TypeError,
+        );
+
+        // OIDC discovery NEVER inherits a plain-HTTP catalog entry for 'cas' and rejects queries.
+        expect(() => sdk.resolveIssuer()).toThrow(TypeError);
+        expect(() => sdk.resolveIssuer('https://auth.acme.test/?q=1')).toThrow(TypeError);
+        expect(sdk.resolveIssuer('https://auth.acme.test')).toBe('https://auth.acme.test');
     });
 });
 
@@ -186,15 +186,11 @@ describe('ClientBase', () => {
         );
     });
 
-    it('allows internal HTTP service clients when ServiceDescriptor sets allowInsecureHttp', () => {
+    it('accepts catalog-opted-in HTTP endpoints while rejecting unopted HTTP baseUrl', () => {
         class InternalClient extends ClientBase {
             readonly resolvedBaseUrl: string;
             constructor(options: ServiceClientOptions) {
-                super(options, {
-                    name: 'utility',
-                    defaultEndpoint: 'http://utility-service.platform.svc.cluster.local',
-                    allowInsecureHttp: true,
-                });
+                super(options, { name: 'utility' });
                 this.resolvedBaseUrl = this.baseUrl;
             }
         }
@@ -207,8 +203,26 @@ describe('ClientBase', () => {
                     expiresAt: new Date(2_000_000_000_000),
                 }),
         };
-        const client = new InternalClient({ credentials });
+        const sdk = new OneNexusSdk({
+            endpoints: ServiceCatalog.create().with(
+                'utility',
+                'http://utility-service.platform.svc.cluster.local',
+                { allowInsecureHttp: true },
+            ),
+        });
+
+        const client = new InternalClient({ sdk, credentials });
         expect(client.resolvedBaseUrl).toBe('http://utility-service.platform.svc.cluster.local');
+
+        // Explicit plain HTTP baseUrl is still rejected because permission comes from the catalog opt-in.
+        expect(
+            () =>
+                new InternalClient({
+                    sdk,
+                    credentials,
+                    baseUrl: 'http://other.platform.svc.cluster.local',
+                }),
+        ).toThrow(TypeError);
     });
 });
 

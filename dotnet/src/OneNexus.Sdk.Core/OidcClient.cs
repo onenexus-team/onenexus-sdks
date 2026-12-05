@@ -19,7 +19,7 @@ public sealed class OidcOptions
     public OidcOptions() { }
 
     /// <summary>Sets the CAS issuer explicitly, exactly as advertised in discovery metadata.</summary>
-    public OidcOptions(Uri issuer) => Issuer = OidcClient.ValidateEndpoint(issuer);
+    public OidcOptions(Uri issuer) => Issuer = OidcClient.ValidateServiceEndpoint(issuer, nameof(issuer));
 
     /// <summary>Optional CAS issuer override, which also identifies the audience for private-key assertions.</summary>
     public Uri? Issuer { get; }
@@ -89,35 +89,23 @@ internal sealed class OidcClient
         return uri;
     }
 
-    internal async Task<TokenGrant> ExchangeAsync(Dictionary<string, string> form, ClientContext context, TokenGrant? prior = null)
+    internal Task<TokenGrant> ExchangeAsync(Dictionary<string, string> form, ClientContext context, TokenGrant? prior = null) =>
+        _sdk.WithTimeoutAsync(ct => ExchangeCoreAsync(form, context, prior, ct));
+
+    internal async Task<Uri> EnsureTokenEndpointAsync(CancellationToken cancellationToken)
     {
-        using OneNexusSdk.TimeoutScope? timeout = _sdk.CreateTimeoutScope(CancellationToken.None);
-        CancellationToken cancellationToken = timeout?.Token ?? CancellationToken.None;
-        try
-        {
-            return await ExchangeCoreAsync(form, context, prior, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException ex) when (timeout?.IsTimedOut == true)
-        {
-            throw _sdk.CreateTimeoutException(ex);
-        }
+        Uri tokenEndpoint = _tokenEndpoint ?? await DiscoverEndpointAsync(cancellationToken).ConfigureAwait(false);
+        _tokenEndpoint = tokenEndpoint;
+        return tokenEndpoint;
     }
 
-    internal Task<TokenGrant> ExchangeCoreAsync(
-        Dictionary<string, string> form,
-        ClientContext context,
-        TokenGrant? prior,
-        CancellationToken cancellationToken) =>
-        ExchangeCoreInternalAsync(form, context, prior, cancellationToken);
-
-    private async Task<TokenGrant> ExchangeCoreInternalAsync(
+    internal async Task<TokenGrant> ExchangeCoreAsync(
         Dictionary<string, string> form,
         ClientContext context,
         TokenGrant? prior,
         CancellationToken cancellationToken)
     {
-        Uri tokenEndpoint = _tokenEndpoint ?? await DiscoverEndpointAsync(cancellationToken).ConfigureAwait(false);
-        _tokenEndpoint = tokenEndpoint;
+        Uri tokenEndpoint = await EnsureTokenEndpointAsync(cancellationToken).ConfigureAwait(false);
         if (_options.ClientId is not null)
         {
             form.Add("client_id", _options.ClientId);
@@ -139,7 +127,7 @@ internal sealed class OidcClient
         {
             Content = new FormUrlEncodedContent(form),
         };
-        using HttpResponseMessage response = await _sdk.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using HttpResponseMessage response = await _sdk.SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
         if (response.Headers.Date is DateTimeOffset serverTime)
         {
             context.Observe(serverTime);
@@ -191,7 +179,7 @@ internal sealed class OidcClient
     {
         var url = new Uri(Issuer.AbsoluteUri.TrimEnd('/') + "/.well-known/openid-configuration");
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        using HttpResponseMessage response = await _sdk.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using HttpResponseMessage response = await _sdk.SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         DiscoveryMetadata metadata = await response.Content.ReadFromJsonAsync(OidcJsonContext.Default.DiscoveryMetadata, cancellationToken).ConfigureAwait(false)
             ?? throw new JsonException("Missing discovery metadata.");

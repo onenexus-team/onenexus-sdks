@@ -15,12 +15,14 @@ from .model import (
 )
 from .private_key_jwt import PrivateKeyJwtCredentials
 from .token_grant import TokenGrantCredentials
-from .workload_identity_file import (
-    DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH,
+from .workload_identity import (
     WORKLOAD_IDENTITY_GRANT_TYPE,
     WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE,
     SubjectTokenProvider,
     WorkloadIdentityCredentials,
+)
+from .workload_identity_file import (
+    DEFAULT_WORKLOAD_IDENTITY_TOKEN_PATH,
     WorkloadIdentityFileCredentials,
 )
 
