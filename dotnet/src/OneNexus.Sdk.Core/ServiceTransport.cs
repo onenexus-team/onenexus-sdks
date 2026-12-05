@@ -186,10 +186,7 @@ internal static class ServiceTransport
                     continue;
                 }
 
-                if (response.Headers.Date is DateTimeOffset serverTime)
-                {
-                    _sdk.Context.Observe(serverTime);
-                }
+                _sdk.ObserveResponseDate(response);
                 if (response.IsSuccessStatusCode || attempt >= maxRetries)
                 {
                     return response;

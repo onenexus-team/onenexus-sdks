@@ -70,7 +70,7 @@ type ValidateEndpointOptions struct {
 	AllowQuery bool
 }
 
-// ValidateEndpoint validates and canonicalizes an SDK endpoint URL.
+// ValidateEndpoint validates and canonicalizes an SDK service base URL.
 //
 // By default, only absolute https:// URLs and loopback http:// URLs
 // (localhost, 127.0.0.0/8, ::1) are accepted. Embedded userinfo, URL fragments,
@@ -78,49 +78,13 @@ type ValidateEndpointOptions struct {
 // host are lowercased and trailing slashes on the path are stripped without
 // modifying any query string.
 func ValidateEndpoint(raw string, opts ValidateEndpointOptions) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", errors.New("sdkcore: endpoint must be a non-empty URL")
-	}
-	if strings.Contains(trimmed, "#") {
-		return "", errors.New("sdkcore: endpoint must not contain a URL fragment")
-	}
-	parsed, err := url.Parse(trimmed)
-	if err != nil || !parsed.IsAbs() || parsed.Host == "" {
-		return "", errors.New("sdkcore: endpoint must be an absolute URL")
+	_, parsed, err := parseValidatedEndpoint(raw, opts)
+	if err != nil {
+		return "", err
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	host := strings.ToLower(parsed.Hostname())
-	if host == "" {
-		return "", errors.New("sdkcore: endpoint must include a host")
-	}
 	port := parsed.Port()
-	if port != "" {
-		portNum, err := strconv.Atoi(port)
-		if err != nil || portNum < 1 || portNum > 65535 {
-			return "", fmt.Errorf("sdkcore: endpoint has an invalid port %q", port)
-		}
-	}
-	switch scheme {
-	case "https":
-		// Always allowed.
-	case "http":
-		if !opts.AllowInsecureHTTP && !isLoopbackHost(host) {
-			return "", errors.New("sdkcore: endpoint must use https:// unless targeting a loopback host")
-		}
-	default:
-		return "", fmt.Errorf("sdkcore: unsupported endpoint scheme %q", scheme)
-	}
-	if parsed.User != nil {
-		return "", errors.New("sdkcore: endpoint must not contain userinfo credentials")
-	}
-	if parsed.Fragment != "" {
-		return "", errors.New("sdkcore: endpoint must not contain a URL fragment")
-	}
-	if !opts.AllowQuery && (parsed.RawQuery != "" || parsed.ForceQuery) {
-		return "", errors.New("sdkcore: endpoint must not contain a query string")
-	}
-
 	parsed.Scheme = scheme
 	if port != "" {
 		parsed.Host = net.JoinHostPort(host, port)
@@ -132,6 +96,63 @@ func ValidateEndpoint(raw string, opts ValidateEndpointOptions) (string, error) 
 	parsed.Path = strings.TrimRight(parsed.Path, "/")
 	parsed.RawPath = strings.TrimRight(parsed.RawPath, "/")
 	return parsed.String(), nil
+}
+
+// validateEndpointVerbatim validates raw against opts without lowercasing or
+// stripping trailing path slashes (required for exact OIDC token endpoints and
+// verbatim issuer identifiers).
+func validateEndpointVerbatim(raw string, opts ValidateEndpointOptions) (string, error) {
+	trimmed, _, err := parseValidatedEndpoint(raw, opts)
+	if err != nil {
+		return "", err
+	}
+	return trimmed, nil
+}
+
+func parseValidatedEndpoint(raw string, opts ValidateEndpointOptions) (string, *url.URL, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil, errors.New("sdkcore: endpoint must be a non-empty URL")
+	}
+	if strings.Contains(trimmed, "#") {
+		return "", nil, errors.New("sdkcore: endpoint must not contain a URL fragment")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || !parsed.IsAbs() || parsed.Host == "" {
+		return "", nil, errors.New("sdkcore: endpoint must be an absolute URL")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	host := strings.ToLower(parsed.Hostname())
+	if host == "" {
+		return "", nil, errors.New("sdkcore: endpoint must include a host")
+	}
+	port := parsed.Port()
+	if port != "" {
+		portNum, err := strconv.Atoi(port)
+		if err != nil || portNum < 1 || portNum > 65535 {
+			return "", nil, fmt.Errorf("sdkcore: endpoint has an invalid port %q", port)
+		}
+	}
+	switch scheme {
+	case "https":
+		// Always allowed.
+	case "http":
+		if !opts.AllowInsecureHTTP && !isLoopbackHost(host) {
+			return "", nil, errors.New("sdkcore: endpoint must use https:// unless targeting a loopback host")
+		}
+	default:
+		return "", nil, fmt.Errorf("sdkcore: unsupported endpoint scheme %q", scheme)
+	}
+	if parsed.User != nil {
+		return "", nil, errors.New("sdkcore: endpoint must not contain userinfo credentials")
+	}
+	if parsed.Fragment != "" {
+		return "", nil, errors.New("sdkcore: endpoint must not contain a URL fragment")
+	}
+	if !opts.AllowQuery && (parsed.RawQuery != "" || parsed.ForceQuery) {
+		return "", nil, errors.New("sdkcore: endpoint must not contain a query string")
+	}
+	return trimmed, parsed, nil
 }
 
 func isLoopbackHost(host string) bool {
@@ -148,12 +169,16 @@ func isLoopbackHost(host string) bool {
 // ServiceCatalog is an immutable, case-insensitive registry mapping OneNexus
 // service names to validated base endpoint URLs.
 type ServiceCatalog struct {
-	entries map[string]string
+	entries          map[string]string
+	insecureServices map[string]struct{}
 }
 
 // NewServiceCatalog returns an empty ServiceCatalog.
 func NewServiceCatalog() *ServiceCatalog {
-	return &ServiceCatalog{entries: map[string]string{}}
+	return &ServiceCatalog{
+		entries:          map[string]string{},
+		insecureServices: map[string]struct{}{},
+	}
 }
 
 // DefaultServiceCatalog returns a ServiceCatalog seeded with the default CAS endpoint.
@@ -162,6 +187,7 @@ func DefaultServiceCatalog() *ServiceCatalog {
 		entries: map[string]string{
 			CASServiceName: DefaultCASEndpoint,
 		},
+		insecureServices: map[string]struct{}{},
 	}
 }
 
@@ -193,17 +219,29 @@ func (c *ServiceCatalog) withEndpoint(serviceName, endpoint string, allowInsecur
 		return nil, fmt.Errorf("service %q: %w", serviceName, err)
 	}
 	existingLen := 0
+	existingInsecureLen := 0
 	if c != nil {
 		existingLen = len(c.entries)
+		existingInsecureLen = len(c.insecureServices)
 	}
 	next := make(map[string]string, existingLen+1)
+	nextInsecure := make(map[string]struct{}, existingInsecureLen+1)
 	if c != nil {
 		for k, v := range c.entries {
 			next[k] = v
 		}
+		for k := range c.insecureServices {
+			nextInsecure[k] = struct{}{}
+		}
 	}
 	next[key] = validated
-	return &ServiceCatalog{entries: next}, nil
+	parsed, _ := url.Parse(validated)
+	if allowInsecureHTTP && parsed != nil && parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
+		nextInsecure[key] = struct{}{}
+	} else {
+		delete(nextInsecure, key)
+	}
+	return &ServiceCatalog{entries: next, insecureServices: nextInsecure}, nil
 }
 
 // Lookup returns the configured endpoint for serviceName, case-insensitively.
@@ -217,6 +255,23 @@ func (c *ServiceCatalog) Lookup(serviceName string) (string, bool) {
 	}
 	val, ok := c.entries[key]
 	return val, ok
+}
+
+func (c *ServiceCatalog) allowsInsecure(target *url.URL) bool {
+	if c == nil || len(c.insecureServices) == 0 || target == nil || !target.IsAbs() {
+		return false
+	}
+	for serviceName := range c.insecureServices {
+		configured, ok := c.entries[serviceName]
+		if !ok {
+			continue
+		}
+		parsed, err := url.Parse(configured)
+		if err == nil && sameOrigin(parsed, target) {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveEndpointOptions configures endpoint resolution on SDK.ResolveEndpoint.
@@ -347,29 +402,65 @@ func NewDefaultHTTPClient(connectTimeout time.Duration) *http.Client {
 	}
 }
 
-// Transport is an http.RoundTripper that attaches bearer tokens from
-// Credentials to outgoing HTTP requests without mutating caller requests.
+// Transport is an http.RoundTripper that validates request origin and scheme
+// against BaseURL before attaching bearer tokens from Credentials without
+// mutating caller requests.
 type Transport struct {
 	// Base is the underlying RoundTripper. When nil, http.DefaultTransport is used.
 	Base http.RoundTripper
+	// BaseURL binds outgoing requests to a single validated origin so bearer
+	// tokens cannot be sent to unintended hosts or downgraded schemes.
+	BaseURL string
+	// AllowInsecureHTTP permits non-loopback http:// for BaseURL and requests
+	// matching its origin. Enable only for trusted in-cluster endpoints.
+	AllowInsecureHTTP bool
 	// Credentials supplies bearer tokens for outgoing requests.
 	Credentials Credentials
 }
 
-// RoundTrip acquires a bearer token from Credentials, clones req, sets the
-// Authorization header, and delegates to Base.
+// RoundTrip validates the request URL against BaseURL, acquires a bearer token
+// from Credentials, clones req, sets the Authorization header, and delegates to Base.
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if t.Credentials == nil {
-		if req.Body != nil {
+	closeBody := func() {
+		if req != nil && req.Body != nil {
 			_ = req.Body.Close()
 		}
+	}
+	if req == nil || req.URL == nil {
+		closeBody()
+		return nil, errors.New("sdkcore: request and request URL must not be nil")
+	}
+	if t.Credentials == nil {
+		closeBody()
 		return nil, errors.New("sdkcore: Transport requires non-nil Credentials")
+	}
+	if strings.TrimSpace(t.BaseURL) == "" {
+		closeBody()
+		return nil, errors.New("sdkcore: Transport requires non-empty BaseURL")
+	}
+	_, baseParsed, err := parseValidatedEndpoint(t.BaseURL, ValidateEndpointOptions{
+		AllowInsecureHTTP: t.AllowInsecureHTTP,
+		AllowQuery:        false,
+	})
+	if err != nil {
+		closeBody()
+		return nil, fmt.Errorf("sdkcore: invalid Transport BaseURL: %w", err)
+	}
+	_, reqParsed, err := parseValidatedEndpoint(req.URL.String(), ValidateEndpointOptions{
+		AllowInsecureHTTP: t.AllowInsecureHTTP,
+		AllowQuery:        true,
+	})
+	if err != nil {
+		closeBody()
+		return nil, fmt.Errorf("sdkcore: invalid request URL: %w", err)
+	}
+	if !sameOrigin(reqParsed, baseParsed) {
+		closeBody()
+		return nil, errors.New("sdkcore: refusing to send bearer credentials to an origin different from BaseURL")
 	}
 	token, err := t.Credentials.Token(req.Context())
 	if err != nil {
-		if req.Body != nil {
-			_ = req.Body.Close()
-		}
+		closeBody()
 		return nil, err
 	}
 	cloned := req.Clone(req.Context())
@@ -381,21 +472,41 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return base.RoundTrip(cloned)
 }
 
-// AuthorizedClient returns a shallow copy of the SDK's HTTP client wrapped with
-// Transport so every outgoing request carries a bearer token from creds.
-// Automatic redirects are disabled and cookies are cleared on the returned
-// client so bearer tokens cannot leak across origins on 3xx responses.
-func (s *SDK) AuthorizedClient(creds Credentials) *http.Client {
-	var base *http.Client
-	if s != nil {
-		base = s.httpClient
+// AuthorizedClient returns a shallow copy of the SDK's HTTP client bound to
+// baseURL and wrapped with Transport so every outgoing request targeting
+// baseURL's origin carries a bearer token from creds.
+//
+// baseURL is validated strictly (HTTPS or loopback HTTP) unless its origin was
+// explicitly opted into plain HTTP via ServiceCatalog.WithInsecureHTTP on this
+// SDK's Endpoints catalog. Automatic redirects are disabled and cookies are
+// cleared on the returned client so bearer tokens cannot leak across origins on
+// 3xx responses.
+func (s *SDK) AuthorizedClient(baseURL string, creds Credentials) (*http.Client, error) {
+	if s == nil {
+		return nil, errors.New("sdkcore: SDK must not be nil")
 	}
-	client := safeHTTPClient(base)
+	if creds == nil {
+		return nil, errors.New("sdkcore: AuthorizedClient requires non-nil Credentials")
+	}
+	allowInsecure := false
+	if parsed, err := url.Parse(strings.TrimSpace(baseURL)); err == nil && parsed.IsAbs() {
+		allowInsecure = s.endpoints.allowsInsecure(parsed)
+	}
+	validatedBase, err := ValidateEndpoint(baseURL, ValidateEndpointOptions{
+		AllowInsecureHTTP: allowInsecure,
+		AllowQuery:        false,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("baseURL: %w", err)
+	}
+	client := safeHTTPClient(s.httpClient)
 	client.Transport = &Transport{
-		Base:        client.Transport,
-		Credentials: creds,
+		Base:              client.Transport,
+		BaseURL:           validatedBase,
+		AllowInsecureHTTP: allowInsecure,
+		Credentials:       creds,
 	}
-	return client
+	return client, nil
 }
 
 // HTTPClient returns the shared *http.Client configured on this SDK instance.

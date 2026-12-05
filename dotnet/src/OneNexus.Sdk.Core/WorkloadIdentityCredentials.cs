@@ -49,7 +49,7 @@ public sealed class WorkloadIdentityCredentials : CachedCredentials
         sdk.WithTimeoutAsync(async cancellationToken =>
         {
             await oidc.EnsureTokenEndpointAsync(cancellationToken).ConfigureAwait(false);
-            string? raw = await subjectTokenProvider(cancellationToken).ConfigureAwait(false);
+            string? raw = await subjectTokenProvider(cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
             var subject = raw?.Trim() ?? string.Empty;
             if (subject.Length == 0)
             {

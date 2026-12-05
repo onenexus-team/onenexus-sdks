@@ -283,12 +283,18 @@ func (c *TokenCache) runRefresh(refreshCtx context.Context, flight *refreshFligh
 
 	grant, err := c.mint(refreshCtx, prior)
 	if err == nil {
+		now := c.clock.Now()
 		if strings.TrimSpace(grant.AccessToken.Value) == "" {
 			err = errors.New("sdkcore: minted access token value must not be empty")
-		} else if !grant.AccessToken.ExpiresAt.After(c.clock.Now()) {
+		} else if !grant.AccessToken.ExpiresAt.After(now) {
 			err = errors.New("sdkcore: minted access token expiry must be in the future")
-		} else if grant.AccessToken.TokenType == "" {
-			grant.AccessToken.TokenType = "Bearer"
+		} else {
+			if grant.AccessToken.TokenType == "" {
+				grant.AccessToken.TokenType = "Bearer"
+			}
+			if grant.AccessToken.Lifetime <= 0 {
+				grant.AccessToken.Lifetime = grant.AccessToken.ExpiresAt.Sub(now)
+			}
 		}
 	}
 

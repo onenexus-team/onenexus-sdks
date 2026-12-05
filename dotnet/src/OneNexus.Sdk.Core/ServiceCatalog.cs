@@ -83,4 +83,22 @@ public sealed class ServiceCatalog
 
         return false;
     }
+
+    internal bool ContainsOrigin(Uri uri)
+    {
+        if (_endpoints.Count == 0 || !uri.IsAbsoluteUri)
+        {
+            return false;
+        }
+
+        foreach (Uri configured in _endpoints.Values)
+        {
+            if (Uri.Compare(configured, uri, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) == 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

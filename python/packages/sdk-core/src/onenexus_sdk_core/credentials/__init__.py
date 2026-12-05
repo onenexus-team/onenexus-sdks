@@ -19,6 +19,7 @@ from .workload_identity import (
     WORKLOAD_IDENTITY_GRANT_TYPE,
     WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE,
     SubjectTokenProvider,
+    SubjectTokenRequest,
     WorkloadIdentityCredentials,
 )
 from .workload_identity_file import (
@@ -40,6 +41,7 @@ __all__ = [
     "ServerMetadata",
     "StaleCredentialsError",
     "SubjectTokenProvider",
+    "SubjectTokenRequest",
     "SystemClock",
     "TokenGrantCredentials",
     "WorkloadIdentityCredentials",

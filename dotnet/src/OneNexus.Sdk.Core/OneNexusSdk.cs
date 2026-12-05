@@ -94,11 +94,14 @@ public sealed class OneNexusSdk : IDisposable
 
     /// <summary>
     /// Sends an HTTP request through this SDK instance's shared <see cref="HttpClient"/> under the SDK's logical timeout
-    /// and updates the shared server clock from any returned HTTP <c>Date</c> header.
+    /// and updates the shared server clock from non-cached responses returned by configured service origins.
     /// </summary>
     /// <remarks>
     /// Use this seam for custom or internal service clients that do not use Kiota while still sharing the SDK's
     /// connection pool, handler defaults, logical timeout, clock observation, and disposal lifetime.
+    /// Server <c>Date</c> headers are observed only when the response has no positive or unparseable <c>Age</c> header
+    /// and the request targets an origin configured in <see cref="Endpoints"/> (or the default CAS origin when
+    /// <c>cas</c> is not overridden).
     /// </remarks>
     public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken = default) =>
         SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken);
@@ -107,6 +110,13 @@ public sealed class OneNexusSdk : IDisposable
     /// Sends an HTTP request through this SDK instance's shared <see cref="HttpClient"/> with an explicit completion option
     /// (for example, <see cref="HttpCompletionOption.ResponseHeadersRead"/> for streaming responses) under the SDK's logical timeout.
     /// </summary>
+    /// <remarks>
+    /// When <paramref name="completionOption"/> is <see cref="HttpCompletionOption.ResponseHeadersRead"/>, the SDK's
+    /// logical timeout covers waiting for the response headers only; reading the response body stream afterwards is
+    /// governed by the caller's own cancellation token or timeout. Server <c>Date</c> headers are observed only for
+    /// non-cached responses from origins configured in <see cref="Endpoints"/> (or the default CAS origin when
+    /// <c>cas</c> is not overridden).
+    /// </remarks>
     public Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
         HttpCompletionOption completionOption,
@@ -117,9 +127,9 @@ public sealed class OneNexusSdk : IDisposable
         return WithTimeoutAsync(async ct =>
         {
             HttpResponseMessage response = await _http.SendAsync(request, completionOption, ct).ConfigureAwait(false);
-            if (response.Headers.Date is DateTimeOffset serverTime)
+            if (request.RequestUri is Uri requestUri && IsKnownServiceOrigin(requestUri))
             {
-                Context.Observe(serverTime);
+                ObserveResponseDate(response);
             }
 
             return response;
@@ -182,6 +192,41 @@ public sealed class OneNexusSdk : IDisposable
     {
         ThrowIfDisposed();
         return _http.SendAsync(request, cancellationToken);
+    }
+
+    internal void ObserveResponseDate(HttpResponseMessage response, ClientContext? targetContext = null)
+    {
+        if (response.Headers.Date is not DateTimeOffset serverTime)
+        {
+            return;
+        }
+
+        if (response.Headers.NonValidated.Contains("Age"))
+        {
+            TimeSpan? age = response.Headers.Age;
+            if (age is null || age.Value > TimeSpan.Zero)
+            {
+                return;
+            }
+        }
+
+        (targetContext ?? Context).Observe(serverTime);
+    }
+
+    internal bool IsKnownServiceOrigin(Uri uri)
+    {
+        if (!uri.IsAbsoluteUri)
+        {
+            return false;
+        }
+
+        if (Endpoints.ContainsOrigin(uri))
+        {
+            return true;
+        }
+
+        return !Endpoints.TryGetEndpoint(CasServiceName, out _)
+            && Uri.Compare(DefaultCasEndpoint, uri, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) == 0;
     }
 
     internal async Task<T> WithTimeoutAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken = default)

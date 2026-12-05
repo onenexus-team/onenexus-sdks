@@ -4,7 +4,7 @@ Minimal, standard-library-only Layer 1 SDK primitives for Go services talking to
 
 ## Included primitives
 
-- **`SDK` & `ServiceCatalog`**: shared `*http.Client` (no automatic redirects, bounded dial timeout), `Transport` & `SDK.AuthorizedClient` bearer-token middleware with redirects and cookies disabled, immutable case-insensitive endpoint catalog (`With` / `WithInsecureHTTP` / `Lookup`), strict endpoint validation, and server clock-skew tracking (`Clock` / `SystemClock`).
+- **`SDK` & `ServiceCatalog`**: shared `*http.Client` (no automatic redirects, bounded dial timeout), origin-bound `Transport` & `SDK.AuthorizedClient(baseURL, creds)` bearer-token middleware with per-origin plain-HTTP opt-in and redirects/cookies disabled, immutable case-insensitive endpoint catalog (`With` / `WithInsecureHTTP` / `Lookup`), strict endpoint validation, and server clock-skew tracking (`Clock` / `SystemClock`).
 - **`TokenCache`**: single-flight bearer token cache implementing `Credentials`, honoring individual caller context cancellation while propagating context values via `context.WithoutCancel`, proactive refresh leeway (clamped to half lifetime for short-lived tokens), and never falling back to expired tokens on mint failure.
 - **Credentials & Errors**:
   - `TokenGrantCredentials` (`NewStaticTokenCredentials` / `SDK.NewTokenGrantCredentials` with optional `OnRefresh` rotation hook)

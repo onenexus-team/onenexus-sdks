@@ -179,6 +179,29 @@ func TestTokenCacheShortLifetimeLeewayNoStaleFallbackAndMintValidation(t *testin
 		t.Fatalf("failed refresh err = %v, want %v", err, boom)
 	}
 
+	// Custom MintFunc returning a short-lived token without setting Lifetime
+	// gets Lifetime inferred from ExpiresAt.Sub(now), avoiding cache-miss storms.
+	var inferredMintCalls atomic.Int32
+	inferredCache := sdkcore.NewTokenCache(func(context.Context, *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
+		inferredMintCalls.Add(1)
+		return sdkcore.TokenGrant{
+			AccessToken: sdkcore.AccessToken{
+				Value:     "inferred-short",
+				ExpiresAt: clock.Now().Add(20 * time.Second),
+			},
+		}, nil
+	}, clock, 30*time.Second)
+
+	tok1, err := inferredCache.Token(context.Background())
+	if err != nil || tok1.Value != "inferred-short" || tok1.Lifetime != 20*time.Second {
+		t.Fatalf("inferred mint = (%+v, %v), want Lifetime=20s", tok1, err)
+	}
+	clock.Advance(5 * time.Second)
+	tok2, err := inferredCache.Token(context.Background())
+	if err != nil || tok2.Value != "inferred-short" || inferredMintCalls.Load() != 1 {
+		t.Fatalf("inferred cache hit = (%q, %v), mintCalls=%d, want 1", tok2.Value, err, inferredMintCalls.Load())
+	}
+
 	// Mint returning blank token value is rejected.
 	blankCache := sdkcore.NewTokenCache(func(context.Context, *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
 		return sdkcore.TokenGrant{
@@ -473,12 +496,12 @@ func TestPrivateKeyJWTCredentialsAlgorithmsAndSignatureVerification(t *testing.T
 				switch r.URL.Path {
 				case "/.well-known/openid-configuration":
 					w.Header().Set("Content-Type", "application/json")
-					// Advertise trailing slash in discovery issuer to verify exact aud preservation.
+					// Advertise trailing slash in discovery issuer and token_endpoint to verify exact preservation.
 					_ = json.NewEncoder(w).Encode(map[string]any{
 						"issuer":         issuerURL + "/",
-						"token_endpoint": issuerURL + "/oauth/token",
+						"token_endpoint": issuerURL + "/o/token/",
 					})
-				case "/oauth/token":
+				case "/o/token/":
 					if err := r.ParseForm(); err != nil {
 						t.Errorf("ParseForm failed: %v", err)
 					}
@@ -584,6 +607,70 @@ func TestPrivateKeyJWTCredentialsAlgorithmsAndSignatureVerification(t *testing.T
 			}
 			tc.verifySig(t, parts[0]+"."+parts[1], sigBytes)
 		})
+	}
+}
+
+func TestPrivateKeyJWTVerbatimExplicitIssuerAndTokenEndpoint(t *testing.T) {
+	t.Parallel()
+
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+
+	var gotPath string
+	var gotAud string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("ParseForm: %v", err)
+		}
+		parts := strings.Split(r.Form.Get("client_assertion"), ".")
+		payloadBytes, _ := base64.RawURLEncoding.DecodeString(parts[1])
+		var claims struct {
+			Aud string `json:"aud"`
+		}
+		_ = json.Unmarshal(payloadBytes, &claims)
+		gotAud = claims.Aud
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "tok-verbatim",
+			"token_type":   "Bearer",
+			"expires_in":   120,
+		})
+	}))
+	defer server.Close()
+
+	sdk, err := sdkcore.New(sdkcore.Options{})
+	if err != nil {
+		t.Fatalf("sdkcore.New failed: %v", err)
+	}
+
+	explicitIssuer := "https://Auth.Example.Test/Realms/OneNexus/"
+	creds, err := sdk.NewPrivateKeyJWTCredentials(sdkcore.PrivateKeyJWTConfig{
+		OIDCOptions: sdkcore.OIDCOptions{
+			Issuer:        explicitIssuer,
+			TokenEndpoint: server.URL + "/o/token/",
+			ClientID:      "svc-verbatim",
+		},
+		SigningKey: &sdkcore.SigningKey{
+			KeyID:  "kid-v",
+			Signer: ecKey,
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewPrivateKeyJWTCredentials failed: %v", err)
+	}
+
+	tok, err := creds.Token(context.Background())
+	if err != nil || tok.Value != "tok-verbatim" {
+		t.Fatalf("Token = (%+v, %v)", tok, err)
+	}
+	if gotPath != "/o/token/" {
+		t.Fatalf("token endpoint path = %q, want %q", gotPath, "/o/token/")
+	}
+	if gotAud != explicitIssuer {
+		t.Fatalf("aud = %q, want verbatim %q", gotAud, explicitIssuer)
 	}
 }
 
@@ -777,15 +864,26 @@ func TestOIDCSecurityAndErrorSemantics(t *testing.T) {
 		}
 	})
 
-	t.Run("cached response with Age header does not skew clock", func(t *testing.T) {
+	t.Run("Age header handling skips positive or invalid Age but observes Age 0", func(t *testing.T) {
 		t.Parallel()
 		localNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 		staleDate := localNow.Add(-15 * time.Minute)
+		freshDate := localNow.Add(5 * time.Minute)
 		clock := newManualClock(localNow)
 
+		var step atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Date", staleDate.Format(http.TimeFormat))
-			w.Header().Set("Age", "900")
+			switch step.Add(1) {
+			case 1:
+				w.Header().Set("Date", staleDate.Format(http.TimeFormat))
+				w.Header().Set("Age", "900")
+			case 2:
+				w.Header().Set("Date", staleDate.Format(http.TimeFormat))
+				w.Header().Set("Age", "not-a-number")
+			default:
+				w.Header().Set("Date", freshDate.Format(http.TimeFormat))
+				w.Header().Set("Age", "0")
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"access_token": "tok-aged",
@@ -799,21 +897,43 @@ func TestOIDCSecurityAndErrorSemantics(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sdkcore.New failed: %v", err)
 		}
-		creds, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
-			OIDCOptions: sdkcore.OIDCOptions{
-				Issuer:        server.URL,
-				TokenEndpoint: server.URL + "/oauth/token",
-			},
-			SubjectTokenProvider: func(context.Context) (string, error) { return "svid", nil },
-		})
-		if err != nil {
-			t.Fatalf("NewWorkloadIdentityCredentials failed: %v", err)
+		makeCreds := func() *sdkcore.WorkloadIdentityCredentials {
+			t.Helper()
+			c, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
+				OIDCOptions: sdkcore.OIDCOptions{
+					Issuer:        server.URL,
+					TokenEndpoint: server.URL + "/oauth/token",
+				},
+				SubjectTokenProvider: func(context.Context) (string, error) { return "svid", nil },
+			})
+			if err != nil {
+				t.Fatalf("NewWorkloadIdentityCredentials failed: %v", err)
+			}
+			return c
 		}
-		if _, err := creds.Token(context.Background()); err != nil {
-			t.Fatalf("Token failed: %v", err)
+
+		// Step 1: Age: 900 must NOT skew clock.
+		if _, err := makeCreds().Token(context.Background()); err != nil {
+			t.Fatalf("Token step 1 failed: %v", err)
 		}
 		if !clock.Now().Equal(localNow) {
-			t.Fatalf("clock was skewed by cached Age response: got %v, want %v", clock.Now(), localNow)
+			t.Fatalf("clock was skewed by cached Age: 900 response: got %v, want %v", clock.Now(), localNow)
+		}
+
+		// Step 2: Unparseable Age must NOT skew clock.
+		if _, err := makeCreds().Token(context.Background()); err != nil {
+			t.Fatalf("Token step 2 failed: %v", err)
+		}
+		if !clock.Now().Equal(localNow) {
+			t.Fatalf("clock was skewed by invalid Age response: got %v, want %v", clock.Now(), localNow)
+		}
+
+		// Step 3: Age: 0 (proxy pass-through) MUST observe Date.
+		if _, err := makeCreds().Token(context.Background()); err != nil {
+			t.Fatalf("Token step 3 failed: %v", err)
+		}
+		if !clock.Now().Equal(freshDate) {
+			t.Fatalf("clock did not observe Date on Age: 0 response: got %v, want %v", clock.Now(), freshDate)
 		}
 	})
 
@@ -873,7 +993,7 @@ func TestOIDCSecurityAndErrorSemantics(t *testing.T) {
 		}
 	})
 
-	t.Run("catalog HTTP cas rejected by OIDC without explicit AllowInsecureHTTP and cross-origin HTTP token_endpoint rejected", func(t *testing.T) {
+	t.Run("OIDC strictly rejects non-loopback HTTP for catalog cas, explicit issuer, and token_endpoint", func(t *testing.T) {
 		t.Parallel()
 		catalog, err := sdkcore.NewServiceCatalog().WithInsecureHTTP("cas", "http://cas.internal.svc:8080")
 		if err != nil {
@@ -886,11 +1006,24 @@ func TestOIDCSecurityAndErrorSemantics(t *testing.T) {
 		if _, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
 			SubjectTokenProvider: func(context.Context) (string, error) { return "svid", nil },
 		}); err == nil {
-			t.Fatal("OIDC accepted plain-HTTP catalog cas without OIDCOptions.AllowInsecureHTTP")
+			t.Fatal("OIDC accepted plain-HTTP catalog cas")
+		}
+		if _, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
+			OIDCOptions:          sdkcore.OIDCOptions{Issuer: "http://cas.internal.svc:8080"},
+			SubjectTokenProvider: func(context.Context) (string, error) { return "svid", nil },
+		}); err == nil {
+			t.Fatal("OIDC accepted explicit non-loopback HTTP issuer")
+		}
+		if _, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
+			OIDCOptions: sdkcore.OIDCOptions{
+				Issuer:        "https://auth.onenexus.cloud",
+				TokenEndpoint: "http://cas.internal.svc:8080/oauth/token",
+			},
+			SubjectTokenProvider: func(context.Context) (string, error) { return "svid", nil },
+		}); err == nil {
+			t.Fatal("OIDC accepted explicit non-loopback HTTP token_endpoint")
 		}
 
-		// Even with AllowInsecureHTTP: true on an https:// issuer (or loopback http:// issuer),
-		// a discovered non-loopback http:// token_endpoint on a different host must be rejected.
 		var server *httptest.Server
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -902,17 +1035,14 @@ func TestOIDCSecurityAndErrorSemantics(t *testing.T) {
 		defer server.Close()
 
 		creds, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
-			OIDCOptions: sdkcore.OIDCOptions{
-				Issuer:            server.URL,
-				AllowInsecureHTTP: true,
-			},
+			OIDCOptions:          sdkcore.OIDCOptions{Issuer: server.URL},
 			SubjectTokenProvider: func(context.Context) (string, error) { return "svid", nil },
 		})
 		if err != nil {
 			t.Fatalf("NewWorkloadIdentityCredentials failed: %v", err)
 		}
-		if _, err := creds.Token(context.Background()); err == nil || !strings.Contains(err.Error(), "same") && !strings.Contains(err.Error(), "origin") {
-			t.Fatalf("cross-origin http token_endpoint err = %v, want origin rejection", err)
+		if _, err := creds.Token(context.Background()); err == nil || !strings.Contains(err.Error(), "https://") {
+			t.Fatalf("discovered non-loopback http token_endpoint err = %v, want https:// rejection", err)
 		}
 	})
 }
@@ -939,18 +1069,29 @@ func TestParsePEMPrivateKeyFormats(t *testing.T) {
 		t.Fatalf("MarshalECPrivateKey: %v", err)
 	}
 
+	ecParamsThenKey := append(
+		pem.EncodeToMemory(&pem.Block{Type: "EC PARAMETERS", Bytes: []byte{0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07}}),
+		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: ecDER})...,
+	)
+	certThenKey := append(
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte{0x30, 0x00}}),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8DER})...,
+	)
+
 	pemCases := []struct {
-		name  string
-		block *pem.Block
+		name string
+		data []byte
 	}{
-		{name: "PKCS8", block: &pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8DER}},
-		{name: "PKCS1", block: &pem.Block{Type: "RSA PRIVATE KEY", Bytes: pkcs1DER}},
-		{name: "EC", block: &pem.Block{Type: "EC PRIVATE KEY", Bytes: ecDER}},
+		{name: "PKCS8", data: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8DER})},
+		{name: "PKCS1", data: pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: pkcs1DER})},
+		{name: "EC", data: pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: ecDER})},
+		{name: "EC PARAMETERS followed by EC PRIVATE KEY", data: ecParamsThenKey},
+		{name: "CERTIFICATE followed by PRIVATE KEY", data: certThenKey},
 	}
 	for _, tc := range pemCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			signer, err := sdkcore.ParsePEMPrivateKey(pem.EncodeToMemory(tc.block))
+			signer, err := sdkcore.ParsePEMPrivateKey(tc.data)
 			if err != nil || signer == nil {
 				t.Fatalf("ParsePEMPrivateKey(%s) = (%v, %v)", tc.name, signer, err)
 			}
@@ -959,6 +1100,9 @@ func TestParsePEMPrivateKeyFormats(t *testing.T) {
 
 	if _, err := sdkcore.ParsePEMPrivateKey([]byte("not a pem")); err == nil {
 		t.Fatal("ParsePEMPrivateKey accepted non-PEM input")
+	}
+	if _, err := sdkcore.ParsePEMPrivateKey(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte{0x30, 0x00}})); err == nil {
+		t.Fatal("ParsePEMPrivateKey accepted PEM with no private key block")
 	}
 }
 

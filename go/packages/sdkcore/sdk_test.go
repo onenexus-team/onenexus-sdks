@@ -294,6 +294,22 @@ func (f failingCreds) Token(context.Context) (sdkcore.AccessToken, error) {
 	return sdkcore.AccessToken{}, f.err
 }
 
+type recordingRoundTripper struct {
+	hits atomic.Int32
+	auth atomic.Value
+}
+
+func (r *recordingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.hits.Add(1)
+	r.auth.Store(req.Header.Get("Authorization"))
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader("ok")),
+		Header:     make(http.Header),
+		Request:    req,
+	}, nil
+}
+
 func TestAuthorizedClientAndTransport(t *testing.T) {
 	t.Parallel()
 
@@ -337,7 +353,22 @@ func TestAuthorizedClientAndTransport(t *testing.T) {
 		t.Fatalf("NewStaticTokenCredentials failed: %v", err)
 	}
 
-	authClient := sdk.AuthorizedClient(creds)
+	// Rejects nil SDK, nil creds, and unopted non-loopback plain HTTP baseURL.
+	var nilSDK *sdkcore.SDK
+	if _, err := nilSDK.AuthorizedClient(server.URL, creds); err == nil {
+		t.Fatal("nil SDK AuthorizedClient unexpectedly succeeded")
+	}
+	if _, err := sdk.AuthorizedClient(server.URL, nil); err == nil {
+		t.Fatal("AuthorizedClient with nil creds unexpectedly succeeded")
+	}
+	if _, err := sdk.AuthorizedClient("http://billing.svc.cluster.local:8080", creds); err == nil {
+		t.Fatal("AuthorizedClient unexpectedly accepted non-loopback http without catalog opt-in")
+	}
+
+	authClient, err := sdk.AuthorizedClient(server.URL, creds)
+	if err != nil {
+		t.Fatalf("AuthorizedClient failed: %v", err)
+	}
 
 	// AuthorizedClient attaches bearer header without mutating caller's request.
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL+"/api/items", nil)
@@ -360,6 +391,16 @@ func TestAuthorizedClientAndTransport(t *testing.T) {
 		t.Fatalf("AuthorizedClient unexpectedly sent Cookie header: %q", gotCookie)
 	}
 
+	// AuthorizedClient refuses to send bearer credentials to a different origin.
+	otherServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("cross-origin server unexpectedly received request with Authorization=%q", r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer otherServer.Close()
+	if _, err := authClient.Get(otherServer.URL + "/steal"); err == nil || !strings.Contains(err.Error(), "origin") {
+		t.Fatalf("cross-origin request err = %v, want origin rejection", err)
+	}
+
 	// AuthorizedClient must block redirects even when SDK was given a redirecting client.
 	redirResp, err := authClient.Get(server.URL + "/redirect")
 	if err != nil {
@@ -373,11 +414,55 @@ func TestAuthorizedClientAndTransport(t *testing.T) {
 		t.Fatalf("AuthorizedClient followed redirect (%d hits)", targetHits.Load())
 	}
 
+	// Catalog WithInsecureHTTP opt-in flows into AuthorizedClient for that origin only,
+	// and overwriting the catalog entry with HTTPS revokes the opt-in.
+	billingHTTP := "http://billing.svc.cluster.local:8080"
+	rt := &recordingRoundTripper{}
+	optedCatalog, err := sdkcore.NewServiceCatalog().WithInsecureHTTP("billing", billingHTTP)
+	if err != nil {
+		t.Fatalf("WithInsecureHTTP failed: %v", err)
+	}
+	optedSDK, err := sdkcore.New(sdkcore.Options{
+		HTTPClient: &http.Client{Transport: rt},
+		Endpoints:  optedCatalog,
+	})
+	if err != nil {
+		t.Fatalf("sdkcore.New failed: %v", err)
+	}
+	billingClient, err := optedSDK.AuthorizedClient(billingHTTP, creds)
+	if err != nil {
+		t.Fatalf("AuthorizedClient(opted-in http) failed: %v", err)
+	}
+	billingResp, err := billingClient.Get(billingHTTP + "/v1/invoices?limit=10")
+	if err != nil {
+		t.Fatalf("opted-in HTTP request failed: %v", err)
+	}
+	billingResp.Body.Close()
+	if rt.hits.Load() != 1 || rt.auth.Load() != "Bearer secret-bearer-token" {
+		t.Fatalf("opted-in HTTP hits=%d auth=%v", rt.hits.Load(), rt.auth.Load())
+	}
+	// Still rejects other non-loopback HTTP hosts.
+	if _, err := billingClient.Get("http://other.svc.cluster.local:8080/steal"); err == nil {
+		t.Fatal("AuthorizedClient unexpectedly sent bearer token to a different in-cluster host")
+	}
+	// Overwriting catalog entry with HTTPS revokes insecure HTTP opt-in.
+	hardenedCatalog, err := optedCatalog.With("billing", "https://billing.onenexus.cloud")
+	if err != nil {
+		t.Fatalf("catalog.With(https) failed: %v", err)
+	}
+	hardenedSDK, err := sdkcore.New(sdkcore.Options{Endpoints: hardenedCatalog})
+	if err != nil {
+		t.Fatalf("sdkcore.New(hardened) failed: %v", err)
+	}
+	if _, err := hardenedSDK.AuthorizedClient(billingHTTP, creds); err == nil {
+		t.Fatal("hardened SDK unexpectedly kept insecure HTTP opt-in after HTTPS overwrite")
+	}
+
 	// Transport closes req.Body on credential failure per http.RoundTripper contract.
 	boom := errors.New("token mint failed")
 	body := &trackingBody{Reader: strings.NewReader("payload")}
 	errReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/items", body)
-	transport := &sdkcore.Transport{Credentials: failingCreds{err: boom}}
+	transport := &sdkcore.Transport{BaseURL: server.URL, Credentials: failingCreds{err: boom}}
 	if _, err := transport.RoundTrip(errReq); !errors.Is(err, boom) {
 		t.Fatalf("Transport.RoundTrip err = %v, want %v", err, boom)
 	}
@@ -385,15 +470,25 @@ func TestAuthorizedClientAndTransport(t *testing.T) {
 		t.Fatal("Transport.RoundTrip did not close req.Body on credential error")
 	}
 
-	// Transport closes req.Body when Credentials is nil.
-	nilBody := &trackingBody{Reader: strings.NewReader("payload")}
-	nilReq, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"/api/items", nilBody)
-	nilTransport := &sdkcore.Transport{}
-	if _, err := nilTransport.RoundTrip(nilReq); err == nil {
-		t.Fatal("Transport with nil Credentials unexpectedly succeeded")
-	}
-	if !nilBody.closed.Load() {
-		t.Fatal("Transport.RoundTrip did not close req.Body when Credentials is nil")
+	// Transport closes req.Body when Credentials is nil, BaseURL is empty, or origin mismatches.
+	for _, tc := range []struct {
+		name      string
+		transport *sdkcore.Transport
+		url       string
+	}{
+		{name: "nil credentials", transport: &sdkcore.Transport{BaseURL: server.URL}, url: server.URL + "/api/items"},
+		{name: "empty BaseURL", transport: &sdkcore.Transport{Credentials: creds}, url: server.URL + "/api/items"},
+		{name: "cross-origin", transport: &sdkcore.Transport{BaseURL: server.URL, Credentials: creds}, url: "https://evil.example.com/steal"},
+		{name: "scheme downgrade", transport: &sdkcore.Transport{BaseURL: "https://service.example.com", Credentials: creds}, url: "http://service.example.com/api"},
+	} {
+		tb := &trackingBody{Reader: strings.NewReader("payload")}
+		r, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, tc.url, tb)
+		if _, err := tc.transport.RoundTrip(r); err == nil {
+			t.Fatalf("Transport(%s) unexpectedly succeeded", tc.name)
+		}
+		if !tb.closed.Load() {
+			t.Fatalf("Transport(%s) did not close req.Body on rejection", tc.name)
+		}
 	}
 }
 

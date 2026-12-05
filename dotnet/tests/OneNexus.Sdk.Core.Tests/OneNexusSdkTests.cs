@@ -75,6 +75,21 @@ public sealed class OneNexusSdkTests
     }
 
     [TestMethod]
+    public void RelativeUrisThrowArgumentExceptionConsistently()
+    {
+        var relative = new Uri("/relative/path", UriKind.Relative);
+
+        Assert.ThrowsExactly<ArgumentException>(() => new OidcOptions(relative));
+        Assert.ThrowsExactly<ArgumentException>(() => ServiceCatalog.Create().With("svc", relative));
+        Assert.ThrowsExactly<ArgumentException>(() => ServiceCatalog.Create().With("svc", relative, allowInsecureHttp: true));
+
+        using var sdk = new OneNexusSdk();
+        Assert.ThrowsExactly<ArgumentException>(() => sdk.ResolveEndpoint("svc", overrideEndpoint: relative));
+        Assert.ThrowsExactly<ArgumentException>(() => sdk.CreateRequestAdapter(relative));
+        Assert.ThrowsExactly<ArgumentException>(() => sdk.CreateRequestAdapter(relative, allowInsecureHttp: true));
+    }
+
+    [TestMethod]
     public void ServiceCatalogAndResolveEndpointSupportExplicitInsecureHttpOptIn()
     {
         var internalHttp = new Uri("http://utility-service.platform.svc.cluster.local:8080");
@@ -287,41 +302,96 @@ public sealed class OneNexusSdkTests
     }
 
     [TestMethod]
-    public async Task PublicSendAsyncEnforcesTimeoutAndObservesServerDateHeader()
+    public async Task PublicSendAsyncEnforcesTimeoutAndObservesServerDateForKnownNonCachedOriginsOnly()
     {
-        var clock = new ManualTimeProvider(DateTimeOffset.FromUnixTimeSeconds(1800000000));
+        var initialNow = DateTimeOffset.FromUnixTimeSeconds(1800000000);
+        var clock = new ManualTimeProvider(initialNow);
+        var staleDate = DateTimeOffset.FromUnixTimeSeconds(1799999000);
+        var thirdPartyDate = DateTimeOffset.FromUnixTimeSeconds(1800005000);
         var serverDate = DateTimeOffset.FromUnixTimeSeconds(1800000120);
+        var ageZeroDate = DateTimeOffset.FromUnixTimeSeconds(1800000240);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var mode = 0;
 
-        using var http = new HttpClient(new TestHandler(async (_, ct) =>
+        using var http = new HttpClient(new TestHandler(async (request, ct) =>
         {
-            if (mode == 0)
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/slow")
             {
-                var ok = new HttpResponseMessage(HttpStatusCode.OK);
-                ok.Headers.Date = serverDate;
-                return ok;
+                started.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return new HttpResponseMessage(HttpStatusCode.OK);
             }
-            started.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-            return new HttpResponseMessage(HttpStatusCode.OK);
+
+            var ok = new HttpResponseMessage(HttpStatusCode.OK);
+            switch (path)
+            {
+                case "/third-party":
+                    ok.Headers.Date = thirdPartyDate;
+                    break;
+                case "/cached":
+                    ok.Headers.Date = staleDate;
+                    ok.Headers.Age = TimeSpan.FromSeconds(900);
+                    break;
+                case "/bad-age":
+                    ok.Headers.Date = staleDate;
+                    ok.Headers.TryAddWithoutValidation("Age", "not-a-number");
+                    break;
+                case "/fresh":
+                    ok.Headers.Date = serverDate;
+                    break;
+                case "/age-zero":
+                    ok.Headers.Date = ageZeroDate;
+                    ok.Headers.Age = TimeSpan.Zero;
+                    break;
+            }
+            return ok;
         }));
 
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions
         {
             HttpClient = http,
+            Endpoints = ServiceCatalog.Create().With("service", new Uri("https://service.example.test")),
             Context = new ClientContext(clock),
             Timeout = TimeSpan.FromSeconds(15),
         });
 
-        using (var probe = new HttpRequestMessage(HttpMethod.Get, new Uri("https://service.example.test/date")))
-        using (HttpResponseMessage response = await sdk.SendAsync(probe))
+        // Unregistered third-party origin must not influence SDK clock.
+        using (var thirdParty = new HttpRequestMessage(HttpMethod.Get, new Uri("https://third-party.example.test/third-party")))
+        using (HttpResponseMessage _ = await sdk.SendAsync(thirdParty))
+        {
+        }
+        Assert.AreEqual(initialNow, sdk.Context.UtcNow);
+
+        // Cached response (Age > 0) from known origin must not influence SDK clock.
+        using (var cached = new HttpRequestMessage(HttpMethod.Get, new Uri("https://service.example.test/cached")))
+        using (HttpResponseMessage _ = await sdk.SendAsync(cached))
+        {
+        }
+        Assert.AreEqual(initialNow, sdk.Context.UtcNow);
+
+        // Unparseable Age header from known origin must not influence SDK clock.
+        using (var badAge = new HttpRequestMessage(HttpMethod.Get, new Uri("https://service.example.test/bad-age")))
+        using (HttpResponseMessage _ = await sdk.SendAsync(badAge))
+        {
+        }
+        Assert.AreEqual(initialNow, sdk.Context.UtcNow);
+
+        // Fresh response from known origin updates SDK clock.
+        using (var fresh = new HttpRequestMessage(HttpMethod.Get, new Uri("https://service.example.test/fresh")))
+        using (HttpResponseMessage response = await sdk.SendAsync(fresh))
         {
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         }
         Assert.AreEqual(serverDate, sdk.Context.UtcNow);
 
-        mode = 1;
+        // Age: 0 (proxy pass-through) from known origin still updates SDK clock.
+        using (var ageZero = new HttpRequestMessage(HttpMethod.Get, new Uri("https://service.example.test/age-zero")))
+        using (HttpResponseMessage _ = await sdk.SendAsync(ageZero))
+        {
+        }
+        Assert.AreEqual(ageZeroDate, sdk.Context.UtcNow);
+
+        // Logical timeout still fires on slow responses.
         using var slow = new HttpRequestMessage(HttpMethod.Get, new Uri("https://service.example.test/slow"));
         Task<HttpResponseMessage> pending = sdk.SendAsync(slow);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -384,12 +454,18 @@ public sealed class OneNexusSdkTests
     }
 
     [TestMethod]
-    public async Task WorkloadIdentityCredentialsProviderHonorsSdkTimeout()
+    public async Task WorkloadIdentityCredentialsProviderHonorsSdkTimeoutEvenWhenProviderIgnoresCancellation()
     {
         var clock = new ManualTimeProvider(DateTimeOffset.FromUnixTimeSeconds(1800000000));
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempt = 0;
+
+        using var http = new HttpClient(new TestHandler((_, _) =>
+            Task.FromResult(TestHandler.Json("""{"access_token":"recovered","expires_in":60}"""))));
+
         using var sdk = new OneNexusSdk(new OneNexusSdkOptions
         {
+            HttpClient = http,
             Context = new ClientContext(clock),
             Timeout = TimeSpan.FromSeconds(15),
         });
@@ -398,11 +474,16 @@ public sealed class OneNexusSdkTests
             {
                 TokenEndpoint = new Uri("https://issuer.example.test/connect/token"),
             },
-            async ct =>
+            _ =>
             {
-                started.TrySetResult();
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-                return "never";
+                if (++attempt == 1)
+                {
+                    started.TrySetResult();
+                    // Deliberately ignore the CancellationToken to simulate an uncooperative provider.
+                    return new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously).Task;
+                }
+
+                return Task.FromResult("svid-recovered");
             });
 
         Task<AccessToken> pending = credential.GetTokenAsync(sdk.Context).AsTask();
@@ -412,6 +493,10 @@ public sealed class OneNexusSdkTests
 
         TaskCanceledException error = await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => pending);
         Assert.IsInstanceOfType<TimeoutException>(error.InnerException);
+
+        // A subsequent call must not be stuck waiting on the abandoned first refresh.
+        AccessToken recovered = await credential.GetTokenAsync(sdk.Context);
+        Assert.AreEqual("recovered", recovered.Value);
     }
 
     [TestMethod]

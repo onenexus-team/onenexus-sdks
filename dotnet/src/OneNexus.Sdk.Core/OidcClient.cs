@@ -62,9 +62,10 @@ internal sealed class OidcClient
         bool allowInsecureHttp = false)
     {
         ArgumentNullException.ThrowIfNull(uri, paramName);
-        var schemeAllowed = uri.Scheme == Uri.UriSchemeHttps
-            || (uri.Scheme == Uri.UriSchemeHttp && (allowInsecureHttp || uri.IsLoopback));
-        if (!uri.IsAbsoluteUri || !schemeAllowed || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0)
+        if (!uri.IsAbsoluteUri
+            || !IsSchemeAllowed(uri, allowInsecureHttp)
+            || uri.UserInfo.Length != 0
+            || uri.Fragment.Length != 0)
         {
             var message = allowInsecureHttp
                 ? "Use an absolute HTTP or HTTPS endpoint without userinfo or fragment."
@@ -74,6 +75,10 @@ internal sealed class OidcClient
 
         return uri;
     }
+
+    private static bool IsSchemeAllowed(Uri uri, bool allowInsecureHttp) =>
+        uri.Scheme == Uri.UriSchemeHttps
+        || (uri.Scheme == Uri.UriSchemeHttp && (allowInsecureHttp || uri.IsLoopback));
 
     internal static Uri ValidateServiceEndpoint(
         Uri uri,
@@ -128,10 +133,7 @@ internal sealed class OidcClient
             Content = new FormUrlEncodedContent(form),
         };
         using HttpResponseMessage response = await _sdk.SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
-        if (response.Headers.Date is DateTimeOffset serverTime)
-        {
-            context.Observe(serverTime);
-        }
+        _sdk.ObserveResponseDate(response, context);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             throw new AuthenticationException("CAS rejected the token grant.");

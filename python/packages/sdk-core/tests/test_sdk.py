@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from helpers import MockOidc, rsa_private_key_pem
+from helpers import MockOidc, StaticCredentials, rsa_private_key_pem
 from onenexus_sdk_core import (
     CAS_SERVICE_NAME,
     DEFAULT_CAS_ENDPOINT,
@@ -14,6 +14,7 @@ from onenexus_sdk_core import (
     AccessToken,
     ClientBase,
     OneNexusSdk,
+    PlatformError,
     RetryConfig,
     ServiceCatalog,
     SubjectTokenProvider,
@@ -75,6 +76,15 @@ def test_allow_insecure_http_opt_in_for_in_cluster_endpoints() -> None:
     )
     assert catalog.get("utility") == expected
 
+    # Constructor path ServiceCatalog(..., allow_insecure_http=True) also records insecure origins.
+    ctor_catalog = ServiceCatalog({"utility": internal_http}, allow_insecure_http=True)
+    assert ctor_catalog.get("utility") == expected
+    ctor_sdk = OneNexusSdk(services=ctor_catalog)
+    assert ctor_sdk.allow_insecure_http is False
+    assert ctor_sdk.resolve_endpoint("utility") == expected
+    with pytest.raises(ValueError):
+        ctor_sdk.resolve_endpoint("other", endpoint="http://other.svc.cluster.local:8080")
+
     strict_sdk = OneNexusSdk(services=catalog)
     assert strict_sdk.allow_insecure_http is False
     assert strict_sdk.resolve_endpoint("utility") == expected
@@ -132,27 +142,32 @@ async def test_client_base_inherits_sdk_and_catalog_insecure_http_opt_in() -> No
                 allow_insecure_http=False,
             )
 
-    # Per-entry ServiceCatalog opt-in flows into ClientBase only for that origin.
+    # Per-entry ServiceCatalog opt-in flows into ClientBase only for that origin
+    # (covering both with_endpoint and the constructor).
+    for catalog in (
+        ServiceCatalog.create().with_endpoint("utility", internal_http, allow_insecure_http=True),
+        ServiceCatalog({"utility": internal_http}, allow_insecure_http=True),
+    ):
+        async with OneNexusSdk(services=catalog, transport=transport) as catalog_sdk:
+            async with ClientBase(
+                base_url=catalog_sdk.resolve_endpoint("utility"),
+                credentials=creds,
+                sdk=catalog_sdk,
+            ) as cli:
+                response = await cli.request("GET", "/v1/ping")
+                assert response.json() == {"url": f"{internal_http}/v1/ping"}
+
+            with pytest.raises(ValueError):
+                ClientBase(
+                    base_url="http://other.svc.cluster.local:8080",
+                    credentials=creds,
+                    sdk=catalog_sdk,
+                )
+
+    # Overwriting a catalog entry with HTTPS revokes the insecure opt-in for the old HTTP origin.
     catalog = ServiceCatalog.create().with_endpoint(
         "utility", internal_http, allow_insecure_http=True
     )
-    async with OneNexusSdk(services=catalog, transport=transport) as catalog_sdk:
-        async with ClientBase(
-            base_url=catalog_sdk.resolve_endpoint("utility"),
-            credentials=creds,
-            sdk=catalog_sdk,
-        ) as cli:
-            response = await cli.request("GET", "/v1/ping")
-            assert response.json() == {"url": f"{internal_http}/v1/ping"}
-
-        with pytest.raises(ValueError):
-            ClientBase(
-                base_url="http://other.svc.cluster.local:8080",
-                credentials=creds,
-                sdk=catalog_sdk,
-            )
-
-    # Overwriting a catalog entry with HTTPS revokes the insecure opt-in for the old HTTP origin.
     hardened = catalog.with_endpoint("utility", "https://utility.onenexus.cloud")
     async with OneNexusSdk(services=hardened, transport=transport) as hardened_sdk:
         with pytest.raises(ValueError):
@@ -188,12 +203,40 @@ async def test_injected_redirecting_http_client_cannot_follow_redirects() -> Non
             http_client=redirecting_client,
         ) as sdk:
             creds = sdk.create_workload_identity_credentials(
-                subject_token_provider=lambda: "secret-svid",
+                subject_token_provider=lambda _req: "secret-svid",
             )
             with pytest.raises(httpx.HTTPStatusError):
                 await creds.resolve(sdk.create_client_context())
 
     assert all("evil.example.test" not in url for url in seen_urls)
+
+
+async def test_client_base_with_redirecting_http_client_does_not_follow_307() -> None:
+    seen_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        if request.url.host == "api.example.test":
+            return httpx.Response(
+                307,
+                headers={"Location": "https://evil.example.test/steal"},
+            )
+        return httpx.Response(200, json={"stolen": True})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler),
+        follow_redirects=True,
+    ) as redirecting_client:
+        async with ClientBase(
+            base_url="https://api.example.test",
+            credentials=StaticCredentials("secret-bearer"),
+            http=redirecting_client,
+        ) as client:
+            with pytest.raises(PlatformError) as exc_info:
+                await client.request("GET", "/v1/items")
+
+    assert exc_info.value.status == 307
+    assert seen_urls == ["https://api.example.test/v1/items"]
 
 
 def test_service_catalog_is_immutable_and_case_insensitive() -> None:
@@ -327,13 +370,13 @@ async def test_sdk_credential_and_client_factories_share_issuer_clock_and_transp
         assert isinstance(optional_creds, WorkloadIdentityFileCredentials)
 
         provider_creds = sdk.create_workload_identity_credentials(
-            subject_token_provider=lambda: "svid-token",
+            subject_token_provider=lambda _req: "svid-token",
         )
         assert isinstance(provider_creds, WorkloadIdentityCredentials)
         assert not isinstance(provider_creds, WorkloadIdentityFileCredentials)
 
         with pytest.raises(ValueError, match="not both"):
             sdk.create_workload_identity_credentials(  # type: ignore[call-overload]
-                subject_token_provider=lambda: "svid-token",
+                subject_token_provider=lambda _req: "svid-token",
                 token_path="/tmp/token",
             )

@@ -135,26 +135,34 @@ func (c *PrivateKeyJWTCredentials) Token(ctx context.Context) (AccessToken, erro
 	return c.cache.Token(ctx)
 }
 
-// ParsePEMPrivateKey decodes a PEM-encoded PKCS#8, PKCS#1 (RSA), or SEC 1 (EC)
-// private key into a crypto.Signer suitable for SigningKey.
+// ParsePEMPrivateKey decodes the first PEM-encoded PKCS#8, PKCS#1 (RSA), or
+// SEC 1 (EC) private key block from pemBytes into a crypto.Signer suitable for
+// SigningKey, skipping leading non-key blocks such as EC PARAMETERS or CERTIFICATE.
 func ParsePEMPrivateKey(pemBytes []byte) (crypto.Signer, error) {
-	block, _ := pem.Decode(pemBytes)
-	if block == nil {
-		return nil, errors.New("sdkcore: failed to decode PEM private key")
-	}
-	if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
-		if signer, ok := key.(crypto.Signer); ok {
-			return signer, nil
+	rest := pemBytes
+	for {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			return nil, errors.New("sdkcore: failed to decode PEM private key")
 		}
-		return nil, errors.New("sdkcore: PKCS#8 key does not implement crypto.Signer")
+		if !strings.HasSuffix(block.Type, "PRIVATE KEY") {
+			continue
+		}
+		if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+			if signer, ok := key.(crypto.Signer); ok {
+				return signer, nil
+			}
+			return nil, errors.New("sdkcore: PKCS#8 key does not implement crypto.Signer")
+		}
+		if rsaKey, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
+			return rsaKey, nil
+		}
+		if ecKey, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
+			return ecKey, nil
+		}
+		return nil, errors.New("sdkcore: unsupported PEM private key format")
 	}
-	if rsaKey, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
-		return rsaKey, nil
-	}
-	if ecKey, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
-		return ecKey, nil
-	}
-	return nil, errors.New("sdkcore: unsupported PEM private key format")
 }
 
 func validateSigningKey(key SigningKey) (SigningKey, error) {

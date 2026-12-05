@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "github.com/onenexus-team/onenexus-sdks/"
 MODULE_PATH = "go/packages/observability"
 MODULES = {
-    "observability": "go/packages/observability",
+    "observability": MODULE_PATH,
     "sdkcore": "go/packages/sdkcore",
 }
 SEMVER = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
@@ -21,8 +21,6 @@ GO_REQUIRE_RE = re.compile(rb"(?m)^\s*require(?:\s|\()")
 
 
 def resolve_module_path(module: str = "observability") -> str:
-    if module == "observability":
-        return MODULE_PATH
     if module not in MODULES:
         raise ValueError("unknown_go_module")
     return MODULES[module]
@@ -138,10 +136,7 @@ def publish(version: str, path: Path, module: str = "observability") -> None:
     sha = git("rev-parse", "HEAD")
     if git("rev-parse", "refs/tags/v" + version + "^{commit}") != sha:
         raise ValueError("go_tag_must_match_sdk_release")
-    if module == "observability":
-        tag_matches = preflight(version, allow_existing_sha=sha)
-    else:
-        tag_matches = preflight(version, allow_existing_sha=sha, module=module)
+    tag_matches = preflight(version, allow_existing_sha=sha, module=module)
     if tag_matches:
         return
     # Atomic creation at GitHub rejects a racing publisher even at the same SHA.

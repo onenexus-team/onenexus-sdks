@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import threading
-import time
 from datetime import timedelta
 from pathlib import Path
 
+import httpx
 import pytest
 
 from helpers import MockOidc
@@ -15,6 +15,8 @@ from onenexus_sdk_core import (
     AuthenticationError,
     ClientContext,
     Credentials,
+    OneNexusSdk,
+    SubjectTokenRequest,
     SystemClock,
     WorkloadIdentityCredentials,
     WorkloadIdentityFileCredentials,
@@ -147,9 +149,11 @@ async def test_pluggable_async_subject_token_provider_rotates() -> None:
     mock.queue_token(access_token="svid-cas-1", expires_in=3600)
     mock.queue_token(access_token="svid-cas-2", expires_in=3600)
     counter = 0
+    seen_requests: list[SubjectTokenRequest] = []
 
-    async def fetch_svid() -> str:
+    async def fetch_svid(request: SubjectTokenRequest) -> str:
         nonlocal counter
+        seen_requests.append(request)
         counter += 1
         return f"  svid-{counter}\n"
 
@@ -172,50 +176,119 @@ async def test_pluggable_async_subject_token_provider_rotates() -> None:
     assert mock.token_requests[1]["subject_token"] == "svid-2"
     assert mock.token_requests[0]["audience"] == "internal-api"
     assert mock.token_requests[0]["scope"] == "read"
+    assert len(seen_requests) == 2
+    assert all(req.timeout is not None and req.timeout > 0 for req in seen_requests)
 
 
 async def test_sync_subject_token_provider_runs_off_event_loop() -> None:
     mock = MockOidc()
     mock.queue_token(access_token="offloaded-at", expires_in=3600)
-    entered = threading.Event()
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
     release = threading.Event()
+    seen_timeout: list[float | None] = []
 
-    def blocking_provider() -> str:
-        entered.set()
+    def blocking_provider(request: SubjectTokenRequest) -> str:
+        seen_timeout.append(request.timeout)
+        loop.call_soon_threadsafe(entered.set)
         release.wait(timeout=5.0)
         return "blocking-svid"
 
-    creds = WorkloadIdentityCredentials(
-        issuer=mock.issuer,
-        subject_token_provider=blocking_provider,
+    async with OneNexusSdk(
+        endpoints={"cas": mock.issuer},
+        timeout=12.5,
         transport=mock.transport(),
+    ) as sdk:
+        creds = sdk.create_workload_identity_credentials(
+            subject_token_provider=blocking_provider,
+        )
+
+        resolve_task = asyncio.create_task(creds.resolve(_context()))
+
+        # Wait for the sync provider to enter on a worker thread.
+        await asyncio.wait_for(entered.wait(), timeout=5.0)
+
+        # Concurrent async task must still run while the blocking provider is parked.
+        concurrent_ran = False
+
+        async def concurrent_work() -> None:
+            nonlocal concurrent_ran
+            await asyncio.sleep(0.01)
+            concurrent_ran = True
+
+        await concurrent_work()
+        assert concurrent_ran is True
+
+        release.set()
+        token = await resolve_task
+        assert token.access_token == "offloaded-at"
+        assert mock.token_requests[0]["subject_token"] == "blocking-svid"
+        assert seen_timeout == [12.5]
+
+
+async def test_discovery_runs_before_subject_token_provider() -> None:
+    provider_calls = 0
+
+    def failing_discovery(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "issuer": "https://wrong.issuer.test",
+                "token_endpoint": "https://wrong.issuer.test/token",
+            },
+        )
+
+    def counted_provider(_request: SubjectTokenRequest) -> str:
+        nonlocal provider_calls
+        provider_calls += 1
+        return "should-not-be-minted"
+
+    creds = WorkloadIdentityCredentials(
+        issuer="https://expected.issuer.test",
+        subject_token_provider=counted_provider,
+        transport=httpx.MockTransport(failing_discovery),
+        sync_transport=httpx.MockTransport(failing_discovery),
     )
 
-    resolve_task = asyncio.create_task(creds.resolve(_context()))
+    with pytest.raises(AuthenticationError, match="issuer mismatch"):
+        await creds.resolve(_context())
+    with pytest.raises(AuthenticationError, match="issuer mismatch"):
+        creds.resolve_sync(_context())
+    assert provider_calls == 0
 
-    # Wait for the sync provider to enter on a worker thread while the event loop stays responsive.
-    loop_ticks = 0
-    deadline = time.monotonic() + 5.0
-    while not entered.is_set() and time.monotonic() < deadline:
-        await asyncio.sleep(0.01)
-        loop_ticks += 1
-    assert entered.is_set()
 
-    # Concurrent async task must still run while the blocking provider is parked.
-    concurrent_ran = False
+async def test_async_callable_instance_runs_on_event_loop_and_rejected_in_sync() -> None:
+    mock = MockOidc()
+    mock.queue_token(access_token="callable-obj-at", expires_in=3600)
 
-    async def concurrent_work() -> None:
-        nonlocal concurrent_ran
-        await asyncio.sleep(0.01)
-        concurrent_ran = True
+    class AsyncCallableProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.saw_running_loop = False
 
-    await concurrent_work()
-    assert concurrent_ran is True
+        async def __call__(self, request: SubjectTokenRequest) -> str:
+            self.calls += 1
+            # Raises RuntimeError if invoked inside asyncio.to_thread without a loop.
+            asyncio.get_running_loop()
+            self.saw_running_loop = True
+            return f"callable-svid-{request.timeout}"
 
-    release.set()
-    token = await resolve_task
-    assert token.access_token == "offloaded-at"
-    assert mock.token_requests[0]["subject_token"] == "blocking-svid"
+    provider = AsyncCallableProvider()
+    creds = WorkloadIdentityCredentials(
+        issuer=mock.issuer,
+        subject_token_provider=provider,
+        transport=mock.transport(),
+        sync_transport=mock.transport(),
+    )
+
+    with pytest.raises(TypeError, match="synchronous"):
+        creds.resolve_sync(_context())
+    assert provider.calls == 0
+
+    token = await creds.resolve(_context())
+    assert token.access_token == "callable-obj-at"
+    assert provider.calls == 1
+    assert provider.saw_running_loop is True
 
 
 async def test_non_string_subject_token_raises_type_error() -> None:
@@ -226,7 +299,7 @@ async def test_non_string_subject_token_raises_type_error() -> None:
 
     creds = WorkloadIdentityCredentials(
         issuer=mock.issuer,
-        subject_token_provider=lambda: FakeSvid(),  # type: ignore[arg-type,return-value]
+        subject_token_provider=lambda _req: FakeSvid(),  # type: ignore[arg-type,return-value]
         transport=mock.transport(),
         sync_transport=mock.transport(),
     )
@@ -241,7 +314,7 @@ def test_pluggable_sync_provider_and_error_cases() -> None:
     mock.queue_token(access_token="sync-svid-at", expires_in=3600)
     creds = WorkloadIdentityCredentials(
         issuer=mock.issuer,
-        subject_token_provider=lambda: "sync-svid",
+        subject_token_provider=lambda _req: "sync-svid",
         sync_transport=mock.transport(),
     )
     assert creds.resolve_sync(_context()).access_token == "sync-svid-at"
@@ -249,7 +322,7 @@ def test_pluggable_sync_provider_and_error_cases() -> None:
 
     empty_creds = WorkloadIdentityCredentials(
         issuer=mock.issuer,
-        subject_token_provider=lambda: "   ",
+        subject_token_provider=lambda _req: "   ",
         sync_transport=mock.transport(),
     )
     with pytest.raises(AuthenticationError, match="empty"):
@@ -257,7 +330,7 @@ def test_pluggable_sync_provider_and_error_cases() -> None:
 
     called = False
 
-    async def async_provider() -> str:
+    async def async_provider(_req: SubjectTokenRequest) -> str:
         nonlocal called
         called = True
         return "async-only"

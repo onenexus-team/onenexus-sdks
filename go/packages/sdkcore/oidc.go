@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ const (
 )
 
 // OIDCOptions configures OIDC discovery and token requests for a credential.
+// OIDC issuers and token endpoints always require https:// or loopback http://.
 type OIDCOptions struct {
 	// Issuer is the CAS OIDC issuer URL. Omit to resolve from SDK.Endpoints ("cas")
 	// or DefaultCASEndpoint.
@@ -33,9 +35,6 @@ type OIDCOptions struct {
 	Audience string
 	// Scopes are optional OAuth scopes requested for the resulting access token.
 	Scopes []string
-	// AllowInsecureHTTP permits non-loopback http:// issuer/token endpoints
-	// when explicitly opted in for trusted in-cluster traffic.
-	AllowInsecureHTTP bool
 }
 
 type oidcClient struct {
@@ -43,7 +42,7 @@ type oidcClient struct {
 	httpClient *http.Client
 	options    OIDCOptions
 	issuer     string
-	issuerURL  *url.URL
+	rawIssuer  string
 
 	mu               sync.Mutex
 	tokenEndpoint    string
@@ -55,33 +54,23 @@ func newOIDCClient(sdk *SDK, opts OIDCOptions) (*oidcClient, error) {
 		return nil, errors.New("sdkcore: SDK must not be nil")
 	}
 
-	candidate := strings.TrimSpace(opts.Issuer)
-	if candidate == "" {
-		if configured, ok := sdk.endpoints.Lookup(CASServiceName); ok {
-			candidate = configured
-		}
-	}
-	if candidate == "" {
-		candidate = DefaultCASEndpoint
-	}
-	// Always validate the resolved issuer against opts.AllowInsecureHTTP so a
-	// plain-HTTP catalog entry cannot silently bypass OIDC HTTPS enforcement.
-	issuer, err := ValidateEndpoint(candidate, ValidateEndpointOptions{
-		AllowInsecureHTTP: opts.AllowInsecureHTTP,
-		AllowQuery:        false,
-	})
+	// ResolveIssuer enforces strict HTTPS/loopback validation and never inherits
+	// a plain-HTTP opt-in from ServiceCatalog.
+	issuer, err := sdk.ResolveIssuer(opts.Issuer)
 	if err != nil {
 		return nil, fmt.Errorf("issuer: %w", err)
 	}
-	issuerURL, err := url.Parse(issuer)
-	if err != nil {
-		return nil, fmt.Errorf("issuer: %w", err)
+	// Preserve an explicitly supplied issuer string verbatim (trailing slash and
+	// casing) for JWT aud claims when TokenEndpoint skips OIDC discovery.
+	rawIssuer := strings.TrimSpace(opts.Issuer)
+	if rawIssuer == "" {
+		rawIssuer = issuer
 	}
 
 	var tokenEndpoint string
 	if strings.TrimSpace(opts.TokenEndpoint) != "" {
-		tokenEndpoint, err = ValidateEndpoint(opts.TokenEndpoint, ValidateEndpointOptions{
-			AllowInsecureHTTP: opts.AllowInsecureHTTP,
+		tokenEndpoint, err = validateEndpointVerbatim(opts.TokenEndpoint, ValidateEndpointOptions{
+			AllowInsecureHTTP: false,
 			AllowQuery:        true,
 		})
 		if err != nil {
@@ -99,7 +88,7 @@ func newOIDCClient(sdk *SDK, opts OIDCOptions) (*oidcClient, error) {
 		httpClient:    safeHTTPClient(sdk.httpClient),
 		options:       opts,
 		issuer:        issuer,
-		issuerURL:     issuerURL,
+		rawIssuer:     rawIssuer,
 		tokenEndpoint: tokenEndpoint,
 	}, nil
 }
@@ -117,7 +106,7 @@ func (c *oidcClient) audienceIssuer() string {
 	if c.discoveredIssuer != "" {
 		return c.discoveredIssuer
 	}
-	return c.issuer
+	return c.rawIssuer
 }
 
 func (c *oidcClient) discoverTokenEndpoint(ctx context.Context) (string, error) {
@@ -166,14 +155,17 @@ func (c *oidcClient) discoverTokenEndpoint(ctx context.Context) (string, error) 
 	if metaIssuer == "" {
 		return "", errors.New("sdkcore: OIDC discovery metadata is missing issuer")
 	}
-	if !sameNormalizedIssuer(metaIssuer, c.issuer) {
-		return "", fmt.Errorf("%w: got %q, want %q", ErrIssuerMismatch, metaIssuer, c.issuer)
+	if !sameNormalizedIssuer(metaIssuer, c.rawIssuer) && !sameNormalizedIssuer(metaIssuer, c.issuer) {
+		return "", fmt.Errorf("%w: got %q, want %q", ErrIssuerMismatch, metaIssuer, c.rawIssuer)
 	}
 	if strings.TrimSpace(meta.TokenEndpoint) == "" {
 		return "", errors.New("sdkcore: OIDC discovery metadata is missing token_endpoint")
 	}
 
-	endpoint, err := c.validateDiscoveredTokenEndpoint(meta.TokenEndpoint)
+	endpoint, err := validateEndpointVerbatim(meta.TokenEndpoint, ValidateEndpointOptions{
+		AllowInsecureHTTP: false,
+		AllowQuery:        true,
+	})
 	if err != nil {
 		return "", fmt.Errorf("sdkcore: invalid discovery token_endpoint: %w", err)
 	}
@@ -182,28 +174,6 @@ func (c *oidcClient) discoverTokenEndpoint(ctx context.Context) (string, error) 
 	c.tokenEndpoint = endpoint
 	c.discoveredIssuer = metaIssuer
 	c.mu.Unlock()
-	return endpoint, nil
-}
-
-func (c *oidcClient) validateDiscoveredTokenEndpoint(raw string) (string, error) {
-	// Never allow a discovered token_endpoint to downgrade an https:// issuer
-	// to non-loopback http://, or redirect an opted-in http:// issuer to a
-	// different plain-HTTP origin.
-	allowHTTP := c.options.AllowInsecureHTTP && c.issuerURL.Scheme == "http"
-	endpoint, err := ValidateEndpoint(raw, ValidateEndpointOptions{
-		AllowInsecureHTTP: allowHTTP,
-		AllowQuery:        true,
-	})
-	if err != nil {
-		return "", err
-	}
-	parsed, err := url.Parse(endpoint)
-	if err != nil {
-		return "", err
-	}
-	if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) && !sameOrigin(parsed, c.issuerURL) {
-		return "", errors.New("non-loopback http:// token_endpoint must match the issuer origin")
-	}
 	return endpoint, nil
 }
 
@@ -289,10 +259,18 @@ func (c *oidcClient) exchange(ctx context.Context, form url.Values, prior *Token
 }
 
 func (c *oidcClient) observeDate(resp *http.Response) {
-	// Cached responses carry an Age header; ignore Date so stale caches do not
-	// pull the client's clock backwards.
-	if strings.TrimSpace(resp.Header.Get("Age")) != "" {
-		return
+	// Cached responses carry a positive Age header; skip Date when Age is
+	// positive or unparseable so stale caches do not pull the client's clock
+	// backwards. Age: 0 indicates a proxy pass-through and remains fresh.
+	for _, rawAge := range resp.Header.Values("Age") {
+		ageHeader := strings.TrimSpace(rawAge)
+		if ageHeader == "" {
+			continue
+		}
+		age, err := strconv.ParseInt(ageHeader, 10, 64)
+		if err != nil || age != 0 {
+			return
+		}
 	}
 	dateHeader := strings.TrimSpace(resp.Header.Get("Date"))
 	if dateHeader == "" {

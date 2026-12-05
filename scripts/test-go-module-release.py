@@ -68,7 +68,7 @@ class GoReleaseTests(unittest.TestCase):
         path=release.build("0.3.4",self.out)
         with patch.object(release,"preflight",return_value=False) as gate, patch.object(release,"git",return_value="c"*40), patch.object(release.subprocess,"run") as command:
             release.publish("0.3.4",path)
-            gate.assert_called_once_with("0.3.4", allow_existing_sha="c"*40)
+            gate.assert_called_once_with("0.3.4", allow_existing_sha="c"*40, module="observability")
             args=command.call_args.args[0]
             self.assertIn("POST",args)
             self.assertIn("ref=refs/tags/go/packages/observability/v0.3.4",args)

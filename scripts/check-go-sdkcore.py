@@ -17,102 +17,106 @@ spec.loader.exec_module(release)
 CONSUMER_SMOKE_TEST = """package consumer_test
 
 import (
-\t"context"
-\t"crypto/ecdsa"
-\t"crypto/elliptic"
-\t"crypto/rand"
-\t"encoding/json"
-\t"net/http"
-\t"net/http/httptest"
-\t"testing"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
 
-\t"github.com/onenexus-team/onenexus-sdks/go/packages/sdkcore"
+	"github.com/onenexus-team/onenexus-sdks/go/packages/sdkcore"
 )
 
 func TestInstalledSdkCoreSmoke(t *testing.T) {
-\tvar server *httptest.Server
-\tvar gotBearer string
-\tserver = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-\t\tw.Header().Set("Content-Type", "application/json")
-\t\tswitch r.URL.Path {
-\t\tcase "/.well-known/openid-configuration":
-\t\t\t_ = json.NewEncoder(w).Encode(map[string]any{
-\t\t\t\t"issuer":         server.URL,
-\t\t\t\t"token_endpoint": server.URL + "/oauth/token",
-\t\t\t})
-\t\tcase "/oauth/token":
-\t\t\t_ = json.NewEncoder(w).Encode(map[string]any{
-\t\t\t\t"access_token": "installed-sdkcore-token",
-\t\t\t\t"token_type":   "Bearer",
-\t\t\t\t"expires_in":   120,
-\t\t\t})
-\t\tcase "/ping":
-\t\t\tgotBearer = r.Header.Get("Authorization")
-\t\t\tw.WriteHeader(http.StatusOK)
-\t\tdefault:
-\t\t\thttp.NotFound(w, r)
-\t\t}
-\t}))
-\tdefer server.Close()
+	var server *httptest.Server
+	var gotBearer string
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":         server.URL,
+				"token_endpoint": server.URL + "/oauth/token",
+			})
+		case "/oauth/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "installed-sdkcore-token",
+				"token_type":   "Bearer",
+				"expires_in":   120,
+			})
+		case "/ping":
+			gotBearer = r.Header.Get("Authorization")
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
 
-\tcatalog, err := sdkcore.DefaultServiceCatalog().WithInsecureHTTP(
-\t\t"internal-svc",
-\t\t"http://internal-svc.cluster.local:8080/",
-\t)
-\tif err != nil {
-\t\tt.Fatalf("WithInsecureHTTP failed: %v", err)
-\t}
+	catalog, err := sdkcore.DefaultServiceCatalog().WithInsecureHTTP(
+		"internal-svc",
+		"http://internal-svc.cluster.local:8080/",
+	)
+	if err != nil {
+		t.Fatalf("WithInsecureHTTP failed: %v", err)
+	}
 
-\tsdk, err := sdkcore.New(sdkcore.Options{Endpoints: catalog})
-\tif err != nil {
-\t\tt.Fatalf("sdkcore.New failed: %v", err)
-\t}
-\tdefer sdk.CloseIdleConnections()
+	sdk, err := sdkcore.New(sdkcore.Options{Endpoints: catalog})
+	if err != nil {
+		t.Fatalf("sdkcore.New failed: %v", err)
+	}
+	defer sdk.CloseIdleConnections()
 
-\tresolved, err := sdk.ResolveEndpoint("internal-svc", sdkcore.ResolveEndpointOptions{})
-\tif err != nil || resolved != "http://internal-svc.cluster.local:8080" {
-\t\tt.Fatalf("ResolveEndpoint = (%q, %v)", resolved, err)
-\t}
+	resolved, err := sdk.ResolveEndpoint("internal-svc", sdkcore.ResolveEndpointOptions{})
+	if err != nil || resolved != "http://internal-svc.cluster.local:8080" {
+		t.Fatalf("ResolveEndpoint = (%q, %v)", resolved, err)
+	}
 
-\twi, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
-\t\tOIDCOptions: sdkcore.OIDCOptions{Issuer: server.URL},
-\t\tSubjectTokenProvider: func(context.Context) (string, error) {
-\t\t\treturn "svid-token", nil
-\t\t},
-\t})
-\tif err != nil {
-\t\tt.Fatalf("NewWorkloadIdentityCredentials failed: %v", err)
-\t}
-\tresp, err := sdk.AuthorizedClient(wi).Get(server.URL + "/ping")
-\tif err != nil {
-\t\tt.Fatalf("AuthorizedClient.Get failed: %v", err)
-\t}
-\tresp.Body.Close()
-\tif gotBearer != "Bearer installed-sdkcore-token" {
-\t\tt.Fatalf("Authorization = %q, want %q", gotBearer, "Bearer installed-sdkcore-token")
-\t}
+	wi, err := sdk.NewWorkloadIdentityCredentials(sdkcore.WorkloadIdentityConfig{
+		OIDCOptions: sdkcore.OIDCOptions{Issuer: server.URL},
+		SubjectTokenProvider: func(context.Context) (string, error) {
+			return "svid-token", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewWorkloadIdentityCredentials failed: %v", err)
+	}
+	authClient, err := sdk.AuthorizedClient(server.URL, wi)
+	if err != nil {
+		t.Fatalf("AuthorizedClient failed: %v", err)
+	}
+	resp, err := authClient.Get(server.URL + "/ping")
+	if err != nil {
+		t.Fatalf("AuthorizedClient.Get failed: %v", err)
+	}
+	resp.Body.Close()
+	if gotBearer != "Bearer installed-sdkcore-token" {
+		t.Fatalf("Authorization = %q, want %q", gotBearer, "Bearer installed-sdkcore-token")
+	}
 
-\tecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-\tif err != nil {
-\t\tt.Fatalf("GenerateKey failed: %v", err)
-\t}
-\tpk, err := sdk.NewPrivateKeyJWTCredentials(sdkcore.PrivateKeyJWTConfig{
-\t\tOIDCOptions: sdkcore.OIDCOptions{
-\t\t\tIssuer:   server.URL,
-\t\t\tClientID: "smoke-client",
-\t\t},
-\t\tSigningKey: &sdkcore.SigningKey{
-\t\t\tKeyID:  "smoke-kid",
-\t\t\tSigner: ecKey,
-\t\t},
-\t})
-\tif err != nil {
-\t\tt.Fatalf("NewPrivateKeyJWTCredentials failed: %v", err)
-\t}
-\ttok2, err := pk.Token(context.Background())
-\tif err != nil || tok2.Value != "installed-sdkcore-token" {
-\t\tt.Fatalf("pk.Token = (%+v, %v)", tok2, err)
-\t}
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey failed: %v", err)
+	}
+	pk, err := sdk.NewPrivateKeyJWTCredentials(sdkcore.PrivateKeyJWTConfig{
+		OIDCOptions: sdkcore.OIDCOptions{
+			Issuer:   server.URL,
+			ClientID: "smoke-client",
+		},
+		SigningKey: &sdkcore.SigningKey{
+			KeyID:  "smoke-kid",
+			Signer: ecKey,
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewPrivateKeyJWTCredentials failed: %v", err)
+	}
+	tok2, err := pk.Token(context.Background())
+	if err != nil || tok2.Value != "installed-sdkcore-token" {
+		t.Fatalf("pk.Token = (%+v, %v)", tok2, err)
+	}
 }
 """
 

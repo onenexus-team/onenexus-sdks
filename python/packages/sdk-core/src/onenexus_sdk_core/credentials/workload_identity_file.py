@@ -13,6 +13,7 @@ from .workload_identity import (
     WORKLOAD_IDENTITY_GRANT_TYPE,
     WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE,
     SubjectTokenProvider,
+    SubjectTokenRequest,
     WorkloadIdentityCredentials,
 )
 
@@ -45,7 +46,7 @@ class WorkloadIdentityFileCredentials(WorkloadIdentityCredentials):
     ) -> None:
         self._token_path = Path(token_path)
         super().__init__(
-            subject_token_provider=lambda: self._read_identity_token(),
+            subject_token_provider=lambda _request: self._read_identity_token(),
             issuer=issuer,
             client_id=client_id,
             audience=audience,
@@ -70,6 +71,7 @@ __all__ = [
     "WORKLOAD_IDENTITY_GRANT_TYPE",
     "WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE",
     "SubjectTokenProvider",
+    "SubjectTokenRequest",
     "WorkloadIdentityCredentials",
     "WorkloadIdentityFileCredentials",
 ]

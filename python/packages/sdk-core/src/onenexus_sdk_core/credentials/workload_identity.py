@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -23,8 +24,36 @@ WORKLOAD_IDENTITY_GRANT_TYPE = "urn:onenexus:params:oauth:grant-type:workload-id
 #: Standard RFC 8693 ``subject_token_type`` value for JWT workload-identity tokens.
 WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:jwt"
 
-#: Callable returning a fresh workload subject token (sync ``str`` or awaitable ``str``).
-SubjectTokenProvider = Callable[[], str | Awaitable[str]]
+
+@dataclass(frozen=True, slots=True)
+class SubjectTokenRequest:
+    """Context passed to a :data:`SubjectTokenProvider` on each credential mint."""
+
+    #: Refresh timeout budget in seconds (from ``sdk.timeout``), or ``None`` if unbounded.
+    timeout: float | None = None
+
+
+#: Callable returning a fresh workload subject token for a single mint attempt.
+#:
+#: Receives a :class:`SubjectTokenRequest` carrying the refresh timeout budget.
+#: An ``async def`` function or an object with an ``async def __call__`` method
+#: is awaited directly on the running event loop; any other callable is offloaded
+#: to a worker thread via :func:`asyncio.to_thread` during ``resolve()`` and
+#: should return ``str`` (or a bare coroutine that does not require a running
+#: event loop at creation time).
+SubjectTokenProvider = (
+    Callable[[SubjectTokenRequest], str] | Callable[[SubjectTokenRequest], Awaitable[str]]
+)
+
+
+def _is_async_callable(fn: object) -> bool:
+    """Return True for async functions, partials, and instances with ``async def __call__``."""
+    return inspect.iscoroutinefunction(fn) or (
+        callable(fn)
+        and not inspect.isfunction(fn)
+        and not inspect.ismethod(fn)
+        and inspect.iscoroutinefunction(type(fn).__call__)
+    )
 
 
 def _check_subject_token(raw: object) -> str:
@@ -92,26 +121,27 @@ class WorkloadIdentityCredentials:
             context.clock, context.refresh_leeway, lambda: self._mint_sync(context)
         )
 
-    async def _get_subject_token_async(self) -> str:
+    async def _get_subject_token_async(self, request: SubjectTokenRequest) -> str:
         provider = self._subject_token_provider
-        if inspect.iscoroutinefunction(provider):
-            raw: object = await provider()
+        if _is_async_callable(provider):
+            result = provider(request)
+            raw: object = await result if inspect.isawaitable(result) else result
         else:
             # Offload synchronous providers (e.g. file reads or blocking SPIRE gRPC calls)
             # so they do not stall the event loop or defeat refresh_timeout.
-            raw = await asyncio.to_thread(provider)
+            raw = await asyncio.to_thread(provider, request)
             if inspect.isawaitable(raw):
                 raw = await raw
         return _check_subject_token(raw)
 
-    def _get_subject_token_sync(self) -> str:
+    def _get_subject_token_sync(self, request: SubjectTokenRequest) -> str:
         provider = self._subject_token_provider
-        if inspect.iscoroutinefunction(provider):
+        if _is_async_callable(provider):
             raise TypeError(
                 "WorkloadIdentityCredentials.resolve_sync() requires a "
                 "synchronous subject_token_provider."
             )
-        raw = provider()
+        raw = provider(request)
         if inspect.isawaitable(raw):
             if inspect.iscoroutine(raw):
                 raw.close()
@@ -122,18 +152,24 @@ class WorkloadIdentityCredentials:
         return _check_subject_token(raw)
 
     async def _mint(self, context: ClientContext) -> tuple[AccessToken, timedelta]:
-        form = self._build_token_form(await self._get_subject_token_async())
+        request = SubjectTokenRequest(timeout=_oidc.refresh_timeout(self._sdk))
         async with _oidc.async_oidc_http(self._sdk, self._transport) as http:
+            # Resolve discovery first so issuer validation fails fast without minting
+            # unused subject tokens.
             metadata = await self._discovery.resolve(http, context.clock)
+            form = self._build_token_form(await self._get_subject_token_async(request))
             payload = await _oidc.request_token(
                 http, metadata.token_endpoint, form, clock=context.clock
             )
         return _oidc.to_access_token(payload, context.clock)
 
     def _mint_sync(self, context: ClientContext) -> tuple[AccessToken, timedelta]:
-        form = self._build_token_form(self._get_subject_token_sync())
+        request = SubjectTokenRequest(timeout=_oidc.refresh_timeout(self._sdk))
         with _oidc.sync_oidc_http(self._sdk, self._sync_transport) as http:
+            # Resolve discovery first so issuer validation fails fast without minting
+            # unused subject tokens.
             metadata = self._discovery.resolve_sync(http, context.clock)
+            form = self._build_token_form(self._get_subject_token_sync(request))
             payload = _oidc.request_token_sync(
                 http, metadata.token_endpoint, form, clock=context.clock
             )
@@ -158,5 +194,6 @@ __all__ = [
     "WORKLOAD_IDENTITY_GRANT_TYPE",
     "WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE",
     "SubjectTokenProvider",
+    "SubjectTokenRequest",
     "WorkloadIdentityCredentials",
 ]
