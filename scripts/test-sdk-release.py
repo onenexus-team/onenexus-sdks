@@ -57,7 +57,7 @@ class ReleaseTests(unittest.TestCase):
             m = EmailMessage()
             m["Name"] = name.replace("_", "-")
             m["Version"] = version
-            if dependency and name == "onenexus_observability_python":
+            if dependency and name == "onenexus_sdk_core":
                 m["Requires-Dist"] = dependency
             if name == "nexusai":
                 if nexusai_extra_requires is not None:
@@ -73,8 +73,6 @@ class ReleaseTests(unittest.TestCase):
             record_path = f"{name}-{file_version}.dist-info/RECORD"
             metadata_bytes = m.as_bytes()
             entries: list[tuple[str, bytes]] = [(metadata_path, metadata_bytes)]
-            if name == "onenexus_observability_python":
-                entries.append(("onenexus_observability/schema.json", b"{}"))
             if name == "nexusai" and include_py_typed:
                 entries.append(("nexusai/py.typed", b""))
 
@@ -96,7 +94,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_expected_version_and_no_separate_dependency(self):
         self.wheels()
-        self.assertEqual(artifacts.verify("python", "0.4.0", self.root), 5)
+        self.assertEqual(artifacts.verify("python", "0.4.0", self.root), 4)
 
     def test_wrong_metadata_version_is_rejected(self):
         self.wheels(version="0.3.3", file_version="0.4.0")
@@ -288,8 +286,6 @@ class ReleaseTests(unittest.TestCase):
             [
                 "verified_existing:@onenexus-team/sdk-core@1.2.0",
                 "published:@onenexus-team/cas-client@1.2.0",
-                "published:@onenexus-team/cas-support-client@1.2.0",
-                "published:@onenexus-team/observability@1.2.0",
             ],
         )
         self.assertEqual(
@@ -302,8 +298,6 @@ class ReleaseTests(unittest.TestCase):
             published,
             [
                 "onenexus-team-cas-client-1.2.0.tgz",
-                "onenexus-team-cas-support-client-1.2.0.tgz",
-                "onenexus-team-observability-1.2.0.tgz",
             ],
         )
 
@@ -447,9 +441,7 @@ class ReleaseTests(unittest.TestCase):
             pushed,
             [
                 "OneNexus.Sdk.Cas.1.2.0.nupkg",
-                "OneNexus.Sdk.Cas.Support.1.2.0.nupkg",
                 "OneNexus.Sdk.MLOps.1.2.0.nupkg",
-                "OneNexus.Observability.1.2.0.nupkg",
             ],
         )
 
@@ -602,7 +594,7 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(core=core_range, runtime=runtime_range):
                 for name in artifacts.EXPECTED["dotnet"]:
                     dependency = ""
-                    if name in {"OneNexus.Sdk.Cas", "OneNexus.Sdk.Cas.Support", "OneNexus.Sdk.MLOps"}:
+                    if name in {"OneNexus.Sdk.Cas", "OneNexus.Sdk.MLOps"}:
                         dependency = f'<dependency id="OneNexus.Sdk.Core" version="{core_range}" />'
                     elif name == "OneNexus.Sdk.Core":
                         dependency = f'<dependency id="Microsoft.Kiota.Abstractions" version="{runtime_range}" />'
@@ -616,7 +608,7 @@ class ReleaseTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, error):
                         artifacts.verify("dotnet", version, self.root)
                 else:
-                    self.assertEqual(artifacts.verify("dotnet", version, self.root), 5)
+                    self.assertEqual(artifacts.verify("dotnet", version, self.root), 3)
 
     def test_publication_requires_all_language_builds(self):
         self.assertFalse((ROOT / ".github/workflows/nexusai-release.yml").exists())
@@ -638,7 +630,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("sdk-release-ops.py publish-npm", release)
         self.assertIn("sdk-release-ops.py publish-nuget", release)
         self.assertIn("go-module-release.py preflight --module all", release)
-        self.assertIn("for module in observability sdkcore; do", release)
+        self.assertIn("--module sdkcore", release)
         self.assertNotIn("skip-duplicate", release)
         self.assertNotIn("log-correlation-v", release)
         self.assertNotIn("REQUIRE_PUBLISHED_LOG_CONTRACT", release)
@@ -656,12 +648,7 @@ class ReleaseTests(unittest.TestCase):
                 artifacts.verify("go", version, self.root)
 
     def test_go_artifact_requires_relocated_module_path(self):
-        def write_go_zips(obs_path="go/packages/observability", core_path="go/packages/sdkcore", core_mod_extra=""):
-            obs_module = "github.com/onenexus-team/onenexus-sdks/" + obs_path
-            with zipfile.ZipFile(self.root / "observability-go-v0.4.0.zip", "w") as z:
-                prefix = obs_module + "@v0.4.0/"
-                z.writestr(prefix + "go.mod", "module " + obs_module + "\n")
-                z.writestr(prefix + "schema.json", "{}")
+        def write_go_zips(core_path="go/packages/sdkcore", core_mod_extra=""):
             core_module = "github.com/onenexus-team/onenexus-sdks/" + core_path
             with zipfile.ZipFile(self.root / "sdkcore-go-v0.4.0.zip", "w") as z:
                 prefix = core_module + "@v0.4.0/"
@@ -669,11 +656,7 @@ class ReleaseTests(unittest.TestCase):
                 z.writestr(prefix + "sdk.go", "package sdkcore\n")
 
         write_go_zips()
-        self.assertEqual(artifacts.verify("go", "0.4.0", self.root), 2)
-
-        write_go_zips(obs_path="go/observability")
-        with self.assertRaisesRegex(ValueError, "go_sdk_version_mismatch"):
-            artifacts.verify("go", "0.4.0", self.root)
+        self.assertEqual(artifacts.verify("go", "0.4.0", self.root), 1)
 
         write_go_zips(core_path="go/sdkcore")
         with self.assertRaisesRegex(ValueError, "go_sdk_version_mismatch"):

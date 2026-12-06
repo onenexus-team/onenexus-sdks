@@ -30,7 +30,7 @@ import sys
 from zipfile import ZipFile
 
 packages, version, specs = sys.argv[1:]
-for service, name in (("cas", "Cas"), ("cas-support", "Cas.Support"), ("mlops", "MLOps")):
+for service, name in (("cas", "Cas"), ("mlops", "MLOps")):
     package = Path(packages) / f"OneNexus.Sdk.{name}.{version}.nupkg"
     with ZipFile(package) as archive:
         contract = archive.read("contracts/openapi.json")

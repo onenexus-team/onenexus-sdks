@@ -15,7 +15,6 @@ timezone-aware `datetime`).
 | `onenexus-sdk-core` | `OneNexusSdk`, `ServiceCatalog`, credential primitives (`AccessToken`, `Credentials`, `ClientContext`), `ClientBase`, paging helpers (`paginate_by_cursor`, `paginate_by_page_number`), unified `httpx` + Kiota resilient transport (30s logical timeout, full-jitter retries, `Retry-After`, clock-skew observation), RFC 9457 `PlatformError` mapping. |
 | `onenexus-cas-client` | Kiota-generated async client for the CAS Customer API, with a hand-written facade wired to `onenexus-sdk-core` (`OneNexusSdk`, explicit `idempotency_key` support on mutations, auto-paging `list_all_*` async iterators). |
 | `onenexus-boto3` | boto3 credential bridge that exchanges OneNexus credentials for temporary S3 credentials through CAS (with lazy first refresh, finite default timeouts, and server clock observation). |
-| `onenexus-observability-python` | Contract-backed structured logs and W3C context; [usage and validation](packages/observability/README.md). |
 | `nexusai` | NexusAI MLOps SDK and CLI; [usage and installation](packages/nexusai/README.md). |
 
 ## Quick start (`OneNexusSdk`)
@@ -106,7 +105,6 @@ publishing), which derives `1.2.0` from the tag and builds wheels for:
 - `onenexus-sdk-core`
 - `onenexus-cas-client`
 - `onenexus-boto3`
-- `onenexus-observability-python`
 - `nexusai` (with `onenexus-sdk-core` and `onenexus-cas-client` automatically pinned to the same release URLs and SHA-256 hashes)
 
 The workflow builds and validates all languages in parallel, generates
@@ -127,13 +125,3 @@ example, `onenexus-cas-client` needs `onenexus-sdk-core`, and `onenexus-boto3`
 needs both `onenexus-sdk-core` and `onenexus-cas-client`. The `nexusai` wheel
 embeds same-release URLs and SHA-256 digests for `onenexus-sdk-core` and
 `onenexus-cas-client` so it can be installed from its single wheel URL.
-
-### Shared logging package
-
-After the logging package is merged and included in a new SDK release, install
-its versioned wheel using the same URL pattern as the SDKs above.
-`onenexus-observability-python` includes its logging rules and validators.
-The consuming service declares only that wheel and installs its ordinary public dependencies.
-
-See [logging release and consumption](packages/observability/README.md#release-and-consumption)
-for the requirements template, version boundaries and validation gates.

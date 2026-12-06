@@ -24,18 +24,15 @@ EXPECTED = {
         "onenexus_sdk_core",
         "onenexus_cas_client",
         "onenexus_boto3",
-        "onenexus_observability_python",
         "nexusai",
     ),
-    "typescript": ("sdk-core", "cas-client", "cas-support-client", "observability"),
+    "typescript": ("sdk-core", "cas-client"),
     "dotnet": (
         "OneNexus.Sdk.Core",
         "OneNexus.Sdk.Cas",
-        "OneNexus.Sdk.Cas.Support",
         "OneNexus.Sdk.MLOps",
-        "OneNexus.Observability",
     ),
-    "go": ("observability", "sdkcore"),
+    "go": ("sdkcore",),
 }
 
 NEXUSAI_PINNED_DEPS = (
@@ -112,11 +109,6 @@ def verify(language, version, directory):
                     for x in requires_dist
                 ):
                     raise ValueError("separate_contract_dependency")
-                if (
-                    expected_package == "onenexus_observability_python"
-                    and "onenexus_observability/schema.json" not in z.namelist()
-                ):
-                    raise ValueError("missing_embedded_rules")
                 if expected_package == "nexusai":
                     names = set(z.namelist())
                     if "nexusai/py.typed" not in names:
@@ -157,7 +149,7 @@ def verify(language, version, directory):
             dependencies = {
                 d.attrib["id"]: d.attrib["version"] for d in m.findall(".//{*}dependency")
             }
-            if package in {"OneNexus.Sdk.Cas", "OneNexus.Sdk.Cas.Support", "OneNexus.Sdk.MLOps"}:
+            if package in {"OneNexus.Sdk.Cas", "OneNexus.Sdk.MLOps"}:
                 if dependencies.get("OneNexus.Sdk.Core") != f"[{version}]":
                     raise ValueError("client_requires_exact_core_version")
             if package == "OneNexus.Sdk.Core":
@@ -184,9 +176,7 @@ def verify(language, version, directory):
                 mod = z.read(prefix + "go.mod").decode()
                 if "contracts/log-correlation" in mod or "\nreplace " in mod:
                     raise ValueError("separate_contract_dependency")
-                if module_name == "observability":
-                    z.read(prefix + "schema.json")
-                elif module_name == "sdkcore":
+                if module_name == "sdkcore":
                     if re.search(r"(?m)^\s*require(?:\s|\()", mod):
                         raise ValueError("unexpected_go_sdkcore_dependency")
     return len(expected)
