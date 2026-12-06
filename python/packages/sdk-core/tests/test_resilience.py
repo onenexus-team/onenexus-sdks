@@ -421,7 +421,9 @@ async def test_workload_identity_rejects_empty_file_and_mismatched_discovery_iss
     empty_file = tmp_path / "empty-token"
     empty_file.write_text("   \n", encoding="utf-8")
     creds = WorkloadIdentityFileCredentials(
-        issuer="https://auth.wif.test", token_path=str(empty_file)
+        issuer="https://auth.wif.test",
+        token_path=str(empty_file),
+        transport=httpx.MockTransport(lambda _r: _discovery_response("https://auth.wif.test")),
     )
     with pytest.raises(AuthenticationError, match="empty"):
         await creds.resolve(ClientContext())

@@ -20,10 +20,11 @@ class GoReleaseTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.patch = patch.object(release, "ROOT", self.root)
         self.patch.start(); self.addCleanup(self.patch.stop)
-        folder = self.root / release.MODULE_PATH
-        folder.mkdir(parents=True)
-        (folder / "go.mod").write_text("module " + release.PREFIX + release.MODULE_PATH + "\n\ngo 1.26.0\n")
-        (folder / "package.go").write_text("package example\n")
+        for mod_path in release.MODULES.values():
+            folder = self.root / mod_path
+            folder.mkdir(parents=True)
+            (folder / "go.mod").write_text("module " + release.PREFIX + mod_path + "\n\ngo 1.26.0\n")
+            (folder / "package.go").write_text("package example\n")
         self.out = self.root / "out"
 
     def test_deterministic_archive_and_source_identity(self):
@@ -67,7 +68,7 @@ class GoReleaseTests(unittest.TestCase):
         path=release.build("0.3.4",self.out)
         with patch.object(release,"preflight",return_value=False) as gate, patch.object(release,"git",return_value="c"*40), patch.object(release.subprocess,"run") as command:
             release.publish("0.3.4",path)
-            gate.assert_called_once_with("0.3.4", allow_existing_sha="c"*40)
+            gate.assert_called_once_with("0.3.4", allow_existing_sha="c"*40, module="observability")
             args=command.call_args.args[0]
             self.assertIn("POST",args)
             self.assertIn("ref=refs/tags/go/packages/observability/v0.3.4",args)
@@ -137,6 +138,28 @@ class GoReleaseTests(unittest.TestCase):
         with patch.object(release,"preflight",return_value=False), patch.object(release,"git",return_value="c"*40), patch.object(release.subprocess,"run",side_effect=subprocess.CalledProcessError(1,["gh"])) as command:
             with self.assertRaises(subprocess.CalledProcessError): release.publish("0.3.4",path)
             self.assertEqual(command.call_count,1)
+
+    def test_sdkcore_module_build_verify_publish_and_stdlib_only_guard(self):
+        with self.assertRaisesRegex(ValueError, "unknown_go_module"):
+            release.identity("1.3.0", module="nonexistent")
+
+        path = release.build("1.3.0", self.out, module="sdkcore")
+        self.assertEqual(path.name, "sdkcore-go-v1.3.0.zip")
+        release.verify("1.3.0", path, module="sdkcore")
+
+        release_sha = "f" * 40
+        with patch.object(release, "preflight", return_value=False) as gate, patch.object(
+            release, "git", return_value=release_sha
+        ), patch.object(release.subprocess, "run") as command:
+            release.publish("1.3.0", path, module="sdkcore")
+            gate.assert_called_once_with("1.3.0", allow_existing_sha=release_sha, module="sdkcore")
+            args = command.call_args.args[0]
+            self.assertIn("ref=refs/tags/go/packages/sdkcore/v1.3.0", args)
+
+        go_mod = self.root / "go/packages/sdkcore/go.mod"
+        go_mod.write_text(go_mod.read_text() + "\nrequire github.com/example/dep v1.0.0\n")
+        with self.assertRaisesRegex(ValueError, "unexpected_go_sdkcore_dependency"):
+            release.archive("1.3.0", module="sdkcore")
 
 
 if __name__ == "__main__": unittest.main()

@@ -92,7 +92,9 @@ case "$language" in
     ;;
   go)
     bash scripts/check-go-observability.sh
+    bash scripts/check-go-sdkcore.sh
     cp ".artifacts/go-observability/observability-go-v$version.zip" "$out/"
+    cp ".artifacts/go-sdkcore/sdkcore-go-v$version.zip" "$out/"
     ;;
   *) echo 'Unknown SDK language' >&2; exit 1 ;;
 esac

@@ -19,7 +19,7 @@ public sealed class OidcOptions
     public OidcOptions() { }
 
     /// <summary>Sets the CAS issuer explicitly, exactly as advertised in discovery metadata.</summary>
-    public OidcOptions(Uri issuer) => Issuer = OidcClient.ValidateEndpoint(issuer);
+    public OidcOptions(Uri issuer) => Issuer = OidcClient.ValidateServiceEndpoint(issuer, nameof(issuer));
 
     /// <summary>Optional CAS issuer override, which also identifies the audience for private-key assertions.</summary>
     public Uri? Issuer { get; }
@@ -56,21 +56,36 @@ internal sealed class OidcClient
 
     internal Uri Issuer { get; }
 
-    internal static Uri ValidateEndpoint(Uri uri, [CallerArgumentExpression(nameof(uri))] string? paramName = null)
+    internal static Uri ValidateEndpoint(
+        Uri uri,
+        [CallerArgumentExpression(nameof(uri))] string? paramName = null,
+        bool allowInsecureHttp = false)
     {
         ArgumentNullException.ThrowIfNull(uri, paramName);
-        if (!uri.IsAbsoluteUri || (uri.Scheme != Uri.UriSchemeHttps && !(uri.IsLoopback && uri.Scheme == Uri.UriSchemeHttp))
-            || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0)
+        if (!uri.IsAbsoluteUri
+            || !IsSchemeAllowed(uri, allowInsecureHttp)
+            || uri.UserInfo.Length != 0
+            || uri.Fragment.Length != 0)
         {
-            throw new ArgumentException("Use an absolute HTTPS endpoint or a loopback HTTP endpoint.", paramName);
+            var message = allowInsecureHttp
+                ? "Use an absolute HTTP or HTTPS endpoint without userinfo or fragment."
+                : "Use an absolute HTTPS endpoint or a loopback HTTP endpoint.";
+            throw new ArgumentException(message, paramName);
         }
 
         return uri;
     }
 
-    internal static Uri ValidateServiceEndpoint(Uri uri, [CallerArgumentExpression(nameof(uri))] string? paramName = null)
+    private static bool IsSchemeAllowed(Uri uri, bool allowInsecureHttp) =>
+        uri.Scheme == Uri.UriSchemeHttps
+        || (uri.Scheme == Uri.UriSchemeHttp && (allowInsecureHttp || uri.IsLoopback));
+
+    internal static Uri ValidateServiceEndpoint(
+        Uri uri,
+        [CallerArgumentExpression(nameof(uri))] string? paramName = null,
+        bool allowInsecureHttp = false)
     {
-        ValidateEndpoint(uri, paramName);
+        ValidateEndpoint(uri, paramName, allowInsecureHttp);
         if (uri.Query.Length != 0)
         {
             throw new ArgumentException("The service URL must not include a query.", paramName);
@@ -79,93 +94,94 @@ internal sealed class OidcClient
         return uri;
     }
 
-    internal async Task<TokenGrant> ExchangeAsync(Dictionary<string, string> form, ClientContext context, TokenGrant? prior = null)
+    internal Task<TokenGrant> ExchangeAsync(Dictionary<string, string> form, ClientContext context, TokenGrant? prior = null) =>
+        _sdk.WithTimeoutAsync(ct => ExchangeCoreAsync(form, context, prior, ct));
+
+    internal async Task<Uri> EnsureTokenEndpointAsync(CancellationToken cancellationToken)
     {
-        using OneNexusSdk.TimeoutScope? timeout = _sdk.CreateTimeoutScope(CancellationToken.None);
-        CancellationToken cancellationToken = timeout?.Token ?? CancellationToken.None;
-        try
+        Uri tokenEndpoint = _tokenEndpoint ?? await DiscoverEndpointAsync(cancellationToken).ConfigureAwait(false);
+        _tokenEndpoint = tokenEndpoint;
+        return tokenEndpoint;
+    }
+
+    internal async Task<TokenGrant> ExchangeCoreAsync(
+        Dictionary<string, string> form,
+        ClientContext context,
+        TokenGrant? prior,
+        CancellationToken cancellationToken)
+    {
+        Uri tokenEndpoint = await EnsureTokenEndpointAsync(cancellationToken).ConfigureAwait(false);
+        if (_options.ClientId is not null)
         {
-            Uri tokenEndpoint = _tokenEndpoint ?? await DiscoverEndpointAsync(cancellationToken).ConfigureAwait(false);
-            _tokenEndpoint = tokenEndpoint;
-            if (_options.ClientId is not null)
-            {
-                form.Add("client_id", _options.ClientId);
-            }
+            form.Add("client_id", _options.ClientId);
+        }
 
-            if (prior is null)
+        if (prior is null)
+        {
+            if (_options.Audience is not null)
             {
-                if (_options.Audience is not null)
-                {
-                    form.Add("audience", _options.Audience);
-                }
-                if (_options.Scope is not null)
-                {
-                    form.Add("scope", _options.Scope);
-                }
+                form.Add("audience", _options.Audience);
             }
+            if (_options.Scope is not null)
+            {
+                form.Add("scope", _options.Scope);
+            }
+        }
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, tokenEndpoint)
-            {
-                Content = new FormUrlEncodedContent(form),
-            };
-            using HttpResponseMessage response = await _sdk.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            if (response.Headers.Date is DateTimeOffset serverTime)
-            {
-                context.Observe(serverTime);
-            }
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        using var request = new HttpRequestMessage(HttpMethod.Post, tokenEndpoint)
+        {
+            Content = new FormUrlEncodedContent(form),
+        };
+        using HttpResponseMessage response = await _sdk.SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
+        _sdk.ObserveResponseDate(response, context);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            throw new AuthenticationException("CAS rejected the token grant.");
+        }
+        if (response.StatusCode == HttpStatusCode.BadRequest)
+        {
+            ErrorResponse? error = await TryReadErrorAsync(response, cancellationToken).ConfigureAwait(false);
+            if (error?.Error is "invalid_grant" or "invalid_client")
             {
                 throw new AuthenticationException("CAS rejected the token grant.");
             }
-            if (response.StatusCode == HttpStatusCode.BadRequest)
-            {
-                ErrorResponse? error = await TryReadErrorAsync(response, cancellationToken).ConfigureAwait(false);
-                if (error?.Error is "invalid_grant" or "invalid_client")
-                {
-                    throw new AuthenticationException("CAS rejected the token grant.");
-                }
-            }
-
-            response.EnsureSuccessStatusCode();
-            TokenResponse payload = await response.Content.ReadFromJsonAsync(OidcJsonContext.Default.TokenResponse, cancellationToken).ConfigureAwait(false)
-                ?? throw new JsonException("CAS did not return a bearer access token.");
-            if (string.IsNullOrWhiteSpace(payload.AccessToken) || (payload.HasTokenType
-                && !string.Equals(payload.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase)))
-            {
-                throw new JsonException("CAS did not return a bearer access token.");
-            }
-
-            if (payload.HasExpiresIn && payload.ExpiresIn is null)
-            {
-                throw new JsonException("Invalid token lifetime.");
-            }
-            var seconds = payload.HasExpiresIn ? payload.ExpiresIn!.Value : 3600;
-            DateTimeOffset now = context.UtcNow;
-            if (seconds <= 0 || seconds > (DateTimeOffset.MaxValue - now).TotalSeconds)
-            {
-                throw new JsonException("Invalid token lifetime.");
-            }
-
-            return new TokenGrant(new AccessToken(payload.AccessToken, now.AddSeconds(seconds)) { Lifetime = TimeSpan.FromSeconds(seconds) })
-            {
-                RefreshToken = payload.HasRefreshToken ? payload.RefreshToken : prior?.RefreshToken,
-                IdToken = payload.HasIdToken ? payload.IdToken : prior?.IdToken,
-                Scopes = payload.HasScope
-                    ? payload.Scope?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? []
-                    : prior?.Scopes ?? [],
-            };
         }
-        catch (OperationCanceledException ex) when (timeout?.IsTimedOut == true)
+
+        response.EnsureSuccessStatusCode();
+        TokenResponse payload = await response.Content.ReadFromJsonAsync(OidcJsonContext.Default.TokenResponse, cancellationToken).ConfigureAwait(false)
+            ?? throw new JsonException("CAS did not return a bearer access token.");
+        if (string.IsNullOrWhiteSpace(payload.AccessToken) || (payload.HasTokenType
+            && !string.Equals(payload.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase)))
         {
-            throw _sdk.CreateTimeoutException(ex);
+            throw new JsonException("CAS did not return a bearer access token.");
         }
+
+        if (payload.HasExpiresIn && payload.ExpiresIn is null)
+        {
+            throw new JsonException("Invalid token lifetime.");
+        }
+        var seconds = payload.HasExpiresIn ? payload.ExpiresIn!.Value : 3600;
+        DateTimeOffset now = context.UtcNow;
+        if (seconds <= 0 || seconds > (DateTimeOffset.MaxValue - now).TotalSeconds)
+        {
+            throw new JsonException("Invalid token lifetime.");
+        }
+
+        return new TokenGrant(new AccessToken(payload.AccessToken, now.AddSeconds(seconds)) { Lifetime = TimeSpan.FromSeconds(seconds) })
+        {
+            RefreshToken = payload.HasRefreshToken ? payload.RefreshToken : prior?.RefreshToken,
+            IdToken = payload.HasIdToken ? payload.IdToken : prior?.IdToken,
+            Scopes = payload.HasScope
+                ? payload.Scope?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? []
+                : prior?.Scopes ?? [],
+        };
     }
 
     private async Task<Uri> DiscoverEndpointAsync(CancellationToken cancellationToken)
     {
         var url = new Uri(Issuer.AbsoluteUri.TrimEnd('/') + "/.well-known/openid-configuration");
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        using HttpResponseMessage response = await _sdk.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using HttpResponseMessage response = await _sdk.SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         DiscoveryMetadata metadata = await response.Content.ReadFromJsonAsync(OidcJsonContext.Default.DiscoveryMetadata, cancellationToken).ConfigureAwait(false)
             ?? throw new JsonException("Missing discovery metadata.");

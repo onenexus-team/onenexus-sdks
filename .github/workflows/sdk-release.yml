@@ -58,11 +58,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SDK_VERSION: ${{ steps.version.outputs.version }}
         run: python3 scripts/sdk-release-ops.py preflight --version "$SDK_VERSION"
-      - name: Preflight Go module tag
+      - name: Preflight Go module tags
         if: steps.version.outputs.should_publish == 'true'
         env:
           SDK_VERSION: ${{ steps.version.outputs.version }}
-        run: python3 scripts/go-module-release.py preflight --version "$SDK_VERSION"
+        run: python3 scripts/go-module-release.py preflight --module all --version "$SDK_VERSION"
   build:
     needs: prepare
     uses: ./.github/workflows/sdk-build.yml
@@ -210,13 +210,17 @@ jobs:
         env:
           SDK_VERSION: ${{ needs.prepare.outputs.version }}
         run: python3 scripts/verify-sdk-artifacts.py go "$SDK_VERSION" .artifacts/publish/go
-      - name: Create Go module tag at the SDK release commit
+      - name: Create Go module tags at the SDK release commit
         env:
           GH_TOKEN: ${{ github.token }}
           SDK_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          python3 scripts/go-module-release.py publish \
-            --version "$SDK_VERSION" --archive ".artifacts/publish/go/observability-go-v$SDK_VERSION.zip"
+          for module in observability sdkcore; do
+            python3 scripts/go-module-release.py publish \
+              --module "$module" \
+              --version "$SDK_VERSION" \
+              --archive ".artifacts/publish/go/${module}-go-v$SDK_VERSION.zip"
+          done
   publish-github-release:
     if: needs.prepare.outputs.should_publish == 'true'
     needs: [prepare, build, stage, publish-npm, publish-nuget, publish-go]

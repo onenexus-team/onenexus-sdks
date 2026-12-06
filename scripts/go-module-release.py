@@ -12,18 +12,30 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "github.com/onenexus-team/onenexus-sdks/"
 MODULE_PATH = "go/packages/observability"
+MODULES = {
+    "observability": MODULE_PATH,
+    "sdkcore": "go/packages/sdkcore",
+}
 SEMVER = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
+GO_REQUIRE_RE = re.compile(rb"(?m)^\s*require(?:\s|\()")
 
 
-def identity(version: str) -> tuple[str, str]:
+def resolve_module_path(module: str = "observability") -> str:
+    if module not in MODULES:
+        raise ValueError("unknown_go_module")
+    return MODULES[module]
+
+
+def identity(version: str, module: str = "observability") -> tuple[str, str]:
     if not SEMVER.fullmatch(version) or version.split(".")[0] not in {"0", "1"}:
         raise ValueError("invalid_go_module_version")
-    path = MODULE_PATH
+    path = resolve_module_path(module)
     return PREFIX + path, path + "/v" + version
 
 
-def files() -> dict[str, bytes]:
-    root = ROOT / MODULE_PATH
+def files(module: str = "observability") -> dict[str, bytes]:
+    module_path = resolve_module_path(module)
+    root = ROOT / module_path
     selected = {}
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root)
@@ -33,29 +45,32 @@ def files() -> dict[str, bytes]:
             if path.is_symlink():
                 raise ValueError("symlink_in_go_module")
             selected[str(relative)] = path.read_bytes()
-    if b"replace " in selected["go.mod"] or b"\nexclude " in selected["go.mod"]:
+    go_mod = selected["go.mod"]
+    if b"replace " in go_mod or b"\nexclude " in go_mod:
         raise ValueError("source_override_in_release")
-    if not selected["go.mod"].startswith(("module " + PREFIX + MODULE_PATH + "\n").encode()):
+    if not go_mod.startswith(("module " + PREFIX + module_path + "\n").encode()):
         raise ValueError("wrong_go_module_identity")
+    if module == "sdkcore" and GO_REQUIRE_RE.search(go_mod):
+        raise ValueError("unexpected_go_sdkcore_dependency")
     return selected
 
 
-def archive(version: str) -> bytes:
-    module, _ = identity(version)
+def archive(version: str, module: str = "observability") -> bytes:
+    go_module, _ = identity(version, module)
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        for name, data in files().items():
-            info = zipfile.ZipInfo(f"{module}@v{version}/{name}", (1980, 1, 1, 0, 0, 0))
+        for name, data in files(module).items():
+            info = zipfile.ZipInfo(f"{go_module}@v{version}/{name}", (1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16
             z.writestr(info, data)
     return out.getvalue()
 
 
-def verify(version: str, path: Path) -> None:
+def verify(version: str, path: Path, module: str = "observability") -> None:
     # Compare file contents too: a checksum alone can authenticate the wrong module.
-    module, _ = identity(version)
-    expected = {f"{module}@v{version}/{name}": data for name, data in files().items()}
+    go_module, _ = identity(version, module)
+    expected = {f"{go_module}@v{version}/{name}": data for name, data in files(module).items()}
     with zipfile.ZipFile(path) as z:
         if len(z.namelist()) != len(expected) or set(z.namelist()) != set(expected):
             raise ValueError("go_archive_inventory_mismatch")
@@ -63,14 +78,14 @@ def verify(version: str, path: Path) -> None:
             raise ValueError("go_archive_source_mismatch")
 
 
-def build(version: str, directory: Path) -> Path:
-    identity(version)
+def build(version: str, directory: Path, module: str = "observability") -> Path:
+    identity(version, module)
     directory.mkdir(parents=True, exist_ok=True)
-    name = f"observability-go-v{version}.zip"
+    name = f"{module}-go-v{version}.zip"
     path = directory / name
     with path.open("xb") as f:
-        f.write(archive(version))
-    verify(version, path)
+        f.write(archive(version, module))
+    verify(version, path, module)
     return path
 
 
@@ -79,14 +94,15 @@ def git(*args: str) -> str:
                           check=True, timeout=60).stdout.strip()
 
 
-def preflight(version: str, *, allow_existing_sha: str | None = None) -> bool:
-    _, tag = identity(version)
-    files()
-    if git("status", "--porcelain", "--", MODULE_PATH):
+def preflight(version: str, *, allow_existing_sha: str | None = None, module: str = "observability") -> bool:
+    module_path = resolve_module_path(module)
+    _, tag = identity(version, module)
+    files(module)
+    if git("status", "--porcelain", "--", module_path):
         raise ValueError("uncommitted_go_module")
     git("merge-base", "--is-ancestor", "HEAD", "origin/main")
     # Authentication/network failures raise; they are never interpreted as absence.
-    refs = git("ls-remote", "--tags", "origin", "refs/tags/" + MODULE_PATH + "/v*")
+    refs = git("ls-remote", "--tags", "origin", "refs/tags/" + module_path + "/v*")
     requested = tuple(map(int, version.split(".")))
     targets: dict[str, str] = {}
     peeled: dict[str, str] = {}
@@ -103,7 +119,7 @@ def preflight(version: str, *, allow_existing_sha: str | None = None) -> bool:
     tag_already_matches = False
     for ref, obj_sha in targets.items():
         target_sha = peeled.get(ref, obj_sha)
-        published = ref.removeprefix("refs/tags/" + MODULE_PATH + "/v")
+        published = ref.removeprefix("refs/tags/" + module_path + "/v")
         if ref == "refs/tags/" + tag:
             if allow_existing_sha is not None and target_sha == allow_existing_sha:
                 tag_already_matches = True
@@ -114,13 +130,14 @@ def preflight(version: str, *, allow_existing_sha: str | None = None) -> bool:
     return tag_already_matches
 
 
-def publish(version: str, path: Path) -> None:
-    verify(version, path)
-    _, tag = identity(version)
+def publish(version: str, path: Path, module: str = "observability") -> None:
+    verify(version, path, module)
+    _, tag = identity(version, module)
     sha = git("rev-parse", "HEAD")
     if git("rev-parse", "refs/tags/v" + version + "^{commit}") != sha:
         raise ValueError("go_tag_must_match_sdk_release")
-    if preflight(version, allow_existing_sha=sha):
+    tag_matches = preflight(version, allow_existing_sha=sha, module=module)
+    if tag_matches:
         return
     # Atomic creation at GitHub rejects a racing publisher even at the same SHA.
     # No force update, tag deletion or 'skip duplicate'. No locally-generated code.
@@ -133,20 +150,28 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["build", "verify", "preflight", "publish"])
     parser.add_argument("--version", required=True)
+    parser.add_argument("--module", default="observability", choices=[*MODULES.keys(), "all"])
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--archive", type=Path)
     args = parser.parse_args()
     try:
-        if args.command == "build":
-            if args.directory is None: parser.error("--directory required")
-            print(build(args.version, args.directory.resolve()))
-        elif args.command == "preflight":
-            preflight(args.version)
+        if args.command == "preflight":
+            targets = list(MODULES.keys()) if args.module == "all" else [args.module]
+            for mod in targets:
+                preflight(args.version, module=mod)
         else:
-            if args.archive is None: parser.error("--archive required")
-            if args.command == "verify":
-                verify(args.version, args.archive.resolve())
+            if args.module == "all":
+                parser.error("--module all is only valid for preflight")
+            if args.command == "build":
+                if args.directory is None:
+                    parser.error("--directory required")
+                print(build(args.version, args.directory.resolve(), module=args.module))
             else:
-                publish(args.version, args.archive.resolve())
+                if args.archive is None:
+                    parser.error("--archive required")
+                if args.command == "verify":
+                    verify(args.version, args.archive.resolve(), module=args.module)
+                else:
+                    publish(args.version, args.archive.resolve(), module=args.module)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         raise SystemExit("Go release operation failed; inspect tag before retrying") from None
