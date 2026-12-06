@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -29,18 +30,20 @@ WORKLOAD_IDENTITY_SUBJECT_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:jwt"
 class SubjectTokenRequest:
     """Context passed to a :data:`SubjectTokenProvider` on each credential mint."""
 
-    #: Refresh timeout budget in seconds (from ``sdk.timeout``), or ``None`` if unbounded.
+    #: Remaining timeout budget in seconds when the provider is invoked, or ``None`` if unbounded.
     timeout: float | None = None
+    #: Absolute :func:`time.monotonic` deadline for the refresh, or ``None`` if unbounded.
+    deadline: float | None = None
 
 
 #: Callable returning a fresh workload subject token for a single mint attempt.
 #:
-#: Receives a :class:`SubjectTokenRequest` carrying the refresh timeout budget.
-#: An ``async def`` function or an object with an ``async def __call__`` method
-#: is awaited directly on the running event loop; any other callable is offloaded
-#: to a worker thread via :func:`asyncio.to_thread` during ``resolve()`` and
-#: should return ``str`` (or a bare coroutine that does not require a running
-#: event loop at creation time).
+#: Receives a :class:`SubjectTokenRequest` carrying the remaining refresh timeout
+#: and monotonic deadline. An ``async def`` function or an object with an
+#: ``async def __call__`` method is awaited directly on the running event loop;
+#: any other callable is offloaded to a worker thread via :func:`asyncio.to_thread`
+#: during ``resolve()`` and should return ``str`` (or a bare coroutine that does
+#: not require a running event loop at creation time).
 SubjectTokenProvider = (
     Callable[[SubjectTokenRequest], str] | Callable[[SubjectTokenRequest], Awaitable[str]]
 )
@@ -54,6 +57,22 @@ def _is_async_callable(fn: object) -> bool:
         and not inspect.ismethod(fn)
         and inspect.iscoroutinefunction(type(fn).__call__)
     )
+
+
+def _start_deadline(sdk: OneNexusSdk | None) -> float | None:
+    total = _oidc.refresh_timeout(sdk)
+    return None if total is None else time.monotonic() + total
+
+
+def _build_subject_token_request(deadline: float | None) -> SubjectTokenRequest:
+    if deadline is None:
+        return SubjectTokenRequest(timeout=None, deadline=None)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError(
+            "Workload identity credential refresh timed out before invoking subject_token_provider."
+        )
+    return SubjectTokenRequest(timeout=remaining, deadline=deadline)
 
 
 def _check_subject_token(raw: object) -> str:
@@ -152,11 +171,12 @@ class WorkloadIdentityCredentials:
         return _check_subject_token(raw)
 
     async def _mint(self, context: ClientContext) -> tuple[AccessToken, timedelta]:
-        request = SubjectTokenRequest(timeout=_oidc.refresh_timeout(self._sdk))
+        deadline = _start_deadline(self._sdk)
         async with _oidc.async_oidc_http(self._sdk, self._transport) as http:
             # Resolve discovery first so issuer validation fails fast without minting
             # unused subject tokens.
             metadata = await self._discovery.resolve(http, context.clock)
+            request = _build_subject_token_request(deadline)
             form = self._build_token_form(await self._get_subject_token_async(request))
             payload = await _oidc.request_token(
                 http, metadata.token_endpoint, form, clock=context.clock
@@ -164,11 +184,12 @@ class WorkloadIdentityCredentials:
         return _oidc.to_access_token(payload, context.clock)
 
     def _mint_sync(self, context: ClientContext) -> tuple[AccessToken, timedelta]:
-        request = SubjectTokenRequest(timeout=_oidc.refresh_timeout(self._sdk))
+        deadline = _start_deadline(self._sdk)
         with _oidc.sync_oidc_http(self._sdk, self._sync_transport) as http:
             # Resolve discovery first so issuer validation fails fast without minting
             # unused subject tokens.
             metadata = self._discovery.resolve_sync(http, context.clock)
+            request = _build_subject_token_request(deadline)
             form = self._build_token_form(self._get_subject_token_sync(request))
             payload = _oidc.request_token_sync(
                 http, metadata.token_endpoint, form, clock=context.clock

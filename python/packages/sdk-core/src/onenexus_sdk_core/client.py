@@ -96,7 +96,7 @@ class ClientBase:
 
     def _resolve_request_url(self, path: str) -> str:
         parsed = urlsplit(path)
-        if parsed.scheme or parsed.netloc:
+        if parsed.scheme.lower() in {"http", "https"} or parsed.netloc:
             validated = validate_endpoint(
                 path,
                 "request path",

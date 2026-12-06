@@ -38,7 +38,7 @@ async def test_request_returns_response_with_auth() -> None:
     assert requests[0].headers["authorization"] == "Bearer at-1"
 
 
-async def test_request_allows_same_origin_absolute_url_and_rejects_cross_origin() -> None:
+async def test_request_allows_same_origin_and_colon_paths_and_rejects_cross_origin() -> None:
     seen_urls: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -54,16 +54,28 @@ async def test_request_allows_same_origin_absolute_url_and_rejects_cross_origin(
             ok = await client.request("GET", "https://api.test:443/v1/items/?cursor=abc")
             assert ok.json() == {"ok": True}
 
+            colon_rel = await client.request("POST", "users:batchGet")
+            assert colon_rel.json() == {"ok": True}
+
+            colon_query = await client.request("GET", "items:search?q=1")
+            assert colon_query.json() == {"ok": True}
+
             for bad_path in (
                 "https://evil.test/v1/items",
+                "HTTPS://evil.test/v1/items",
                 "http://api.test/v1/items",
                 "//evil.test/v1/items",
+                "ftp://evil.test/v1/items",
                 "https://api.test:8443/v1/items",
             ):
                 with pytest.raises(ValueError):
                     await client.request("GET", bad_path)
 
-    assert seen_urls == ["https://api.test/v1/items/?cursor=abc"]
+    assert seen_urls == [
+        "https://api.test/v1/items/?cursor=abc",
+        "https://api.test/users:batchGet",
+        "https://api.test/items:search?q=1",
+    ]
 
 
 async def test_client_level_refresh_leeway_threads_into_context() -> None:

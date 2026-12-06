@@ -21,6 +21,7 @@ from onenexus_sdk_core import (
     WorkloadIdentityCredentials,
     WorkloadIdentityFileCredentials,
 )
+from onenexus_sdk_core.credentials import workload_identity as workload_identity_module
 from onenexus_sdk_core.credentials.workload_identity import (
     WorkloadIdentityCredentials as DirectWorkloadIdentityCredentials,
 )
@@ -178,6 +179,7 @@ async def test_pluggable_async_subject_token_provider_rotates() -> None:
     assert mock.token_requests[0]["scope"] == "read"
     assert len(seen_requests) == 2
     assert all(req.timeout is not None and req.timeout > 0 for req in seen_requests)
+    assert all(req.deadline is not None for req in seen_requests)
 
 
 async def test_sync_subject_token_provider_runs_off_event_loop() -> None:
@@ -186,10 +188,10 @@ async def test_sync_subject_token_provider_runs_off_event_loop() -> None:
     loop = asyncio.get_running_loop()
     entered = asyncio.Event()
     release = threading.Event()
-    seen_timeout: list[float | None] = []
+    seen_requests: list[SubjectTokenRequest] = []
 
     def blocking_provider(request: SubjectTokenRequest) -> str:
-        seen_timeout.append(request.timeout)
+        seen_requests.append(request)
         loop.call_soon_threadsafe(entered.set)
         release.wait(timeout=5.0)
         return "blocking-svid"
@@ -223,7 +225,71 @@ async def test_sync_subject_token_provider_runs_off_event_loop() -> None:
         token = await resolve_task
         assert token.access_token == "offloaded-at"
         assert mock.token_requests[0]["subject_token"] == "blocking-svid"
-        assert seen_timeout == [12.5]
+        assert len(seen_requests) == 1
+        assert seen_requests[0].timeout is not None
+        assert 0 < seen_requests[0].timeout <= 12.5
+        assert seen_requests[0].deadline is not None
+
+
+async def test_subject_token_request_deducts_discovery_elapsed_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mock = MockOidc()
+    mock.queue_token(access_token="budgeted-at", expires_in=3600)
+    now = 100.0
+
+    def fake_monotonic() -> float:
+        return now
+
+    def slow_discovery_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal now
+        if request.url.path == "/.well-known/openid-configuration":
+            now += 3.5
+        return mock._handle(request)
+
+    monkeypatch.setattr(workload_identity_module.time, "monotonic", fake_monotonic)
+    seen: list[SubjectTokenRequest] = []
+
+    async with OneNexusSdk(
+        endpoints={"cas": mock.issuer},
+        timeout=10.0,
+        transport=httpx.MockTransport(slow_discovery_handler),
+    ) as sdk:
+        creds = sdk.create_workload_identity_credentials(
+            subject_token_provider=lambda req: (seen.append(req), "svid-1")[1],
+        )
+        token = await creds.resolve(_context())
+        assert token.access_token == "budgeted-at"
+
+    assert seen == [SubjectTokenRequest(timeout=6.5, deadline=110.0)]
+
+    # If discovery exhausts the entire refresh budget in sync mode, fail before calling provider.
+    now = 200.0
+
+    def expired_discovery_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal now
+        if request.url.path == "/.well-known/openid-configuration":
+            now += 15.0
+        return mock._handle(request)
+
+    provider_called = False
+
+    def should_not_run(_req: SubjectTokenRequest) -> str:
+        nonlocal provider_called
+        provider_called = True
+        return "never"
+
+    with OneNexusSdk(
+        endpoints={"cas": mock.issuer},
+        timeout=10.0,
+        sync_transport=httpx.MockTransport(expired_discovery_handler),
+    ) as sync_sdk:
+        sync_creds = sync_sdk.create_workload_identity_credentials(
+            subject_token_provider=should_not_run,
+        )
+        with pytest.raises(TimeoutError):
+            sync_creds.resolve_sync(_context())
+    assert provider_called is False
 
 
 async def test_discovery_runs_before_subject_token_provider() -> None:

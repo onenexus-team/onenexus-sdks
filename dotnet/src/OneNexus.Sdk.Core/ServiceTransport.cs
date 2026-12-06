@@ -186,7 +186,10 @@ internal static class ServiceTransport
                     continue;
                 }
 
-                _sdk.ObserveResponseDate(response);
+                if (!_publicSeamDefaults || _sdk.IsKnownServiceOrigin(uri))
+                {
+                    _sdk.ObserveResponseDate(response);
+                }
                 if (response.IsSuccessStatusCode || attempt >= maxRetries)
                 {
                     return response;

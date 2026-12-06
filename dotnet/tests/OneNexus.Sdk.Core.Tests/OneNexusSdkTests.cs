@@ -355,11 +355,19 @@ public sealed class OneNexusSdkTests
             Timeout = TimeSpan.FromSeconds(15),
         });
 
-        // Unregistered third-party origin must not influence SDK clock.
+        // Unregistered third-party origin must not influence SDK clock via SendAsync or CreateRequestAdapter.
         using (var thirdParty = new HttpRequestMessage(HttpMethod.Get, new Uri("https://third-party.example.test/third-party")))
         using (HttpResponseMessage _ = await sdk.SendAsync(thirdParty))
         {
         }
+        Assert.AreEqual(initialNow, sdk.Context.UtcNow);
+
+        IRequestAdapter unknownAdapter = sdk.CreateRequestAdapter(new Uri("https://third-party.example.test"), credentials: null);
+        await unknownAdapter.SendNoContentAsync(new RequestInformation
+        {
+            HttpMethod = Method.GET,
+            UrlTemplate = "{+baseurl}/third-party",
+        });
         Assert.AreEqual(initialNow, sdk.Context.UtcNow);
 
         // Cached response (Age > 0) from known origin must not influence SDK clock.
@@ -376,7 +384,7 @@ public sealed class OneNexusSdkTests
         }
         Assert.AreEqual(initialNow, sdk.Context.UtcNow);
 
-        // Fresh response from known origin updates SDK clock.
+        // Fresh response from known origin updates SDK clock (both SendAsync and CreateRequestAdapter).
         using (var fresh = new HttpRequestMessage(HttpMethod.Get, new Uri("https://service.example.test/fresh")))
         using (HttpResponseMessage response = await sdk.SendAsync(fresh))
         {
@@ -384,11 +392,13 @@ public sealed class OneNexusSdkTests
         }
         Assert.AreEqual(serverDate, sdk.Context.UtcNow);
 
-        // Age: 0 (proxy pass-through) from known origin still updates SDK clock.
-        using (var ageZero = new HttpRequestMessage(HttpMethod.Get, new Uri("https://service.example.test/age-zero")))
-        using (HttpResponseMessage _ = await sdk.SendAsync(ageZero))
+        // Age: 0 (proxy pass-through) from known origin via CreateRequestAdapter still updates SDK clock.
+        IRequestAdapter knownAdapter = sdk.CreateRequestAdapter(new Uri("https://service.example.test"), credentials: null);
+        await knownAdapter.SendNoContentAsync(new RequestInformation
         {
-        }
+            HttpMethod = Method.GET,
+            UrlTemplate = "{+baseurl}/age-zero",
+        });
         Assert.AreEqual(ageZeroDate, sdk.Context.UtcNow);
 
         // Logical timeout still fires on slow responses.

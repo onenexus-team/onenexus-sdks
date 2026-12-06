@@ -144,7 +144,9 @@ public sealed class OneNexusSdk : IDisposable
     /// Non-success HTTP responses are converted into <see cref="PlatformException"/> before Kiota's generated error
     /// mappings run. When <paramref name="credentials"/> is <see langword="null"/>, requests are sent anonymously.
     /// Only retry-safe methods (<c>GET</c>, <c>HEAD</c>, <c>OPTIONS</c>, <c>PUT</c>, <c>DELETE</c>) or requests carrying
-    /// an <c>X-Nx1-Idempotency-Key</c> header are retried automatically.
+    /// an <c>X-Nx1-Idempotency-Key</c> header are retried automatically. Server <c>Date</c> headers are observed only
+    /// for non-cached responses from origins configured in <see cref="Endpoints"/> (or the default CAS origin when
+    /// <c>cas</c> is not overridden).
     /// </remarks>
     public IRequestAdapter CreateRequestAdapter(
         Uri baseUrl,
