@@ -16,6 +16,20 @@ versioning and the compatibility policy in `COMPATIBILITY.md`.
 - Platform catalog: `list_skus`.
 - `MintedInferenceKey.token` is the only time a key's token is returned and is
   left out of `repr`.
+- `nexusai login` signs in through the system browser with the CAS client
+  `nexusai-cli` (authorization code, S256 PKCE, loopback callback on
+  `127.0.0.1`). `--no-browser`, `--port` and `--tenant` cover remote hosts and
+  accounts with several tenants.
+- `nexusai login --use-device-code` signs in with a code approved on another
+  device (RFC 8628), for tenants whose owner turned device sign-in on.
+- Browser and device sessions are saved in `~/.nexusai/session.json` (mode
+  600) and refresh themselves; concurrent processes refresh under a lock file
+  so a rotated refresh token is never replayed.
+- `nexusai logout` revokes the session's refresh token at CAS; `nexusai
+  whoami` reports the session's user from the CAS userinfo endpoint.
+- Added `OneNexusClient.from_saved_login()`.
+- Behavior change: `nexusai login` without options now opens the browser
+  instead of prompting for a token. Use `nexusai login --token` for the prompt.
 
 ## 1.1.1
 

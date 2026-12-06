@@ -54,11 +54,48 @@ python -m pip install \
 
 ## Authentication
 
-Interactive login stores the token and service URLs in the current user's
-configuration directory:
+`nexusai login` signs you in through your browser. It opens the CAS sign-in
+page, you approve **NexusAI CLI** for your tenant, and CAS returns a one-time
+code to a listener on `127.0.0.1` (PKCE protects the code):
 
 ```bash
 nexusai login --url https://ai-api-v3.ric1.onenexus-do.cloud
+```
+
+NexusAI CLI signs in only to customer tenants. If your account belongs to
+several, CAS asks which one; `--tenant <tenant-id>` picks it in advance.
+
+On a remote host, either forward the loopback port and print the address
+instead of opening a browser:
+
+```bash
+ssh -L 8765:127.0.0.1:8765 my-host
+nexusai login --no-browser --port 8765
+```
+
+or, if your tenant owner has turned on device sign-in on the CAS owners page,
+approve the sign-in on another device:
+
+```bash
+nexusai login --use-device-code
+```
+
+The CLI prints an address and a 12-digit code that lasts five minutes. Enter
+the code only if you started that sign-in yourself: anyone who gets you to
+approve their code receives your session.
+
+Both methods save the session in `~/.nexusai/session.json`, readable only by
+you. The access token refreshes itself; the session lasts seven days from its
+last use. Concurrent `nexusai` processes take turns refreshing, because CAS
+issues a new refresh token on every refresh and ends the session when an old
+one is reused. `nexusai logout` revokes the session at CAS before deleting it.
+`nexusai whoami` asks CAS who the session belongs to.
+
+To save an access token you already have instead, pass it to `--token`, or
+pass `--token` alone to be prompted for it:
+
+```bash
+nexusai login --token
 ```
 
 For a CAS service client, register the public key in CAS and keep its PEM
@@ -86,8 +123,23 @@ export NEXUSAI_TOKEN="<token>"
 nexusai --token "$NEXUSAI_TOKEN" DataHub ListDatasets
 ```
 
-`nexusai whoami` decodes JWT claims locally for display only. Its output marks
-those claims as unverified; authorization is always decided by the server.
+For a saved token or a service client, `nexusai whoami` decodes JWT claims
+locally for display only. Its output marks those claims as unverified;
+authorization is always decided by the server.
+
+When several logins are available, commands use the first of: `--token` or
+`NEXUSAI_TOKEN`, a token saved by `nexusai login --token`, the browser or
+device session, then the service-client login. Each `nexusai login` replaces
+whatever was saved before.
+
+In Python, `OneNexusClient.from_saved_login()` builds a client from the same
+saved login, in the same order:
+
+```python
+from nexusai import OneNexusClient
+
+client = OneNexusClient.from_saved_login()
+```
 
 ## Python Quick Start
 

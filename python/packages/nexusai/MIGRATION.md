@@ -1,3 +1,11 @@
+# Interactive sign-in (next release)
+
+`nexusai login` with no options now opens the CAS sign-in page in the browser
+instead of prompting for a token. Scripts that piped a token into the prompt
+should pass it explicitly (`nexusai login --token "$TOKEN"`) or use
+`NEXUSAI_TOKEN`; `nexusai login --token` alone still prompts. Service-client
+login (`--client-id`, `--key-id`, `--credential-file`) is unchanged.
+
 # Migrating to NexusAI 0.1
 
 NexusAI 0.1 aligns the SDK with the bounded public MLOps response contract.

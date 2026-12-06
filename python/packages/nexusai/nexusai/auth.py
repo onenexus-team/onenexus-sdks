@@ -2,13 +2,24 @@ import getpass
 import base64
 import json
 import os
+import sys
+import webbrowser
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from onenexus_sdk_core import PrivateKeyJwtCredentials
+import httpx
+from onenexus_sdk_core import PrivateKeyJwtCredentials, default_client_context
 
+from ._internal import oauth
+from ._internal.session import (
+    HTTP_TIMEOUT_SECONDS,
+    SavedSession,
+    SessionCredentials,
+    SessionFile,
+)
 from .config import CAS_BASE_URL, PLATFORM_BASE_URL
 
 TOKEN_ENV_NAME = "NEXUSAI_TOKEN"
@@ -23,6 +34,7 @@ TOKEN_FILE = CONFIG_DIR / "token"
 API_URL_FILE = CONFIG_DIR / "api_url"
 CAS_URL_FILE = CONFIG_DIR / "cas_url"
 CREDENTIAL_LOGIN_FILE = CONFIG_DIR / "credential_login.json"
+SESSION_FILE = CONFIG_DIR / "session.json"
 LEGACY_TOKEN_FILE = LEGACY_CONFIG_DIR / "token"
 LEGACY_API_URL_FILE = LEGACY_CONFIG_DIR / "api_url"
 LEGACY_CAS_URL_FILE = LEGACY_CONFIG_DIR / "cas_url"
@@ -66,6 +78,7 @@ def save_token(token: str) -> None:
     TOKEN_FILE.write_text(token.strip())
     TOKEN_FILE.chmod(0o600)
     CREDENTIAL_LOGIN_FILE.unlink(missing_ok=True)
+    SESSION_FILE.unlink(missing_ok=True)
 
 
 def load_api_url(explicit_url: str | None = None) -> str:
@@ -107,6 +120,7 @@ def delete_token() -> bool:
         API_URL_FILE,
         CAS_URL_FILE,
         CREDENTIAL_LOGIN_FILE,
+        SESSION_FILE,
         LEGACY_TOKEN_FILE,
         LEGACY_API_URL_FILE,
         LEGACY_CAS_URL_FILE,
@@ -146,6 +160,7 @@ def save_credential_login(
     CREDENTIAL_LOGIN_FILE.chmod(0o600)
     TOKEN_FILE.unlink(missing_ok=True)
     LEGACY_TOKEN_FILE.unlink(missing_ok=True)
+    SESSION_FILE.unlink(missing_ok=True)
     save_api_url(api_url)
     save_cas_url(cas_url)
     return login
@@ -188,6 +203,155 @@ def _private_key_path(value: str) -> Path:
             "credential file must only be readable by its owner; run chmod 600"
         )
     return path
+
+
+def session_file() -> SessionFile:
+    return SessionFile(SESSION_FILE)
+
+
+def _http_client() -> httpx.Client:
+    return httpx.Client(timeout=HTTP_TIMEOUT_SECONDS)
+
+
+def _show_sign_in_page(open_browser: bool, stream: Any) -> Callable[[str], None]:
+    def show(url: str) -> None:
+        opened = open_browser and webbrowser.open(url)
+        lead = "Opened the CAS sign-in page in your browser." if opened else "Open this address in a browser on this machine to sign in:"
+        print(f"{lead}\n\n  {url}\n", file=stream, flush=True)
+        if not opened:
+            print(
+                "On a remote host, forward the port first (ssh -L <port>:127.0.0.1:<port>) and pass --port <port>, "
+                "or use --use-device-code.",
+                file=stream,
+                flush=True,
+            )
+
+    return show
+
+
+def login_with_browser(
+    *,
+    cas_url: str = CAS_BASE_URL,
+    api_url: str = PLATFORM_BASE_URL,
+    port: int = 0,
+    tenant: str | None = None,
+    open_browser: bool = True,
+    stream: Any = None,
+) -> SavedSession:
+    """Sign a person in through the system browser and save the session under ``~/.nexusai``."""
+    out = stream if stream is not None else sys.stderr
+    with _http_client() as http:
+        metadata = oauth.discover(http, cas_url)
+        tokens = oauth.browser_login(
+            metadata,
+            http,
+            show_sign_in_page=_show_sign_in_page(open_browser, out),
+            port=port,
+            tenant=tenant,
+        )
+    return _save_session(SavedSession.from_tokens(metadata, tokens, method="browser"), api_url=api_url, cas_url=cas_url)
+
+
+def login_with_device_code(
+    *,
+    cas_url: str = CAS_BASE_URL,
+    api_url: str = PLATFORM_BASE_URL,
+    on_code: Callable[[oauth.DeviceAuthorization], None] | None = None,
+    stream: Any = None,
+) -> SavedSession:
+    """Sign a person in with a code approved on another device and save the session."""
+    out = stream if stream is not None else sys.stderr
+
+    def show(authorization: oauth.DeviceAuthorization) -> None:
+        print(
+            f"To sign in, open {authorization.verification_uri} on any device and enter the code\n\n"
+            f"  {authorization.display_code}\n\n"
+            f"The code expires in {max(1, authorization.expires_in // 60)} minutes. Enter it only if you started "
+            "this sign-in yourself; if a person or a message asked you to enter a code, cancel.",
+            file=out,
+            flush=True,
+        )
+
+    with _http_client() as http:
+        metadata = oauth.discover(http, cas_url)
+        authorization = oauth.start_device_login(metadata, http)
+        (on_code or show)(authorization)
+        tokens = oauth.poll_device_login(metadata, http, authorization)
+    return _save_session(SavedSession.from_tokens(metadata, tokens, method="device_code"), api_url=api_url, cas_url=cas_url)
+
+
+def _save_session(session: SavedSession, *, api_url: str, cas_url: str) -> SavedSession:
+    store = session_file()
+    with store.lock():
+        store.write(session)
+    TOKEN_FILE.unlink(missing_ok=True)
+    LEGACY_TOKEN_FILE.unlink(missing_ok=True)
+    CREDENTIAL_LOGIN_FILE.unlink(missing_ok=True)
+    save_api_url(api_url)
+    save_cas_url(cas_url)
+    return session
+
+
+def load_session_credentials(cas_url: str | None = None) -> SessionCredentials | None:
+    """Credentials for the saved browser or device session, or None when there is none.
+
+    Raises:
+        ValueError: when the session was saved for a different CAS than ``cas_url``.
+    """
+    store = session_file()
+    session = store.read()
+    if session is None:
+        return None
+    if cas_url is not None and session.issuer.rstrip("/") != cas_url.rstrip("/"):
+        raise ValueError(
+            f"the saved session belongs to {session.issuer}, not {cas_url}; run nexusai login --cas-url {cas_url}"
+        )
+    return SessionCredentials(store)
+
+
+def end_session() -> str | None:
+    """Revoke the saved session's refresh token at CAS and delete it. Returns a warning when revocation failed."""
+    store = session_file()
+    with store.lock():
+        try:
+            session = store.read()
+        except ValueError:
+            store.delete()
+            return "The saved session was damaged and could not be revoked at CAS."
+        if session is None:
+            return None
+        warning = None
+        if session.revocation_endpoint is None:
+            warning = "CAS offers no revocation endpoint; the refresh token stays valid until it expires."
+        else:
+            try:
+                with _http_client() as http:
+                    oauth.revoke(http, session.revocation_endpoint, session.refresh_token)
+            except (httpx.HTTPError, oauth.SignInError) as error:
+                warning = f"Could not revoke the session at CAS ({error}); it stays valid until it expires."
+        store.delete()
+        return warning
+
+
+def session_profile(credentials: SessionCredentials) -> dict[str, Any]:
+    """Who CAS says is signed in with the saved session (claims verified by CAS)."""
+    token = credentials.resolve_sync(default_client_context())
+    session = session_file().read()
+    if session is None or session.userinfo_endpoint is None:
+        return {"claims_verified": False, "expires_at": token.expires_at.isoformat()}
+    with _http_client() as http:
+        claims = oauth.userinfo(http, session.userinfo_endpoint, token.access_token)
+    return {
+        "claims_verified": True,
+        "issuer": session.issuer,
+        "subject": claims.get("sub"),
+        "name": claims.get("name"),
+        "email": claims.get("email"),
+        "tenant_id": claims.get("tid"),
+        "tenant_name": claims.get("tenant_name"),
+        "client_id": session.client_id,
+        "expires_at": token.expires_at.isoformat(),
+    }
 
 
 def prompt_token() -> str:

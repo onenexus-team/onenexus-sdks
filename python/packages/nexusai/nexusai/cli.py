@@ -6,6 +6,7 @@ from .auth import (
     load_api_url,
     load_cas_url,
     load_credential_login,
+    load_session_credentials,
     load_token,
 )
 from .client import OneNexusClient
@@ -31,14 +32,23 @@ def main() -> None:
                 result = args.handler(args)
             else:
                 token = load_token(args.token)
-                credential_login = None if token else load_credential_login()
-                if not token and not credential_login:
-                    parser.error("run `nexusai login` or pass --token")
                 api_url = load_api_url(args.base_url)
                 cas_url = load_cas_url(args.cas_url)
+                session = None if token else load_session_credentials(cas_url)
+                credential_login = (
+                    None if token or session else load_credential_login()
+                )
+                if not token and not session and not credential_login:
+                    parser.error("run `nexusai login` or pass --token")
                 if token:
                     client = OneNexusClient(
                         token=token,
+                        base_url=api_url,
+                        cas_url=cas_url,
+                    )
+                elif session:
+                    client = OneNexusClient.from_credentials(
+                        session,
                         base_url=api_url,
                         cas_url=cas_url,
                     )
