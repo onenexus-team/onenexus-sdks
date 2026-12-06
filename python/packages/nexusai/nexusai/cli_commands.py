@@ -499,9 +499,73 @@ def add_inference_commands(
     command.add_argument("--end-timestamp")
     command.set_defaults(handler=handlers.handle_get_inference_instance_metrics)
 
+    command = commands.add_parser("GetInferenceRuntimeConfig")
+    add_required(command, "--inference-instance-id")
+    command.set_defaults(handler=handlers.handle_get_inference_runtime_config)
+
+    command = commands.add_parser("UpdateInferenceRuntimeConfig")
+    add_required(command, "--inference-instance-id")
+    command.add_argument("--server-image")
+    command.add_argument("--server-image-pull-secret")
+    command.add_argument("--kv-transport")
+    command.add_argument("--env-json", help="JSON object. {} clears the environment.")
+    command.add_argument("--additional-args-json", help="JSON array of engine arguments.")
+    command.add_argument("--prefill-json", help="JSON object with the prefill pool overrides.")
+    command.add_argument("--decode-json", help="JSON object with the decode pool overrides.")
+    command.add_argument("--sgl-router-additional-args-json", help="JSON array. [] restores defaults.")
+    command.add_argument("--sgl-router-env-json", help="JSON object. {} clears it.")
+    command.set_defaults(handler=handlers.handle_update_inference_runtime_config)
+
+    command = commands.add_parser("ResolveInferenceConfiguration")
+    command.add_argument("--model-id")
+    command.add_argument("--model-version-id")
+    command.add_argument("--flavor")
+    command.add_argument("--runtime")
+    command.add_argument("--recipe")
+    command.add_argument("--configuration-json")
+    command.set_defaults(handler=handlers.handle_resolve_inference_configuration)
+
+    command = commands.add_parser("GetInferenceOperation")
+    add_required(command, "--inference-instance-id", "--operation-id")
+    command.set_defaults(handler=handlers.handle_get_inference_operation)
+
+    command = commands.add_parser("ListInferenceRevisions")
+    add_required(command, "--inference-instance-id")
+    command.add_argument("--page", type=int)
+    command.add_argument("--limit", type=int)
+    command.set_defaults(handler=handlers.handle_list_inference_revisions)
+
+    command = commands.add_parser("GetInferenceRevision")
+    add_required(command, "--inference-instance-id", "--revision-id")
+    command.set_defaults(handler=handlers.handle_get_inference_revision)
+
+    command = commands.add_parser("CreateInferenceKey")
+    command.add_argument("--kind", choices=("inference", "platform"))
+    command.add_argument("--inference-instance-id", action="append", dest="inference_instance_ids")
+    command.add_argument("--ttl-seconds", type=int)
+    command.add_argument("--username")
+    command.set_defaults(handler=handlers.handle_create_inference_key)
+
+    command = commands.add_parser("ListInferenceKeys")
+    command.add_argument("--kind", choices=("inference", "platform"))
+    command.add_argument("--page", type=int)
+    command.add_argument("--limit", type=int)
+    command.set_defaults(handler=handlers.handle_list_inference_keys)
+
+    command = commands.add_parser("RevokeInferenceKey")
+    add_required(command, "--lookup-id")
+    command.set_defaults(handler=handlers.handle_revoke_inference_key)
+
+    command = commands.add_parser("InvokeInferencePublicEndpoint")
+    add_required(command, "--inference-instance-id", "--payload-json")
+    command.add_argument("--api-key", help="Inference key. Defaults to $NEXUSAI_INFERENCE_KEY.")
+    command.add_argument("--path", help="Endpoint path. Defaults to v1/chat/completions.")
+    command.set_defaults(handler=handlers.handle_invoke_inference_public_endpoint)
+
 
 def add_required(command: argparse.ArgumentParser, *flags: str) -> None:
-    command.add_argument(*flags, required=True)
+    for flag in flags:
+        command.add_argument(flag, required=True)
 
 
 def add_list_filters(command: argparse.ArgumentParser) -> None:

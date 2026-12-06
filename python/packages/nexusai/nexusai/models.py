@@ -527,6 +527,7 @@ class Flavor(APIModel):
     rdma: bool
     created_at: str
     updated_at: str
+    pd_pool: bool = False
 
 
 @dataclass(frozen=True)
@@ -548,3 +549,162 @@ class InferenceConfiguration(APIModel):
     updated_at: str
     model_family: Optional[str] = None
     serving_pattern: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class GPUSKU(APIModel):
+    id: str
+    sku: str
+    vendor: str
+
+
+@dataclass(frozen=True)
+class InferenceKeyScope(APIModel):
+    """One deployment a key is restricted to; a key covers the instance's whole pool."""
+
+    inference_instance_id: str
+    name: Optional[str] = None
+    served_model_name: Optional[str] = None
+    stale: bool = False
+
+
+@dataclass(frozen=True)
+class InferenceKey(APIModel):
+    """Metadata for one inference key. Never the token."""
+
+    lookup_id: str
+    kind: str = "inference"
+    can_revoke: bool = False
+    status: Optional[str] = None
+    username: Optional[str] = None
+    valid_until: Optional[str] = None
+    scoped_instances: Optional[list[InferenceKeyScope]] = None
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, Any]) -> InferenceKey:
+        data = dict(payload)
+        scopes = data.get("scoped_instances")
+        data["scoped_instances"] = (
+            [InferenceKeyScope.from_dict(item) for item in scopes if isinstance(item, Mapping)]
+            if isinstance(scopes, list)
+            else None
+        )
+        return super().from_dict(data)
+
+
+@dataclass(frozen=True)
+class MintedInferenceKey(APIModel):
+    """A newly created key. `token` is returned only once and is kept out of repr."""
+
+    lookup_id: str
+    token: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class InferenceKeyRevocation(APIModel):
+    lookup_id: str
+    status: str
+    message_code: str
+    status_message: str
+
+
+@dataclass(frozen=True)
+class InferenceRuntimePoolOverride(APIModel):
+    """One prefill/decode pool's runtime overrides."""
+
+    server_image: Optional[str] = None
+    server_image_pull_secret: Optional[str] = None
+    env: dict[str, Any] = field(default_factory=dict)
+    additional_args: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class InferenceRuntimePool(APIModel):
+    """One serving pool's live container identity."""
+
+    role: str
+    image: Optional[str] = None
+    command: list[str] = field(default_factory=list)
+    replicas: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class InferenceRuntimeConfig(APIModel):
+    """The image, environment and engine flags a deployment actually runs."""
+
+    inference_instance_id: str
+    server_image: Optional[str] = None
+    server_image_pull_secret: Optional[str] = None
+    env: dict[str, Any] = field(default_factory=dict)
+    command: list[str] = field(default_factory=list)
+    args: list[str] = field(default_factory=list)
+    additional_args: list[str] = field(default_factory=list)
+    roles: list[str] = field(default_factory=list)
+    pd_enabled: bool = False
+    kv_transport: Optional[str] = None
+    prefill: Optional[InferenceRuntimePoolOverride] = None
+    decode: Optional[InferenceRuntimePoolOverride] = None
+    live_pools: list[InferenceRuntimePool] = field(default_factory=list)
+    live_pools_source: Optional[str] = None
+    sgl_router_additional_args: list[str] = field(default_factory=list)
+    sgl_router_env: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, Any]) -> InferenceRuntimeConfig:
+        data = dict(payload)
+        for key in ("prefill", "decode"):
+            value = data.get(key)
+            data[key] = (
+                InferenceRuntimePoolOverride.from_dict(value)
+                if isinstance(value, Mapping)
+                else None
+            )
+        pools = data.get("live_pools")
+        data["live_pools"] = (
+            [InferenceRuntimePool.from_dict(item) for item in pools if isinstance(item, Mapping)]
+            if isinstance(pools, list)
+            else []
+        )
+        return super().from_dict(data)
+
+
+@dataclass(frozen=True)
+class InferenceOperation(APIModel):
+    """Progress of one accepted lifecycle operation."""
+
+    id: str
+    inference_instance_id: str
+    revision_id: str
+    operation_type: str
+    status: str
+    message_code: str
+    status_message: str
+    created_at: str
+    updated_at: str
+    phase: Optional[str] = None
+    source_operation_id: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class InferenceRevision(APIModel):
+    """One immutable desired-state revision of a serving instance."""
+
+    id: str
+    inference_instance_id: str
+    revision_number: int
+    effective_spec: dict[str, Any]
+    created_at: str
+
+
+@dataclass(frozen=True)
+class InferenceConfigurationPreview(APIModel):
+    configuration: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class InferenceInvocation(APIModel):
+    """One relayed call to the instance's OpenAI-compatible endpoint."""
+
+    inference_instance_id: str
+    upstream_status: int
+    response: dict[str, Any]

@@ -1,7 +1,7 @@
 from typing import Any, Optional
 
 from ._internal.http import APIClient
-from .models import Flavor, InferenceConfiguration, Page, TrainingConfiguration
+from .models import GPUSKU, Flavor, InferenceConfiguration, Page, TrainingConfiguration
 
 
 def _clean(body: dict[str, Any]) -> dict[str, Any]:
@@ -42,6 +42,18 @@ class PlatformCatalogClient:
                     "end_time": end_time,
                 }
             ),
+        )
+
+    def list_skus(
+        self,
+        page: Optional[int] = None,
+        limit: Optional[int] = None,
+    ) -> Page[GPUSKU]:
+        """GPU SKUs available for platform compute flavors."""
+        return self._api.post_page(
+            "/v1/PlatformCatalog/ListSKUs",
+            GPUSKU,
+            body=_clean({"page": page, "limit": limit}),
         )
 
     def get_flavor(self, flavor_id: str) -> Flavor:
