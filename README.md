@@ -258,9 +258,48 @@ shared in-flight refresh alive for other callers if one caller aborts. Python
 async credentials use normal `asyncio` task cancellation with the same
 caller-isolated single-flight semantics.
 
-There is no credential cache-invalidation hook. Resolving again can refresh a
-token that has become stale, but does not force replacement of a still-live token
-that the server has revoked.
+#### Renewal and rejected tokens
+
+Every built-in credential caches its access token with the same rules in every
+language. Two moments before expiry matter, each clamped to half the token's
+lifetime when the lifetime is known: the **renewal window** opens 5 minutes
+before expiry, and the **refresh leeway** (30 seconds by default, see
+`ClientContext`) is the last stretch in which a token is no longer used.
+
+| Time left on the cached token | What resolving does |
+| --- | --- |
+| More than 5 minutes | Returns it. |
+| 5 minutes down to the refresh leeway | Returns it at once. If the credential can refresh, no refresh is running, and no refresh failed in the last 10 seconds, it starts one that the caller does not wait for. A failed renewal reaches no caller: the token stays in use, and the next caller at least 10 seconds later tries again. |
+| The refresh leeway or less, no token, or a rejected token | Every caller waits for one shared refresh and gets its token or its error. |
+
+So an outage of the token source (CAS, or the SPIRE agent behind a workload
+identity) that starts and ends inside the renewal window fails no request, and
+no request waits for a routine renewal. A refresh leeway of 5 minutes or more
+leaves no renewal window. Python's `resolve_sync()` has nothing to run a renewal
+in the background, so the synchronous caller that starts one runs it and waits for
+it, and still gets the current token if it fails; other callers do not wait.
+
+A service can refuse a token before it expires: CAS removed the key that signed
+it, or the grant behind it was revoked. **Invalidating** the token tells the
+credential so (`invalidate(token)`; `Invalidate` in .NET and Go, where it is the
+optional `Invalidator` interface). If the token is still the cached one, was
+obtained at least 10 seconds ago, and the credential can get another, the
+credential stops using it and the next resolve waits for a new one. A refresh
+token is kept. Otherwise invalidating does nothing; it never throws, blocks or
+starts a refresh itself.
+
+- The 10-second age bounds token requests to one per 10 seconds per credential
+  when a new token does not cure the refusal (a revoked role binding, a
+  misconfigured service).
+- A credential that cannot refresh (a static token, a grant without a refresh
+  token) ignores it: dropping a token it cannot replace would turn one service's
+  `401` into `StaleCredentialsError` on every later call.
+
+SDK transports invalidate the token of every `401` response before their one
+re-resolve-and-retry, so the retry carries a new token. The Go `Transport` does
+not retry: it invalidates, and the next request gets a new token. Code that
+sends the token itself, for example over gRPC, invalidates it on its own `401`
+or `UNAUTHENTICATED`.
 
 TypeScript clients use the shared Kiota `FetchRequestAdapter` with custom
 platform middleware (`ProblemDetailsMiddleware` and `PlatformTransportMiddleware`).
@@ -268,8 +307,8 @@ Python clients (`ClientBase` and Kiota-backed clients like `CasClient`) share th
 same `onenexus_sdk_core.http.transport` pipeline (`send_authorized_request`).
 Both default to a `30s` logical request timeout, up to 2 retries with exponential
 backoff and full jitter capped at 5 seconds (`Retry-After` honored when within
-the backoff cap), `401` retry only when re-resolving credentials produces a new
-token, and replay-safe retry gating (`GET`/`HEAD`/`OPTIONS` or requests carrying
+the backoff cap), `401` retry only when re-resolving credentials after
+invalidating the refused token produces a new token, and replay-safe retry gating (`GET`/`HEAD`/`OPTIONS` or requests carrying
 `X-Nx1-Idempotency-Key`, plus pre-transmission connection failures in Python).
 `AssumeS3Role` resolves one token for both routing and authorization and does not
 retry `401` responses.

@@ -41,8 +41,9 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 #: HTTP statuses retried automatically by the platform transport on replayable
 #: requests (safe methods or requests carrying ``X-Nx1-Idempotency-Key``).
-#: ``401`` is handled separately: the transport re-resolves credentials once after
-#: observing the server ``Date`` header and retries only if the access token changed.
+#: ``401`` is handled separately: the transport invalidates the refused token, re-resolves
+#: credentials once after observing the server ``Date`` header, and retries only if the
+#: access token changed.
 RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 
 
@@ -171,6 +172,8 @@ async def send_authorized_request(
 
     Credential errors raised by :meth:`Credentials.resolve` (``StaleCredentialsError``
     / ``AuthenticationError``) propagate immediately without consuming retries.
+    Every ``401`` to a request that carried a token invalidates that token on
+    credentials exposing ``invalidate(token)``, even when the 401 is not retried.
     """
     _validate_timeout(timeout, "timeout")
     has_idempotency_key = _validate_request_idempotency_header(headers)
@@ -215,6 +218,11 @@ async def send_authorized_request(
             if response.is_success:
                 return response
 
+            # Tell the credential its token was refused, so the re-resolve below (or the
+            # next request) gets a new one. An empty token is the Kiota no-token sentinel.
+            if response.status_code == 401 and token.access_token:
+                _invalidate(credentials, token)
+
             if (
                 response.status_code == 401
                 and allow_401_retry
@@ -223,7 +231,14 @@ async def send_authorized_request(
                 and attempt < retry.limit
             ):
                 refreshed_401 = True
-                replacement = await credentials.resolve(context)
+                try:
+                    # After invalidating, this can mint a new token, which can fail. send()
+                    # without stream=True has already read and closed the response; closing
+                    # it here keeps that true if streaming is ever enabled.
+                    replacement = await credentials.resolve(context)
+                except BaseException:
+                    await response.aclose()
+                    raise
                 if replacement.access_token != token.access_token:
                     await response.aclose()
                     token = replacement
@@ -301,6 +316,17 @@ async def send_authorized(
         timeout=timeout,
         sleep=sleep,
     )
+
+
+def _invalidate(credentials: Credentials, token: AccessToken) -> None:
+    """Call ``credentials.invalidate(token)`` when the credential supports it.
+
+    ``invalidate`` is optional and not part of the runtime-checkable ``Credentials``
+    protocol, so custom credentials without it keep working.
+    """
+    invalidate = getattr(credentials, "invalidate", None)
+    if callable(invalidate):
+        invalidate(token)
 
 
 def _validate_request_idempotency_header(headers: Mapping[str, str] | None) -> bool:

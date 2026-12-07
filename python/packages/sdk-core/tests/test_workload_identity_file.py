@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -409,3 +409,21 @@ def test_pluggable_sync_provider_and_error_cases() -> None:
     with pytest.raises(TypeError, match="synchronous"):
         async_creds.resolve_sync(_context())
     assert called is False
+
+
+def test_invalidate_remints_on_next_resolve(tmp_path: Path) -> None:
+    mock = MockOidc()
+    mock.queue_token(access_token="wif-first", expires_in=3600)
+    mock.queue_token(access_token="wif-second", expires_in=3600)
+    token_file = tmp_path / "token"
+    token_file.write_text("file-token")
+    now = [datetime(2026, 6, 1, 12, 0, tzinfo=UTC)]
+    context = ClientContext(clock=SystemClock(now=lambda: now[0]))
+    creds = _creds(mock, token_file)
+
+    first = creds.resolve_sync(context)
+    now[0] += timedelta(seconds=10)
+    creds.invalidate(first)
+
+    assert creds.resolve_sync(context).access_token == "wif-second"
+    assert len(mock.token_requests) == 2

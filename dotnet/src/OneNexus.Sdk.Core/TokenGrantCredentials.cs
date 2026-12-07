@@ -32,6 +32,9 @@ public sealed class TokenGrantCredentials : CachedCredentials
     /// <summary>The latest grant, including any rotated refresh token.</summary>
     public TokenGrant Snapshot => CurrentGrant ?? throw new InvalidOperationException("Missing initial grant.");
 
+    // Mirrors the check in RefreshAsync.
+    private protected override bool CanRefresh => _oidc is not null && !string.IsNullOrWhiteSpace(CurrentGrant?.RefreshToken);
+
     private protected override Task<TokenGrant> RefreshAsync(ClientContext context)
     {
         TokenGrant grant = Snapshot;

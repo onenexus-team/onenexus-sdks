@@ -4,7 +4,7 @@ Credential primitives, an async HTTP transport, and a Kiota adapter for OneNexus
 Python SDKs. The Python counterpart of `@onenexus-team/sdk-core`.
 
 The language-agnostic credential design is documented in
-[`../../../README.md`](../../../README.md).
+the [repository README](https://github.com/onenexus-team/onenexus-sdks/blob/main/README.md).
 
 ## Design
 
@@ -24,9 +24,30 @@ The language-agnostic credential design is documented in
 | `PrivateKeyJwtCredentials`             | 3.1b     | Signs `private_key_jwt` client assertions for the client-credentials grant. |
 | `WorkloadIdentityFileCredentials`           | 3.2/3.4  | Exchanges a runtime-mounted token file under the custom workload-identity grant. |
 
-All three cache the access token, single-flight concurrent refreshes on their
-async path (`asyncio.Lock`) and guard sync refreshes separately, and raise
-`StaleCredentialsError` / `AuthenticationError` per the credential contract.
+All three cache the access token, share one refresh among concurrent async and
+sync callers, and raise `StaleCredentialsError` / `AuthenticationError` per the
+credential contract.
+
+### Renewal and rejected tokens
+
+The built-in credentials follow the shared rules in
+[Renewal and rejected tokens](https://github.com/onenexus-team/onenexus-sdks/blob/main/README.md#renewal-and-rejected-tokens).
+From 5 minutes before expiry (at most half the token's lifetime) until the refresh
+leeway, `resolve()` returns the current token at once and starts one renewal in the
+background, if the credential can refresh, no refresh is running, and none failed in
+the last 10 seconds. `resolve_sync()` has nothing to run a renewal in, so the
+synchronous caller that finds the token due runs it and waits for it, and still gets
+the current token if it fails; every other caller gets the current token at once.
+
+When a service refuses a token, `invalidate(token)` on `TokenGrantCredentials`,
+`PrivateKeyJwtCredentials`, and the workload-identity credentials makes the next
+resolve wait for a new one. It acts only if the token is still the cached one, is at
+least 10 seconds old, and the credential can refresh; the refresh token is kept.
+Otherwise it does nothing, and it never raises, blocks, or starts a refresh. The
+transport behind `ClientBase` and the Kiota adapter calls it on every `401`, even
+one it does not retry. Code that sends the token itself should call it on its own
+`401`. `invalidate` is optional and not part of the `Credentials` protocol, so
+custom credentials without it keep working.
 
 ## Building a service client
 

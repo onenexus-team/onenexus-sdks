@@ -140,6 +140,14 @@ class WorkloadIdentityCredentials:
             context.clock, context.refresh_leeway, lambda: self._mint_sync(context)
         )
 
+    def invalidate(self, token: AccessToken) -> None:
+        """Report that a service refused ``token``, so the next resolve mints a new one.
+
+        Takes effect only if ``token`` is the cached access token and was obtained at
+        least 10 seconds ago; otherwise does nothing. Never raises, blocks, or mints.
+        """
+        self._cache.invalidate(token)
+
     async def _get_subject_token_async(self, request: SubjectTokenRequest) -> str:
         provider = self._subject_token_provider
         if _is_async_callable(provider):

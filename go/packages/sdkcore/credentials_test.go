@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/onenexus-team/onenexus-sdks/go/packages/sdkcore"
@@ -1281,5 +1282,325 @@ func TestWorkloadIdentityFileCredentialsReReadsRotatedFile(t *testing.T) {
 	var authErr *sdkcore.AuthenticationError
 	if errors.As(err, &authErr) {
 		t.Fatalf("empty file must not be *AuthenticationError: %v", err)
+	}
+}
+
+// hourToken returns a one-hour access token issued at the clock's current time.
+func hourToken(clock *manualClock, value string) sdkcore.AccessToken {
+	return sdkcore.AccessToken{
+		Value:     value,
+		TokenType: "Bearer",
+		ExpiresAt: clock.Now().Add(time.Hour),
+		Lifetime:  time.Hour,
+	}
+}
+
+// The tests below run in a synctest bubble so synctest.Wait can wait for the
+// background renewal goroutine deterministically instead of sleeping.
+
+func TestTokenCacheRenewsInBackgroundInsideRenewalWindow(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		clock := newManualClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+		gate := make(chan struct{})
+		var mintCalls atomic.Int32
+		cache := sdkcore.NewTokenCache(func(context.Context, *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
+			n := mintCalls.Add(1)
+			<-gate
+			return sdkcore.TokenGrant{AccessToken: hourToken(clock, fmt.Sprintf("renewed-%d", n))}, nil
+		}, clock, sdkcore.DefaultRefreshLeeway)
+		current := hourToken(clock, "current")
+		cache.Seed(sdkcore.TokenGrant{AccessToken: current})
+
+		// More than 5 minutes left: a plain cache hit.
+		clock.Advance(54 * time.Minute)
+		if tok, err := cache.Token(context.Background()); err != nil || tok.Value != "current" {
+			t.Fatalf("Token at 6m left = (%q, %v), want current", tok.Value, err)
+		}
+		synctest.Wait()
+		if got := mintCalls.Load(); got != 0 {
+			t.Fatalf("mintCalls at 6m left = %d, want 0", got)
+		}
+
+		// 4 minutes left: concurrent callers get the current token at once
+		// while exactly one renewal runs.
+		clock.Advance(2 * time.Minute)
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				if tok, err := cache.Token(context.Background()); err != nil || tok.Value != "current" {
+					t.Errorf("Token during renewal = (%q, %v), want current", tok.Value, err)
+				}
+			})
+		}
+		wg.Wait()
+		synctest.Wait()
+		if got := mintCalls.Load(); got != 1 {
+			t.Fatalf("mintCalls during renewal = %d, want 1", got)
+		}
+
+		// Once the renewal finishes, callers get the new token without another mint.
+		gate <- struct{}{}
+		synctest.Wait()
+		if tok, err := cache.Token(context.Background()); err != nil || tok.Value != "renewed-1" {
+			t.Fatalf("Token after renewal = (%q, %v), want renewed-1", tok.Value, err)
+		}
+		if got := mintCalls.Load(); got != 1 {
+			t.Fatalf("mintCalls after renewal = %d, want 1", got)
+		}
+
+		// Invalidating the token while its renewal runs makes callers wait
+		// for that renewal instead of starting another.
+		renewed, _ := cache.Token(context.Background())
+		clock.Advance(56 * time.Minute)
+		if tok, _ := cache.Token(context.Background()); tok.Value != "renewed-1" {
+			t.Fatalf("Token in second window = %q, want renewed-1", tok.Value)
+		}
+		cache.Invalidate(renewed)
+		waited := make(chan string, 1)
+		go func() {
+			tok, _ := cache.Token(context.Background())
+			waited <- tok.Value
+		}()
+		synctest.Wait()
+		select {
+		case got := <-waited:
+			t.Fatalf("Token after Invalidate returned %q without waiting for the renewal", got)
+		default:
+		}
+		gate <- struct{}{}
+		if got := <-waited; got != "renewed-2" || mintCalls.Load() != 2 {
+			t.Fatalf("waiter got %q with mintCalls=%d, want renewed-2 with 2", got, mintCalls.Load())
+		}
+	})
+}
+
+func TestTokenCacheFailedRenewalKeepsTokenAndRetriesAfterCooldown(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		clock := newManualClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+		boom := errors.New("cas unavailable")
+		var mintCalls atomic.Int32
+		cache := sdkcore.NewTokenCache(func(context.Context, *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
+			mintCalls.Add(1)
+			return sdkcore.TokenGrant{}, boom
+		}, clock, sdkcore.DefaultRefreshLeeway)
+		cache.Seed(sdkcore.TokenGrant{AccessToken: hourToken(clock, "current")})
+
+		expectCurrent := func(step string, wantMints int32) {
+			t.Helper()
+			tok, err := cache.Token(context.Background())
+			synctest.Wait()
+			if err != nil || tok.Value != "current" || mintCalls.Load() != wantMints {
+				t.Fatalf("%s: Token = (%q, %v) with mintCalls=%d, want current, nil, %d", step, tok.Value, err, mintCalls.Load(), wantMints)
+			}
+		}
+
+		clock.Advance(56 * time.Minute) // 4m left
+		expectCurrent("failed renewal reaches no caller", 1)
+		clock.Advance(9 * time.Second)
+		expectCurrent("9s after the failure", 1)
+		clock.Advance(time.Second)
+		expectCurrent("10s after the failure", 2)
+
+		// Seeding a grant clears the hold-off: the next caller renews at once.
+		grant, _ := cache.Grant()
+		cache.Seed(grant)
+		expectCurrent("right after Seed", 3)
+
+		// The refresh leeway is unchanged: at 30s left callers wait for a
+		// refresh and get its error, even 5s after a failed renewal.
+		clock.Advance(3*time.Minute + 15*time.Second) // 35s left
+		expectCurrent("renewal at 35s left", 4)
+		clock.Advance(5 * time.Second) // 30s left
+		if _, err := cache.Token(context.Background()); !errors.Is(err, boom) {
+			t.Fatalf("Token at 30s left err = %v, want %v", err, boom)
+		}
+		if got := mintCalls.Load(); got != 5 {
+			t.Fatalf("mintCalls at 30s left = %d, want 5", got)
+		}
+	})
+}
+
+func TestTokenCacheRenewalWindowBoundaries(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		clock := newManualClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+		boom := errors.New("mint unavailable")
+		var mintCalls atomic.Int32
+		mint := func(context.Context, *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
+			mintCalls.Add(1)
+			return sdkcore.TokenGrant{}, boom
+		}
+		expect := func(step string, cache sdkcore.Credentials, wantValue string, wantErr error, wantMints int32) {
+			t.Helper()
+			tok, err := cache.Token(context.Background())
+			synctest.Wait()
+			if tok.Value != wantValue || !errors.Is(err, wantErr) || mintCalls.Load() != wantMints {
+				t.Fatalf("%s: Token = (%q, %v) with mintCalls=%d, want (%q, %v) with %d", step, tok.Value, err, mintCalls.Load(), wantValue, wantErr, wantMints)
+			}
+		}
+
+		// A 60s lifetime clamps the window to 30s, the same as the leeway:
+		// no early refresh before the leeway.
+		short := sdkcore.NewTokenCache(mint, clock, sdkcore.DefaultRefreshLeeway)
+		short.Seed(sdkcore.TokenGrant{AccessToken: sdkcore.AccessToken{
+			Value:     "short",
+			ExpiresAt: clock.Now().Add(time.Minute),
+			Lifetime:  time.Minute,
+		}})
+		clock.Advance(29 * time.Second)
+		expect("short token at 31s left", short, "short", nil, 0)
+		clock.Advance(time.Second)
+		expect("short token at 30s left", short, "", boom, 1)
+
+		// A leeway of 5 minutes leaves no renewal window: callers keep the
+		// token until the leeway, then wait for the refresh.
+		long := sdkcore.NewTokenCache(mint, clock, 5*time.Minute)
+		long.Seed(sdkcore.TokenGrant{AccessToken: hourToken(clock, "long")})
+		clock.Advance(55*time.Minute - time.Second)
+		expect("5m leeway at 5m01s left", long, "long", nil, 1)
+		clock.Advance(time.Second)
+		expect("5m leeway at 5m left", long, "", boom, 2)
+
+		// A static token cannot be refreshed: in the window it is returned
+		// and no refresh is attempted.
+		static, err := sdkcore.NewStaticTokenCredentials(hourToken(clock, "static"), clock, sdkcore.DefaultRefreshLeeway)
+		if err != nil {
+			t.Fatalf("NewStaticTokenCredentials failed: %v", err)
+		}
+		clock.Advance(56 * time.Minute)
+		expect("static token at 4m left", static, "static", nil, 2)
+	})
+}
+
+func TestTokenCacheInvalidate(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		clock := newManualClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+		var mintCalls atomic.Int32
+		cache := sdkcore.NewTokenCache(func(context.Context, *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
+			n := mintCalls.Add(1)
+			return sdkcore.TokenGrant{AccessToken: hourToken(clock, fmt.Sprintf("minted-%d", n))}, nil
+		}, clock, sdkcore.DefaultRefreshLeeway)
+		seeded := hourToken(clock, "seeded")
+		cache.Seed(sdkcore.TokenGrant{AccessToken: seeded})
+
+		expect := func(step, wantValue string, wantMints int32) sdkcore.AccessToken {
+			t.Helper()
+			tok, err := cache.Token(context.Background())
+			if err != nil || tok.Value != wantValue || mintCalls.Load() != wantMints {
+				t.Fatalf("%s: Token = (%q, %v) with mintCalls=%d, want %q with %d", step, tok.Value, err, mintCalls.Load(), wantValue, wantMints)
+			}
+			return tok
+		}
+
+		cache.Invalidate(sdkcore.AccessToken{Value: "someone-elses-token"})
+		expect("a different token is ignored", "seeded", 0)
+
+		// A seeded token counts as old. Invalidate itself starts nothing.
+		cache.Invalidate(seeded)
+		synctest.Wait()
+		if got := mintCalls.Load(); got != 0 {
+			t.Fatalf("Invalidate started a refresh: mintCalls = %d", got)
+		}
+		minted := expect("seeded token invalidated", "minted-1", 1)
+
+		clock.Advance(9 * time.Second)
+		cache.Invalidate(minted)
+		expect("token stored 9s ago is kept", "minted-1", 1)
+
+		clock.Advance(time.Second)
+		cache.Invalidate(minted)
+		minted = expect("token stored 10s ago is dropped", "minted-2", 2)
+
+		// A server clock correction of a second (Date header rounding) still
+		// leaves the token young, but a clock set back by more than 10s cannot
+		// pin a refused token in place until it catches up.
+		local := clock.Now()
+		clock.ObserveServerTime(local.Add(-time.Second))
+		cache.Invalidate(minted)
+		expect("clock set back 1s: token is still young", "minted-2", 2)
+		clock.ObserveServerTime(local.Add(-time.Hour))
+		cache.Invalidate(minted)
+		expect("clock set back 1h: token counts as old", "minted-3", 3)
+	})
+}
+
+func TestTokenGrantCredentialsInvalidateKeepsRefreshToken(t *testing.T) {
+	t.Parallel()
+
+	clock := newManualClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+	var refreshCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header()["Date"] = nil
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("ParseForm failed: %v", err)
+		}
+		if r.Form.Get("grant_type") != "refresh_token" || r.Form.Get("refresh_token") != "rt-1" {
+			t.Errorf("unexpected refresh form: %v", r.Form)
+		}
+		refreshCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "at-2",
+			"refresh_token": "rt-2",
+			"token_type":    "Bearer",
+			"expires_in":    3600,
+		})
+	}))
+	defer server.Close()
+
+	sdk, err := sdkcore.New(sdkcore.Options{Clock: clock})
+	if err != nil {
+		t.Fatalf("sdkcore.New failed: %v", err)
+	}
+	oidc := sdkcore.OIDCOptions{Issuer: server.URL, TokenEndpoint: server.URL + "/oauth/token"}
+
+	var onRefreshCount atomic.Int32
+	creds, err := sdk.NewTokenGrantCredentials(sdkcore.TokenGrantConfig{
+		OIDCOptions: oidc,
+		Grant: sdkcore.TokenGrant{
+			AccessToken:  hourToken(clock, "at-1"),
+			RefreshToken: "rt-1",
+			IDToken:      "id-1",
+		},
+		OnRefresh: func(sdkcore.TokenGrant) { onRefreshCount.Add(1) },
+	})
+	if err != nil {
+		t.Fatalf("NewTokenGrantCredentials failed: %v", err)
+	}
+
+	creds.Invalidate(hourToken(clock, "at-1"))
+	if snap, ok := creds.Snapshot(); !ok || snap.AccessToken.Value != "at-1" || snap.RefreshToken != "rt-1" || snap.IDToken != "id-1" {
+		t.Fatalf("Snapshot after Invalidate = %+v, want the grant unchanged", snap)
+	}
+	if refreshCalls.Load() != 0 {
+		t.Fatalf("Invalidate refreshed: refreshCalls = %d", refreshCalls.Load())
+	}
+	tok, err := creds.Token(context.Background())
+	if err != nil || tok.Value != "at-2" || refreshCalls.Load() != 1 || onRefreshCount.Load() != 1 {
+		t.Fatalf("Token after Invalidate = (%q, %v), refreshCalls=%d onRefresh=%d, want at-2, 1, 1", tok.Value, err, refreshCalls.Load(), onRefreshCount.Load())
+	}
+
+	// Credentials that cannot replace their token ignore Invalidate: a static
+	// token, and a grant without a refresh token.
+	static, err := sdkcore.NewStaticTokenCredentials(hourToken(clock, "static"), clock, sdkcore.DefaultRefreshLeeway)
+	if err != nil {
+		t.Fatalf("NewStaticTokenCredentials failed: %v", err)
+	}
+	noRefresh, err := sdk.NewTokenGrantCredentials(sdkcore.TokenGrantConfig{
+		OIDCOptions: oidc,
+		Grant:       sdkcore.TokenGrant{AccessToken: hourToken(clock, "no-refresh")},
+	})
+	if err != nil {
+		t.Fatalf("NewTokenGrantCredentials without refresh token failed: %v", err)
+	}
+	for _, creds := range []*sdkcore.TokenGrantCredentials{static, noRefresh} {
+		held, _ := creds.Snapshot()
+		creds.Invalidate(held.AccessToken)
+		if tok, err := creds.Token(context.Background()); err != nil || tok.Value != held.AccessToken.Value {
+			t.Fatalf("Token after Invalidate on %q = (%q, %v), want it unchanged", held.AccessToken.Value, tok.Value, err)
+		}
 	}
 }

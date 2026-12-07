@@ -5,6 +5,7 @@ import gc
 import threading
 import time
 import urllib.parse
+import warnings
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
@@ -31,6 +32,7 @@ from onenexus_sdk_core import (
     parse_platform_error,
     validate_idempotency_key,
 )
+from onenexus_sdk_core.credentials import _oidc
 from onenexus_sdk_core.http.transport import _retry_delay, parse_retry_after, send_authorized
 
 _STALE = AccessToken("stale", datetime(2020, 1, 1, tzinfo=UTC))
@@ -943,3 +945,218 @@ def test_refresh_lock_timeout_exits_asyncio_run_without_blocking_executor() -> N
         ).access_token
         == "after-lock"
     )
+
+
+# Renewal window: a 1-hour token is renewed early once 5 minutes or less are left.
+
+_T0 = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+_LEEWAY = timedelta(seconds=30)
+_HOUR = timedelta(hours=1)
+
+
+def _fake_clock() -> tuple[SystemClock, list[datetime]]:
+    now = [_T0]
+    return SystemClock(now=lambda: now[0]), now
+
+
+def _hour_token_with(left: timedelta) -> tuple[_oidc.TokenCache, AccessToken]:
+    current = AccessToken("at-current", _T0 + left)
+    return _oidc.TokenCache(initial=current, initial_lifetime=_HOUR), current
+
+
+class _BlockingRefresh:
+    """Async refresher that blocks until released, then returns a new 1-hour token."""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.calls = 0
+
+    async def __call__(self) -> tuple[AccessToken, timedelta]:
+        self.calls += 1
+        self.started.set()
+        await self.release.wait()
+        return AccessToken("at-renewed", _T0 + _HOUR), _HOUR
+
+
+def _no_sync_refresh() -> tuple[AccessToken, timedelta]:
+    raise AssertionError("no refresh expected")
+
+
+async def _renewal_settled(cache: _oidc.TokenCache) -> None:
+    """Let a background renewal finish and its callbacks run; no real-time wait."""
+    for _ in range(200):
+        if not cache._in_flight and not cache._refresh_tasks and not cache._refresh_busy:
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("the renewal did not settle")
+
+
+async def test_async_renewal_runs_in_the_background_while_callers_use_current_token() -> None:
+    clock, _ = _fake_clock()
+    cache, current = _hour_token_with(timedelta(minutes=4))
+    refresh = _BlockingRefresh()
+
+    # The caller that starts the renewal does not wait for it either.
+    started = cache.get_or_refresh(clock, _LEEWAY, refresh)
+    assert await asyncio.wait_for(started, timeout=5) is current
+    await asyncio.wait_for(refresh.started.wait(), timeout=5)
+
+    # Same loop, another loop, and a sync caller in the window do not wait for the renewal.
+    assert await cache.get_or_refresh(clock, _LEEWAY, refresh) is current
+    other_loop = await asyncio.to_thread(
+        lambda: asyncio.run(cache.get_or_refresh(clock, _LEEWAY, refresh))
+    )
+    assert other_loop is current
+    sync = await asyncio.to_thread(cache.get_or_refresh_sync, clock, _LEEWAY, _no_sync_refresh)
+    assert sync is current
+
+    refresh.release.set()
+    await _renewal_settled(cache)
+    assert (await cache.get_or_refresh(clock, _LEEWAY, refresh)).access_token == "at-renewed"
+    assert refresh.calls == 1
+
+
+async def test_failed_renewal_keeps_current_token_and_retries_after_ten_seconds() -> None:
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, object]] = []
+    previous_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, ctx: unhandled.append(ctx))
+    clock, now = _fake_clock()
+    cache, current = _hour_token_with(timedelta(minutes=4))
+    calls = 0
+
+    async def refresh() -> tuple[AccessToken, timedelta]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ConnectError("token source down")
+        return AccessToken("at-renewed", now[0] + _HOUR), _HOUR
+
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            assert await cache.get_or_refresh(clock, _LEEWAY, refresh) is current
+            await _renewal_settled(cache)
+            now[0] += timedelta(seconds=9)
+            assert await cache.get_or_refresh(clock, _LEEWAY, refresh) is current
+            await _renewal_settled(cache)
+            assert calls == 1
+            now[0] += timedelta(seconds=1)
+            assert await cache.get_or_refresh(clock, _LEEWAY, refresh) is current
+            await _renewal_settled(cache)
+            assert calls == 2
+            assert (await cache.get_or_refresh(clock, _LEEWAY, refresh)).access_token == (
+                "at-renewed"
+            )
+            gc.collect()
+            await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(previous_handler)
+    assert unhandled == []
+    assert caught == []
+
+
+def test_failed_sync_renewal_keeps_current_token_and_retries_after_ten_seconds() -> None:
+    clock, now = _fake_clock()
+    cache, current = _hour_token_with(timedelta(minutes=4))
+    calls = 0
+
+    def refresh() -> tuple[AccessToken, timedelta]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ConnectError("token source down")
+        return AccessToken("at-renewed", now[0] + _HOUR), _HOUR
+
+    assert cache.get_or_refresh_sync(clock, _LEEWAY, refresh) is current
+    now[0] += timedelta(seconds=9)
+    assert cache.get_or_refresh_sync(clock, _LEEWAY, refresh) is current
+    assert calls == 1
+    now[0] += timedelta(seconds=1)
+    assert cache.get_or_refresh_sync(clock, _LEEWAY, refresh).access_token == "at-renewed"
+    assert calls == 2
+
+
+async def test_inside_leeway_callers_wait_and_get_the_refresh_error() -> None:
+    clock, _ = _fake_clock()
+    cache, _current = _hour_token_with(_LEEWAY)
+    calls = 0
+
+    def fail() -> tuple[AccessToken, timedelta]:
+        nonlocal calls
+        calls += 1
+        raise AuthenticationError("rejected")
+
+    async def fail_async() -> tuple[AccessToken, timedelta]:
+        return fail()
+
+    with pytest.raises(AuthenticationError):
+        await cache.get_or_refresh(clock, _LEEWAY, fail_async)
+    # A recent failure does not stop callers that have no usable token from refreshing.
+    with pytest.raises(AuthenticationError):
+        cache.get_or_refresh_sync(clock, _LEEWAY, fail)
+    assert calls == 2
+
+
+@pytest.mark.parametrize(
+    ("lifetime", "left", "leeway"),
+    [
+        # 60 s token: both windows clamp to 30 s, so nothing happens before the leeway.
+        (timedelta(seconds=60), timedelta(seconds=31), _LEEWAY),
+        # A leeway of 5 minutes or more leaves no renewal window.
+        (_HOUR, timedelta(minutes=5, seconds=1), timedelta(minutes=5)),
+        (_HOUR, timedelta(minutes=10, seconds=1), timedelta(minutes=10)),
+    ],
+)
+async def test_no_early_renewal_when_leeway_covers_the_window(
+    lifetime: timedelta, left: timedelta, leeway: timedelta
+) -> None:
+    clock, _ = _fake_clock()
+    current = AccessToken("at-current", _T0 + left)
+    cache = _oidc.TokenCache(initial=current, initial_lifetime=lifetime)
+
+    async def no_refresh() -> tuple[AccessToken, timedelta]:
+        raise AssertionError("no refresh expected")
+
+    assert await cache.get_or_refresh(clock, leeway, no_refresh) is current
+    assert cache.get_or_refresh_sync(clock, leeway, _no_sync_refresh) is current
+
+
+async def test_stalled_async_renewal_never_delays_or_fails_a_caller() -> None:
+    clock, _ = _fake_clock()
+    cache, current = _hour_token_with(timedelta(minutes=4))
+    refresh = _BlockingRefresh()
+
+    # A caller with a short deadline gets the current token while the token source hangs.
+    async with asyncio.timeout(1):
+        assert await cache.get_or_refresh(clock, _LEEWAY, refresh) is current
+    await asyncio.wait_for(refresh.started.wait(), timeout=5)
+    # Nobody awaits the renewal, so the cache keeps it alive.
+    assert len(cache._refresh_tasks) == 1
+
+    refresh.release.set()
+    await _renewal_settled(cache)
+    assert (await cache.get_or_refresh(clock, _LEEWAY, refresh)).access_token == "at-renewed"
+    assert refresh.calls == 1
+
+
+def test_renewal_still_running_when_its_loop_ends_leaves_the_cache_consistent() -> None:
+    clock, _ = _fake_clock()
+    cache, current = _hour_token_with(timedelta(minutes=4))
+
+    async def start_renewal() -> AccessToken:
+        refresh = _BlockingRefresh()  # never released
+        token = await asyncio.wait_for(cache.get_or_refresh(clock, _LEEWAY, refresh), timeout=5)
+        await asyncio.wait_for(refresh.started.wait(), timeout=5)
+        return token
+
+    # asyncio.run cancels the pending renewal on exit; a cancellation is not a failure.
+    assert asyncio.run(start_renewal()) is current
+    assert not cache._in_flight and not cache._refresh_busy and not cache._refresh_tasks
+
+    def renew_sync() -> tuple[AccessToken, timedelta]:
+        return AccessToken("at-sync", _T0 + _HOUR), _HOUR
+
+    assert cache.get_or_refresh_sync(clock, _LEEWAY, renew_sync).access_token == "at-sync"
+

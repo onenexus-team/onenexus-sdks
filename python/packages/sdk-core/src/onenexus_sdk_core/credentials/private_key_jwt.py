@@ -66,6 +66,14 @@ class PrivateKeyJwtCredentials:
             context.clock, context.refresh_leeway, lambda: self._mint_sync(context)
         )
 
+    def invalidate(self, token: AccessToken) -> None:
+        """Report that a service refused ``token``, so the next resolve mints a new one.
+
+        Takes effect only if ``token`` is the cached access token and was obtained at
+        least 10 seconds ago; otherwise does nothing. Never raises, blocks, or mints.
+        """
+        self._cache.invalidate(token)
+
     async def _mint(self, context: ClientContext) -> tuple[AccessToken, timedelta]:
         async with _oidc.async_oidc_http(self._sdk, self._transport) as http:
             metadata = await self._discovery.resolve(http, context.clock)

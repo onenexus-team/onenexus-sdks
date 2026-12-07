@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
+import type { RequestOption } from '@microsoft/kiota-abstractions';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -9,9 +10,14 @@ import {
     type Credentials,
     SystemClock,
 } from '../../src/credentials/credentials.js';
+import { TokenCache } from '../../src/credentials/internal/oidc-bridge.js';
 import { HttpResponseError, parseHttpError } from '../../src/http/errors.js';
 import { PlatformJsonSerializationWriter } from '../../src/http/json-serialization.js';
-import { IDEMPOTENCY_KEY_HEADER } from '../../src/http/options.js';
+import {
+    IDEMPOTENCY_KEY_HEADER,
+    TOKEN_ROUTE_OPTION_KEY,
+    TokenRouteOption,
+} from '../../src/http/options.js';
 import { ProblemDetailsMiddleware } from '../../src/http/problem-middleware.js';
 import {
     PlatformTransportMiddleware,
@@ -129,6 +135,94 @@ describe('PlatformTransportMiddleware resilience', () => {
         expect(resAlways401.status).toBe(401);
         expect(always401Headers).toEqual(['Bearer tok-1', 'Bearer tok-2']);
         expect(resolveFresh).toHaveBeenCalledTimes(2);
+    });
+
+    it('invalidates the refused token on 401 so the one retry carries a new token', async () => {
+        const cache = new TokenCache(makeToken('old-token'));
+        let minted = 0;
+        const credentials: Credentials = {
+            resolve: (context, signal) =>
+                cache.resolve(context, context.refreshLeewayMs, signal, () => {
+                    minted += 1;
+                    return Promise.resolve({ token: makeToken(`new-token-${minted.toString()}`) });
+                }),
+            invalidate: (token) => {
+                cache.invalidate(token);
+            },
+        };
+        const authHeaders: string[] = [];
+        let rejectNewToken = false;
+        const mw = makeMiddleware(
+            (_url, init) => {
+                const auth = new Headers(init.headers).get('authorization') ?? '';
+                authHeaders.push(auth);
+                const refused = auth === 'Bearer old-token' || rejectNewToken;
+                return Promise.resolve(new Response(null, { status: refused ? 401 : 200 }));
+            },
+            { credentials },
+        );
+
+        const res = await mw.execute('https://api.acme.test/op', { method: 'GET' });
+        expect(res.status).toBe(200);
+        expect(authHeaders).toEqual(['Bearer old-token', 'Bearer new-token-1']);
+        expect(minted).toBe(1);
+
+        // The new token is younger than 10 s: invalidating it is a no-op, so the 401 is returned.
+        rejectNewToken = true;
+        const refused = await mw.execute('https://api.acme.test/op', { method: 'GET' });
+        expect(refused.status).toBe(401);
+        expect(authHeaders.slice(2)).toEqual(['Bearer new-token-1']);
+        expect(minted).toBe(1);
+    });
+
+    it('invalidates on every 401, including exhausted retries, non-retryable statuses and routed calls', async () => {
+        const scenarios: Array<{
+            readonly options: Partial<PlatformTransportMiddlewareOptions>;
+            readonly requestOptions?: Record<string, RequestOption>;
+        }> = [
+            { options: { maxRetries: 0 } },
+            { options: { nonRetryableStatusCodes: [401] } },
+            {
+                options: {},
+                requestOptions: {
+                    [TOKEN_ROUTE_OPTION_KEY]: new TokenRouteOption(() => 'https://eu.acme.test'),
+                },
+            },
+        ];
+        for (const { options, requestOptions } of scenarios) {
+            const invalidate = vi.fn();
+            let sends = 0;
+            const mw = makeMiddleware(
+                () => {
+                    sends += 1;
+                    return Promise.resolve(new Response(null, { status: 401 }));
+                },
+                {
+                    credentials: { resolve: () => Promise.resolve(makeToken('at')), invalidate },
+                    ...options,
+                },
+            );
+
+            const res = await mw.execute(
+                'https://api.acme.test/op',
+                { method: 'GET' },
+                requestOptions,
+            );
+            expect(res.status).toBe(401);
+            expect(sends).toBe(1);
+            expect(invalidate).toHaveBeenCalledExactlyOnceWith(makeToken('at'));
+        }
+
+        const notInvalidated = vi.fn();
+        const mw403 = makeMiddleware(() => Promise.resolve(new Response(null, { status: 403 })), {
+            credentials: {
+                resolve: () => Promise.resolve(makeToken('at')),
+                invalidate: notInvalidated,
+            },
+        });
+        const res403 = await mw403.execute('https://api.acme.test/op', { method: 'GET' });
+        expect(res403.status).toBe(403);
+        expect(notInvalidated).not.toHaveBeenCalled();
     });
 
     it('does not retry network errors or retryable statuses on unkeyed POST, but retries GET and keyed POST', async () => {

@@ -59,7 +59,8 @@ export interface PlatformTransportMiddlewareOptions {
  * - Resolves {@link Credentials} per attempt; {@link AuthenticationError} and
  *   {@link StaleCredentialsError} fail fast.
  * - Records the server `Date` header of every response into the shared clock.
- * - On `401`, retries at most once per call only if re-resolving credentials
+ * - On `401`, invalidates the refused token ({@link Credentials.invalidate}),
+ *   then retries at most once per call only if re-resolving credentials
  *   produces a new token (never on routed requests).
  * - Retries `408`, `429`, `500`, `502`, `503`, `504` and network errors on
  *   replayable calls (safe methods or requests carrying `X-Nx1-Idempotency-Key`)
@@ -172,6 +173,7 @@ export class PlatformTransportMiddleware implements Middleware {
             }
 
             observeServerDate(this.context.clock, response);
+            if (response.status === 401) this.credentials.invalidate?.(token);
             if (
                 response.ok ||
                 attempt >= this.maxRetries ||

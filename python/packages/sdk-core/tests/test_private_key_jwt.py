@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
 
 from helpers import MockOidc, advance_clock, rsa_private_key_pem
 from onenexus_sdk_core import (
+    AccessToken,
     AuthenticationError,
     ClientContext,
     Credentials,
@@ -148,3 +149,23 @@ def test_resolve_sync_rejection_maps_to_authentication_error() -> None:
     mock.queue_error(401, "invalid_client", "client assertion signature failed")
     with pytest.raises(AuthenticationError, match="client assertion signature failed"):
         _creds(mock).resolve_sync(_context())
+
+
+async def test_invalidate_remints_once_the_token_is_ten_seconds_old() -> None:
+    mock = MockOidc()
+    mock.queue_token(access_token="pkj-first", expires_in=3600)
+    mock.queue_token(access_token="pkj-second", expires_in=3600)
+    now = [datetime(2026, 6, 1, 12, 0, tzinfo=UTC)]
+    context = ClientContext(clock=SystemClock(now=lambda: now[0]))
+    creds = _creds(mock)
+
+    creds.invalidate(AccessToken("pkj-first", now[0]))  # nothing cached yet: no-op
+    first = await creds.resolve(context)
+    now[0] += timedelta(seconds=9)
+    creds.invalidate(first)
+    assert await creds.resolve(context) is first
+
+    now[0] += timedelta(seconds=1)
+    creds.invalidate(first)
+    assert (await creds.resolve(context)).access_token == "pkj-second"
+    assert len(mock.token_requests) == 2

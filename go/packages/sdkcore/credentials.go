@@ -26,6 +26,20 @@ var (
 	_ Credentials = (*TokenGrantCredentials)(nil)
 	_ Credentials = (*PrivateKeyJWTCredentials)(nil)
 	_ Credentials = (*WorkloadIdentityCredentials)(nil)
+
+	_ Invalidator = (*TokenCache)(nil)
+	_ Invalidator = (*TokenGrantCredentials)(nil)
+	_ Invalidator = (*PrivateKeyJWTCredentials)(nil)
+	_ Invalidator = (*WorkloadIdentityCredentials)(nil)
+)
+
+const (
+	// renewalWindow is how long before expiry Token starts renewing a still
+	// usable token in the background, clamped to half the token's lifetime.
+	renewalWindow = 5 * time.Minute
+	// refreshCooldown is how long after a failed refresh no background renewal
+	// starts, and how old a cached token must be before Invalidate drops it.
+	refreshCooldown = 10 * time.Second
 )
 
 // AuthenticationError indicates that CAS rejected the presented credentials
@@ -172,6 +186,16 @@ type Credentials interface {
 	Token(ctx context.Context) (AccessToken, error)
 }
 
+// Invalidator is implemented by Credentials that can be told a service refused
+// one of their tokens before it expired, for example because CAS removed the
+// key that signed it or the grant behind it was revoked. Transport calls it on
+// every HTTP 401 response; code that sends tokens itself (for example over
+// gRPC) calls it on its own 401 or UNAUTHENTICATED. Invalidate must not block,
+// panic, or start a refresh: the next Token call obtains the replacement.
+type Invalidator interface {
+	Invalidate(token AccessToken)
+}
+
 // MintFunc acquires a fresh TokenGrant for TokenCache. prior is a copy of the
 // previously stored grant, or nil if the cache has never held a grant.
 type MintFunc func(ctx context.Context, prior *TokenGrant) (TokenGrant, error)
@@ -184,26 +208,30 @@ type refreshFlight struct {
 
 // TokenCache caches a TokenGrant and coalesces concurrent refreshes into a
 // single in-flight mint operation while honoring individual caller cancellations.
-// TokenCache implements Credentials.
+// TokenCache implements Credentials and Invalidator.
 type TokenCache struct {
 	mint      MintFunc
 	clock     Clock
 	leeway    time.Duration
 	onRefresh func(TokenGrant)
 
-	mu       sync.Mutex
-	hasGrant bool
-	grant    TokenGrant
-	inFlight *refreshFlight
+	mu          sync.Mutex
+	hasGrant    bool
+	grant       TokenGrant
+	storedAt    time.Time // when a refresh stored grant; zero for a seeded grant
+	rejected    bool      // grant.AccessToken was invalidated
+	lastFailure time.Time // when the last refresh failed; zero after a success
+	inFlight    *refreshFlight
 }
 
 // NewTokenCache constructs a TokenCache backed by mint, using clock (or
 // NewSystemClock(nil) when nil) and proactive refresh leeway.
 //
-// A zero or negative leeway disables proactive refresh (tokens refresh only at
-// or after ExpiresAt). Supply DefaultRefreshLeeway for standard proactive
-// refresh behavior. A nil mint creates a cache that returns ErrStaleCredentials
-// once any seeded grant becomes stale.
+// A zero or negative leeway makes callers wait for a refresh only at or after
+// ExpiresAt; the background renewal window described on Token still applies.
+// Supply DefaultRefreshLeeway for standard proactive refresh behavior. A nil
+// mint creates a cache that returns ErrStaleCredentials once any seeded grant
+// becomes stale.
 func NewTokenCache(mint MintFunc, clock Clock, leeway time.Duration) *TokenCache {
 	if clock == nil {
 		clock = NewSystemClock(nil)
@@ -224,6 +252,10 @@ func (c *TokenCache) Seed(grant TokenGrant) {
 	defer c.mu.Unlock()
 	c.grant = grant.clone()
 	c.hasGrant = true
+	c.storedAt = time.Time{}
+	c.rejected = false
+	// A new grant may cure what made the last refresh fail (a revoked refresh token).
+	c.lastFailure = time.Time{}
 }
 
 // Grant returns a snapshot of the most recently stored TokenGrant.
@@ -236,19 +268,29 @@ func (c *TokenCache) Grant() (TokenGrant, bool) {
 	return c.grant.clone(), true
 }
 
-// Token returns the cached AccessToken if fresh, otherwise starts or joins a
-// single-flight refresh. Canceling ctx stops waiting for this caller without
-// canceling the shared refresh for other concurrent waiters. Context values
-// (such as trace or request metadata) are propagated to mint via
-// context.WithoutCancel. If mint fails, an expired cached token is never
-// returned.
+// Token returns the cached AccessToken while it is usable: present, not
+// invalidated, and more than the refresh leeway from expiry. In the renewal
+// window (the last 5 minutes before expiry, clamped to half the token's
+// lifetime) it still returns the cached token at once, and starts a refresh
+// that no caller waits for unless one is already running or the last refresh
+// failed less than 10 seconds ago; a failed renewal reaches no caller. Without
+// a usable token, callers start or join a single-flight refresh and get its
+// token or its error; an expired cached token is never returned.
+//
+// Canceling ctx stops waiting for this caller without canceling the shared
+// refresh for other concurrent waiters. Context values (such as trace or
+// request metadata) are propagated to mint via context.WithoutCancel.
 func (c *TokenCache) Token(ctx context.Context) (AccessToken, error) {
 	if err := ctx.Err(); err != nil {
 		return AccessToken{}, err
 	}
 
 	c.mu.Lock()
-	if token, ok := c.freshTokenLocked(); ok {
+	now := c.clock.Now()
+	if token, renew, ok := c.usableTokenLocked(now); ok {
+		if renew && c.mint != nil && c.inFlight == nil && !recent(now, c.lastFailure, refreshCooldown) {
+			c.startRefreshLocked(ctx)
+		}
 		c.mu.Unlock()
 		return token, nil
 	}
@@ -259,14 +301,7 @@ func (c *TokenCache) Token(ctx context.Context) (AccessToken, error) {
 			c.mu.Unlock()
 			return AccessToken{}, ErrStaleCredentials
 		}
-		flight = &refreshFlight{done: make(chan struct{})}
-		c.inFlight = flight
-		var prior *TokenGrant
-		if c.hasGrant {
-			snapshot := c.grant.clone()
-			prior = &snapshot
-		}
-		go c.runRefresh(context.WithoutCancel(ctx), flight, prior)
+		flight = c.startRefreshLocked(ctx)
 	}
 	c.mu.Unlock()
 
@@ -278,12 +313,42 @@ func (c *TokenCache) Token(ctx context.Context) (AccessToken, error) {
 	}
 }
 
+// Invalidate tells the cache that a service refused token before it expired.
+// If token is still the cached access token, was stored at least 10 seconds
+// ago (a seeded grant counts as old), and the cache can mint a replacement,
+// the cache stops returning it and the next Token call waits for a new one.
+// The rest of the grant, such as the refresh token, is kept. Otherwise
+// Invalidate does nothing. It never waits for or starts a refresh.
+func (c *TokenCache) Invalidate(token AccessToken) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.mint == nil || !c.hasGrant || token.Value == "" || token.Value != c.grant.AccessToken.Value {
+		return
+	}
+	if recent(c.clock.Now(), c.storedAt, refreshCooldown) {
+		return
+	}
+	c.rejected = true
+}
+
+func (c *TokenCache) startRefreshLocked(ctx context.Context) *refreshFlight {
+	flight := &refreshFlight{done: make(chan struct{})}
+	c.inFlight = flight
+	var prior *TokenGrant
+	if c.hasGrant {
+		snapshot := c.grant.clone()
+		prior = &snapshot
+	}
+	go c.runRefresh(context.WithoutCancel(ctx), flight, prior)
+	return flight
+}
+
 func (c *TokenCache) runRefresh(refreshCtx context.Context, flight *refreshFlight, prior *TokenGrant) {
 	defer close(flight.done)
 
 	grant, err := c.mint(refreshCtx, prior)
+	now := c.clock.Now()
 	if err == nil {
-		now := c.clock.Now()
 		if strings.TrimSpace(grant.AccessToken.Value) == "" {
 			err = errors.New("sdkcore: minted access token value must not be empty")
 		} else if !grant.AccessToken.ExpiresAt.After(now) {
@@ -306,6 +371,9 @@ func (c *TokenCache) runRefresh(refreshCtx context.Context, flight *refreshFligh
 		stored := grant.clone()
 		c.grant = stored
 		c.hasGrant = true
+		c.storedAt = now
+		c.rejected = false
+		c.lastFailure = time.Time{}
 		flight.token = stored.AccessToken
 		if c.onRefresh != nil {
 			refreshed = stored.clone()
@@ -313,6 +381,7 @@ func (c *TokenCache) runRefresh(refreshCtx context.Context, flight *refreshFligh
 		}
 	} else {
 		flight.err = err
+		c.lastFailure = now
 	}
 	if c.inFlight == flight {
 		c.inFlight = nil
@@ -324,22 +393,39 @@ func (c *TokenCache) runRefresh(refreshCtx context.Context, flight *refreshFligh
 	}
 }
 
-func (c *TokenCache) freshTokenLocked() (AccessToken, bool) {
-	if !c.hasGrant {
-		return AccessToken{}, false
+// usableTokenLocked returns the cached access token if it can still be used,
+// and whether it is inside the renewal window. Both the leeway and the window
+// are clamped to half the token's lifetime when it is known; a leeway at least
+// as long as the window leaves no window.
+func (c *TokenCache) usableTokenLocked(now time.Time) (token AccessToken, renew, ok bool) {
+	if !c.hasGrant || c.rejected {
+		return AccessToken{}, false, false
 	}
-	token := c.grant.AccessToken
+	token = c.grant.AccessToken
 	if strings.TrimSpace(token.Value) == "" {
-		return AccessToken{}, false
+		return AccessToken{}, false, false
 	}
-	leeway := c.leeway
-	if token.Lifetime > 0 && token.Lifetime/2 < leeway {
-		leeway = token.Lifetime / 2
+	leeway, window := c.leeway, renewalWindow
+	if token.Lifetime > 0 {
+		leeway = min(leeway, token.Lifetime/2)
+		window = min(window, token.Lifetime/2)
 	}
-	if token.ExpiresAt.Sub(c.clock.Now()) > leeway {
-		return token, true
+	remaining := token.ExpiresAt.Sub(now)
+	if remaining <= leeway {
+		return AccessToken{}, false, false
 	}
-	return AccessToken{}, false
+	return token, remaining <= window, true
+}
+
+// recent reports whether t is set and less than d away from now. A t more than
+// d ahead of now (the clock was set back) counts as long ago, so a clock
+// correction cannot stall renewals or invalidation until the clock catches up.
+func recent(now, t time.Time, d time.Duration) bool {
+	if t.IsZero() {
+		return false
+	}
+	age := now.Sub(t)
+	return age < d && age > -d
 }
 
 // TokenGrantConfig configures TokenGrantCredentials created via
@@ -349,9 +435,9 @@ type TokenGrantConfig struct {
 	// Grant is the initial externally obtained token grant.
 	Grant TokenGrant
 	// OnRefresh is an optional callback invoked with a copy of the newly stored
-	// TokenGrant whenever a refresh succeeds (for example, to persist rotated
-	// refresh tokens). It runs without holding the cache lock before waiting
-	// Token calls return.
+	// TokenGrant whenever a refresh succeeds, background renewals included (for
+	// example, to persist rotated refresh tokens). It runs without holding the
+	// cache lock before waiting Token calls return.
 	OnRefresh func(TokenGrant)
 }
 
@@ -431,4 +517,11 @@ func (c *TokenGrantCredentials) Snapshot() (TokenGrant, bool) {
 // Token returns a fresh AccessToken, refreshing via OAuth refresh_token when configured.
 func (c *TokenGrantCredentials) Token(ctx context.Context) (AccessToken, error) {
 	return c.cache.Token(ctx)
+}
+
+// Invalidate reports that a service refused token; see TokenCache.Invalidate.
+// It does nothing without a refresh token, since the access token could not be
+// replaced. The refresh token is kept.
+func (c *TokenGrantCredentials) Invalidate(token AccessToken) {
+	c.cache.Invalidate(token)
 }

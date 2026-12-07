@@ -135,6 +135,11 @@ func (c *PrivateKeyJWTCredentials) Token(ctx context.Context) (AccessToken, erro
 	return c.cache.Token(ctx)
 }
 
+// Invalidate reports that a service refused token; see TokenCache.Invalidate.
+func (c *PrivateKeyJWTCredentials) Invalidate(token AccessToken) {
+	c.cache.Invalidate(token)
+}
+
 // ParsePEMPrivateKey decodes the first PEM-encoded PKCS#8, PKCS#1 (RSA), or
 // SEC 1 (EC) private key block from pemBytes into a crypto.Signer suitable for
 // SigningKey, skipping leading non-key blocks such as EC PARAMETERS or CERTIFICATE.

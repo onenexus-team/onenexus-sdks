@@ -99,6 +99,14 @@ export class WorkloadIdentityCredentials implements Credentials {
         );
     }
 
+    /**
+     * Stop using `token` if it is the cached one and was obtained at least 10
+     * seconds ago. See {@link Credentials.invalidate}.
+     */
+    invalidate(token: AccessToken): void {
+        this.cache.invalidate(token);
+    }
+
     private async discoverTokenEndpoint(fetch: ReturnType<typeof oidcFetch>): Promise<string> {
         let metadata: Partial<ServerMetadata> | undefined = this.config.serverMetadata;
         if (metadata === undefined) {

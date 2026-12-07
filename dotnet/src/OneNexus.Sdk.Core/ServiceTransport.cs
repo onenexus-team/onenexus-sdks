@@ -159,6 +159,7 @@ internal static class ServiceTransport
             // Kiota serializes once. Each HTTP attempt owns a fresh message with the same body and operation headers.
             var body = request.Content is null ? null : await request.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
             AccessToken? nextToken = fixedToken;
+            var retriedUnauthorized = false;
             for (var attempt = 0; ; attempt++)
             {
                 AccessToken? token = nextToken;
@@ -190,13 +191,20 @@ internal static class ServiceTransport
                 {
                     _sdk.ObserveResponseDate(response);
                 }
+                if (response.StatusCode == HttpStatusCode.Unauthorized && token is not null)
+                {
+                    // Report every refusal, retried or not. The credential drops only its own cached token, so routed tokens are safe to report.
+                    _credentials?.Invalidate(token);
+                }
                 if (response.IsSuccessStatusCode || attempt >= maxRetries)
                 {
                     return response;
                 }
 
-                if (response.StatusCode == HttpStatusCode.Unauthorized && token is not null && route is null)
+                if (response.StatusCode == HttpStatusCode.Unauthorized && token is not null && route is null && !retriedUnauthorized)
                 {
+                    // One 401 retry per call: a second refusal is returned, even if the credential would mint again.
+                    retriedUnauthorized = true;
                     AccessToken replacement;
                     try
                     {

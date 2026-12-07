@@ -208,6 +208,12 @@ class WorkloadIdentityS3Credentials:
             ) as http:
                 response = http.post(url, json=payload, headers=headers)
         observe_server_date(self._context.clock, response)
+        if response.status_code == 401:
+            # CAS refused the token: the next refresh gets a new one ("Renewal and rejected
+            # tokens" in the repository README). Custom credentials need not support it.
+            invalidate = getattr(self._credentials, "invalidate", None)
+            if callable(invalidate):
+                invalidate(token)
         if not response.is_success:
             raise parse_platform_error(response)
 

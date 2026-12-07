@@ -111,8 +111,10 @@ flowchart LR
      (including `401`, service errors, and rejected OIDC exchanges), so
      subsequent credential expiry checks and `private_key_jwt` assertions use
      observed server time;
-   - on `401` (non-routed requests), re-resolves credentials and retries only if
-     the returned token value actually changed;
+   - on `401`, invalidates the refused token (`Credentials.invalidate`, see
+     [Renewal and rejected tokens](../README.md#renewal-and-rejected-tokens));
+     for non-routed requests it then re-resolves credentials and retries once,
+     only if the returned token value actually changed;
    - retries `408`, `429`, `500`, `502`, `503`, `504` and transient non-abort
      network errors on replayable requests (`GET`/`HEAD`/`OPTIONS` or requests
      carrying `X-Nx1-Idempotency-Key`), honoring `Retry-After` headers when
@@ -439,8 +441,9 @@ network errors on replayable requests (safe methods `GET`/`HEAD`/`OPTIONS` or
 requests carrying `X-Nx1-Idempotency-Key`), with default `maxRetries` `2`,
 honoring `Retry-After` headers when within `maxRetryDelayMs` (default `5_000 ms`)
 and otherwise using exponential backoff (`300 ms * 2^(attempt - 1)`) with full
-jitter capped at `maxRetryDelayMs`. On `401`, it re-resolves credentials at most
-once per call and retries only when the access token changed. Configure
+jitter capped at `maxRetryDelayMs`. On `401`, it invalidates the refused token,
+then re-resolves credentials at most once per call and retries only when the
+access token changed. Configure
 `maxRetries`, `maxRetryDelayMs`, and `timeoutMs` on `new OneNexusSdk({ ... })`
 and pass `{ sdk }` to service clients. `AssumeS3Role` attaches a
 `TokenRouteOption` that excludes `401` from retries and reuses the token chosen

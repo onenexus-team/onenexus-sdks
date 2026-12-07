@@ -56,7 +56,7 @@ export class TokenGrantCredentials implements Credentials {
     constructor(config: TokenGrantCredentialsConfig) {
         this.config = config;
         this.sdk = config.sdk ?? new OneNexusSdk();
-        this.cache = new TokenCache(config.token);
+        this.cache = new TokenCache(config.token, () => this.canRefresh());
         this.metadata = {
             refreshToken: config.refreshToken,
             idToken: config.idToken,
@@ -82,6 +82,15 @@ export class TokenGrantCredentials implements Credentials {
             );
         }
         return this.cache.resolve(context, leewayMs, signal, () => this.refresh(context));
+    }
+
+    /**
+     * Stop using `token` if it is the held access token, was obtained at least
+     * 10 seconds ago and a refresh-token grant is configured. The refresh token
+     * is kept. See {@link Credentials.invalidate}.
+     */
+    invalidate(token: AccessToken): void {
+        this.cache.invalidate(token);
     }
 
     snapshot(): Omit<TokenGrantCredentialsConfig, 'sdk'> {

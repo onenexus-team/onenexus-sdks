@@ -120,4 +120,18 @@ export interface Credentials {
      * the authentication authority.
      */
     resolve(context: ClientContext, signal?: AbortSignal): Promise<AccessToken>;
+
+    /**
+     * Report that a service refused `token` before it expired, for example with
+     * HTTP `401`. SDK transports call this on every `401`; code that sends the
+     * token itself (for example over gRPC) should call it on its own `401` or
+     * `UNAUTHENTICATED`.
+     *
+     * Built-in credentials stop using the token only if it is still the cached
+     * one, was obtained at least 10 seconds ago, and they can get another; the
+     * next {@link resolve} then waits for a new token. Otherwise this does
+     * nothing. Implementations must never throw, block, or start a refresh here.
+     * Optional, so custom credentials without a cache need not implement it.
+     */
+    invalidate?(token: AccessToken): void;
 }

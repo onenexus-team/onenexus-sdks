@@ -69,6 +69,14 @@ export class PrivateKeyJwtCredentials implements Credentials {
         );
     }
 
+    /**
+     * Stop using `token` if it is the cached one and was obtained at least 10
+     * seconds ago. See {@link Credentials.invalidate}.
+     */
+    invalidate(token: AccessToken): void {
+        this.cache.invalidate(token);
+    }
+
     private async refresh(context: ClientContext): Promise<OidcTokenGrant> {
         const deadline = deadlineSignal(this.sdk.timeoutMs);
         const fetch = oidcFetch(this.sdk.fetch, context.clock, deadline);
