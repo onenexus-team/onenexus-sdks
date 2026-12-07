@@ -75,6 +75,61 @@ class OneNexusClient:
 
     _from_credentials = from_credentials
 
+    @classmethod
+    def from_saved_login(
+        cls,
+        *,
+        base_url: str | None = None,
+        cas_url: str | None = None,
+        s3_endpoint_url: str = S3_ENDPOINT_URL,
+        s3_role_name: str = CAS_S3_ROLE_NAME,
+        timeout: float = 60.0,
+        retry_policy: RetryPolicy | None = None,
+    ) -> "OneNexusClient":
+        """Build a client from what ``nexusai login`` saved.
+
+        Uses the same order as the CLI: an explicit token (``NEXUSAI_TOKEN`` or
+        the saved token file), then the browser or device session, which
+        refreshes itself, then the saved service-client credential login.
+        """
+        from .auth import (
+            create_private_key_jwt_credentials,
+            load_api_url,
+            load_cas_url,
+            load_credential_login,
+            load_session_credentials,
+            load_token,
+        )
+
+        api_url = normalize_api_base_url(load_api_url(base_url))
+        resolved_cas_url = load_cas_url(cas_url)
+        token = load_token()
+        if token:
+            return cls(
+                token=token,
+                base_url=api_url,
+                cas_url=resolved_cas_url,
+                s3_endpoint_url=s3_endpoint_url,
+                s3_role_name=s3_role_name,
+                timeout=timeout,
+                retry_policy=retry_policy,
+            )
+        credentials: Credentials | None = load_session_credentials(resolved_cas_url)
+        if credentials is None:
+            login = load_credential_login()
+            if login is None:
+                raise ValueError("no saved NexusAI login; run `nexusai login`")
+            credentials = create_private_key_jwt_credentials(login, cas_url=resolved_cas_url)
+        return cls.from_credentials(
+            credentials,
+            base_url=api_url,
+            cas_url=resolved_cas_url,
+            s3_endpoint_url=s3_endpoint_url,
+            s3_role_name=s3_role_name,
+            timeout=timeout,
+            retry_policy=retry_policy,
+        )
+
     def _configure(
         self,
         *,

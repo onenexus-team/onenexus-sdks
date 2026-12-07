@@ -10,6 +10,12 @@ from .auth import (
     CredentialLogin,
     create_private_key_jwt_credentials,
     delete_token,
+    end_session,
+    load_session_credentials,
+    login_with_browser,
+    login_with_device_code,
+    session_file,
+    session_profile,
     load_api_url,
     load_cas_url,
     load_credential_login,
@@ -23,6 +29,8 @@ from .client import OneNexusClient
 from .config import CAS_BASE_URL, PLATFORM_BASE_URL
 from .models import ExistingRunOutputModel, NewRunOutputModel, RunOutputModel
 
+PROMPT_FOR_TOKEN = "\0prompt"
+
 
 def handle_login(args: argparse.Namespace) -> Any:
     api_url = args.url or args.base_url or PLATFORM_BASE_URL
@@ -30,10 +38,50 @@ def handle_login(args: argparse.Namespace) -> Any:
     client_id = getattr(args, "client_id", None)
     key_id = getattr(args, "key_id", None)
     credential_file = getattr(args, "credential_file", None)
+    use_device_code = bool(getattr(args, "use_device_code", False))
     credential_values = (client_id, key_id, credential_file)
+    token_requested = args.token is not None
+    chosen = [
+        name
+        for name, used in (
+            ("--token", token_requested),
+            ("--client-id", any(credential_values)),
+            ("--use-device-code", use_device_code),
+        )
+        if used
+    ]
+    if len(chosen) > 1:
+        raise ValueError(f"{' and '.join(chosen)} are mutually exclusive")
+    browser_options = getattr(args, "no_browser", False) or getattr(args, "port", 0) or getattr(args, "tenant", None)
+    if chosen and browser_options:
+        raise ValueError("--no-browser, --port and --tenant apply only to the browser sign-in")
+
+    # A new login replaces the saved session; revoke it first so its refresh token does not outlive it.
+    warning = end_session()
+    result = _login(
+        args,
+        api_url=api_url,
+        cas_url=cas_url,
+        credential_values=credential_values,
+        token_requested=token_requested,
+        use_device_code=use_device_code,
+    )
+    if warning:
+        result["warning"] = warning
+    return result
+
+
+def _login(
+    args: argparse.Namespace,
+    *,
+    api_url: str,
+    cas_url: str,
+    credential_values: tuple[str | None, str | None, str | None],
+    token_requested: bool,
+    use_device_code: bool,
+) -> dict[str, Any]:
+    client_id, key_id, credential_file = credential_values
     if any(credential_values):
-        if args.token:
-            raise ValueError("token and client credential login are mutually exclusive")
         if not all(credential_values):
             raise ValueError(
                 "--client-id, --key-id, and --credential-file are required together"
@@ -63,28 +111,64 @@ def handle_login(args: argparse.Namespace) -> Any:
             **token_profile(token),
         }
 
-    token = args.token or prompt_token()
-    save_login(token=token, api_url=api_url, cas_url=cas_url)
+    if token_requested:
+        token = prompt_token() if args.token == PROMPT_FOR_TOKEN else args.token
+        save_login(token=token, api_url=api_url, cas_url=cas_url)
+        return {
+            "logged_in": True,
+            "authentication_method": "token",
+            "api_url": api_url,
+            "cas_url": cas_url,
+            **token_profile(token),
+        }
+
+    if use_device_code:
+        session = login_with_device_code(cas_url=cas_url, api_url=api_url)
+    else:
+        session = login_with_browser(
+            cas_url=cas_url,
+            api_url=api_url,
+            port=getattr(args, "port", 0) or 0,
+            tenant=getattr(args, "tenant", None),
+            open_browser=not getattr(args, "no_browser", False),
+        )
+    saved = load_session_credentials(cas_url)
+    assert saved is not None
     return {
         "logged_in": True,
-        "authentication_method": "token",
+        "authentication_method": session.method,
         "api_url": api_url,
         "cas_url": cas_url,
-        **token_profile(token),
+        **session_profile(saved),
     }
 
 
 def handle_logout(args: argparse.Namespace) -> Any:
-    return {"logged_out": delete_token()}
+    warning = end_session()
+    result: dict[str, Any] = {"logged_out": delete_token() or warning is not None}
+    if warning:
+        result["warning"] = warning
+    return result
 
 
 def handle_whoami(args: argparse.Namespace) -> Any:
+    api_url = load_api_url(args.base_url)
+    cas_url = load_cas_url(args.cas_url)
     token = load_token(args.token)
+    session = None if token else load_session_credentials(cas_url)
+    if session is not None:
+        return {
+            "logged_in": True,
+            "authentication_method": _session_method(),
+            "api_url": api_url,
+            "cas_url": cas_url,
+            **session_profile(session),
+        }
     credential_login = None if token else load_credential_login()
     if credential_login:
         credentials = create_private_key_jwt_credentials(
             credential_login,
-            cas_url=load_cas_url(args.cas_url),
+            cas_url=cas_url,
         )
         token = credentials.resolve_sync(default_client_context()).access_token
     profile = token_profile(token) if token else {}
@@ -93,10 +177,15 @@ def handle_whoami(args: argparse.Namespace) -> Any:
         "authentication_method": (
             "private_key_jwt" if credential_login else "token" if token else None
         ),
-        "api_url": load_api_url(args.base_url),
-        "cas_url": load_cas_url(args.cas_url),
+        "api_url": api_url,
+        "cas_url": cas_url,
         **profile,
     }
+
+
+def _session_method() -> str | None:
+    saved = session_file().read()
+    return saved.method if saved else None
 
 
 def handle_create_tenant_workspace(
