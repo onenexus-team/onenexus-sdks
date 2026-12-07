@@ -11,29 +11,28 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "github.com/onenexus-team/onenexus-sdks/"
-MODULE_PATH = "go/packages/observability"
+MODULE_PATH = "go/packages/sdkcore"
 MODULES = {
-    "observability": MODULE_PATH,
-    "sdkcore": "go/packages/sdkcore",
+    "sdkcore": MODULE_PATH,
 }
 SEMVER = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 GO_REQUIRE_RE = re.compile(rb"(?m)^\s*require(?:\s|\()")
 
 
-def resolve_module_path(module: str = "observability") -> str:
+def resolve_module_path(module: str = "sdkcore") -> str:
     if module not in MODULES:
         raise ValueError("unknown_go_module")
     return MODULES[module]
 
 
-def identity(version: str, module: str = "observability") -> tuple[str, str]:
+def identity(version: str, module: str = "sdkcore") -> tuple[str, str]:
     if not SEMVER.fullmatch(version) or version.split(".")[0] not in {"0", "1"}:
         raise ValueError("invalid_go_module_version")
     path = resolve_module_path(module)
     return PREFIX + path, path + "/v" + version
 
 
-def files(module: str = "observability") -> dict[str, bytes]:
+def files(module: str = "sdkcore") -> dict[str, bytes]:
     module_path = resolve_module_path(module)
     root = ROOT / module_path
     selected = {}
@@ -41,7 +40,7 @@ def files(module: str = "observability") -> dict[str, bytes]:
         relative = path.relative_to(root)
         if any(part.startswith(".") or part in {"node_modules", "__pycache__", "bin", "obj"} for part in relative.parts):
             continue
-        if path.is_file() and (path.suffix == ".go" or str(relative) in {"go.mod", "go.sum", "schema.json"}):
+        if path.is_file() and (path.suffix == ".go" or str(relative) in {"go.mod", "go.sum"}):
             if path.is_symlink():
                 raise ValueError("symlink_in_go_module")
             selected[str(relative)] = path.read_bytes()
@@ -55,7 +54,7 @@ def files(module: str = "observability") -> dict[str, bytes]:
     return selected
 
 
-def archive(version: str, module: str = "observability") -> bytes:
+def archive(version: str, module: str = "sdkcore") -> bytes:
     go_module, _ = identity(version, module)
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as z:
@@ -67,7 +66,7 @@ def archive(version: str, module: str = "observability") -> bytes:
     return out.getvalue()
 
 
-def verify(version: str, path: Path, module: str = "observability") -> None:
+def verify(version: str, path: Path, module: str = "sdkcore") -> None:
     # Compare file contents too: a checksum alone can authenticate the wrong module.
     go_module, _ = identity(version, module)
     expected = {f"{go_module}@v{version}/{name}": data for name, data in files(module).items()}
@@ -78,7 +77,7 @@ def verify(version: str, path: Path, module: str = "observability") -> None:
             raise ValueError("go_archive_source_mismatch")
 
 
-def build(version: str, directory: Path, module: str = "observability") -> Path:
+def build(version: str, directory: Path, module: str = "sdkcore") -> Path:
     identity(version, module)
     directory.mkdir(parents=True, exist_ok=True)
     name = f"{module}-go-v{version}.zip"
@@ -94,7 +93,7 @@ def git(*args: str) -> str:
                           check=True, timeout=60).stdout.strip()
 
 
-def preflight(version: str, *, allow_existing_sha: str | None = None, module: str = "observability") -> bool:
+def preflight(version: str, *, allow_existing_sha: str | None = None, module: str = "sdkcore") -> bool:
     module_path = resolve_module_path(module)
     _, tag = identity(version, module)
     files(module)
@@ -130,7 +129,7 @@ def preflight(version: str, *, allow_existing_sha: str | None = None, module: st
     return tag_already_matches
 
 
-def publish(version: str, path: Path, module: str = "observability") -> None:
+def publish(version: str, path: Path, module: str = "sdkcore") -> None:
     verify(version, path, module)
     _, tag = identity(version, module)
     sha = git("rev-parse", "HEAD")
@@ -150,7 +149,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["build", "verify", "preflight", "publish"])
     parser.add_argument("--version", required=True)
-    parser.add_argument("--module", default="observability", choices=[*MODULES.keys(), "all"])
+    parser.add_argument("--module", default="sdkcore", choices=[*MODULES.keys(), "all"])
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--archive", type=Path)
     args = parser.parse_args()

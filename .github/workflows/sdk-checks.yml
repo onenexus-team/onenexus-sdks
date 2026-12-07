@@ -14,7 +14,6 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.14'
-      - run: python3 -m unittest discover -s tests/logging -p 'test_*.py'
       - run: python3 scripts/test-go-module-release.py
       - run: python3 scripts/test-sdk-release.py
   python-min:
@@ -32,7 +31,6 @@ jobs:
       - working-directory: python
         env:
           UV_PYTHON: '3.11'
-          ONENEXUS_LOGGING_SCENARIOS: ${{ github.workspace }}/tests/logging/scenarios.json
         run: uv sync --all-extras --frozen && uv run --frozen pytest -q
   packages:
     uses: ./.github/workflows/sdk-build.yml

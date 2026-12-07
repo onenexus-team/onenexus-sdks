@@ -144,7 +144,7 @@ export type CasMutationOptions = PlatformMutationOptions;
  *
  * This is the customer-facing user surface (`CreateUser`, `RemoveUser`, `ListMyTenants`).
  * Tenant-management and support operations live in a separate spec and are
- * served by `@onenexus-team/cas-support-client` (`/support-api/*`).
+ * served by `@onenexus-team/internal-cas-support-client` (`/support-api/*` in `onenexus-internal-sdks`).
  */
 export class CasClient extends ClientBase {
     /** Service catalog key used to resolve the CAS endpoint when `baseUrl` is omitted. */

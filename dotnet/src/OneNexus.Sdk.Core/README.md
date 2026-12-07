@@ -4,7 +4,7 @@ Shared SDK root, credentials, endpoint catalog and HTTP behavior for OneNexus .N
 
 ## Entry point and lifecycle
 
-Create one `OneNexusSdk` instance per application or configuration, share it across all service clients (`CasClient`, `CasSupportClient`, `MLOpsClient`) and OIDC credentials, and dispose it on shutdown. Each `OneNexusSdk` owns its HTTP connection pool (or wraps a caller-owned `HttpClient`) and a shared `ClientContext` clock—there is no process-wide static `HttpClient`.
+Create one `OneNexusSdk` instance per application or configuration, share it across all service clients (`CasClient`, `MLOpsClient`) and OIDC credentials, and dispose it on shutdown. Each `OneNexusSdk` owns its HTTP connection pool (or wraps a caller-owned `HttpClient`) and a shared `ClientContext` clock—there is no process-wide static `HttpClient`.
 
 ```csharp
 using OneNexus.Sdk.Core;

@@ -1,21 +1,5 @@
 # OneNexus SDKs
 
-## Shared logging
-
-Each language has one self-contained logging package: Python, TypeScript, Go and .NET.
-All use SDK release `vX.Y.Z`; no separate contract release or dependency is needed.
-
-| Language | Logging package |
-|---|---|
-| Python | `onenexus-observability-python` |
-| TypeScript | `@onenexus-team/observability` |
-| Go | `github.com/onenexus-team/onenexus-sdks/go/packages/observability` |
-| .NET | `OneNexus.Observability` |
-
-[Release, upgrade and validation guide](docs/logging.md).
-Shared inputs and expected results live in `tests/logging/scenarios.json`.
-Each language tests its real implementation against those cases, both from source and as an installed package.
-
 ## Install packages from GitHub Packages
 
 TypeScript SDK packages are published to the OneNexus GitHub Packages npm
@@ -39,7 +23,6 @@ Then install the packages normally:
 
 ```sh
 pnpm add @onenexus-team/sdk-core @onenexus-team/cas-client
-pnpm add @onenexus-team/cas-support-client
 ```
 
 Python SDK packages are distributed as wheel assets on GitHub releases rather
@@ -84,8 +67,7 @@ Content-Type: application/json
 ```
 
 The committed OpenAPI specs define each operation's path, request, response, and
-required headers. CAS support operations use `/support-api/*`, and account
-profile updates use `/account/profile`. The MLOps client uses public RPC paths under `/api/v1/<Domain>/<Operation>`,
+required headers. Account profile updates use `/account/profile`. The MLOps client uses public RPC paths under `/api/v1/<Domain>/<Operation>`,
 plus the GET routes in `specs/mlops/openapi.json`.
 
 CAS failures use RFC 9457 Problem Details. Successful operations usually return
@@ -127,11 +109,6 @@ async def invite_user(credentials: Credentials) -> CreateUserResponse:
     async with CasClient(base_url="https://auth.acme.com", credentials=credentials) as cas:
         return await cas.create_user(CreateUserRequest(email="a@b.c", display_name="A B"))
 ```
-
-Tenant creation belongs to the TypeScript `CasSupportClient.createTenant()`
-operation at `/support-api/CreateTenant`. Its request contains `displayName`,
-`rootEmail`, and `rootDisplayName`; tenants have no slug, and two may share a
-name. There is currently no Python CAS Support package.
 
 ### OpenAPI & Code generation
 To make client development quick, we utilize OpenAPI specs and generator tools to generate client SDK for the services.
@@ -200,13 +177,12 @@ attached.
 
 | Package | Destination |
 |---|---|
-| Python SDKs (`sdk-core`, `cas-client`, `boto3`, `observability`, `nexusai`) | GitHub Release assets |
-| TypeScript SDKs and logging package | GitHub npm registry and Release assets |
-| .NET core, CAS, CAS Support, MLOps and logging packages | GitHub NuGet registry and Release assets |
-| Go logging module | Automatic `go/packages/observability/vX.Y.Z` tag at the SDK commit and Release ZIP |
+| Python SDKs (`sdk-core`, `cas-client`, `boto3`, `nexusai`) | GitHub Release assets |
+| TypeScript SDKs (`sdk-core`, `cas-client`) | GitHub npm registry and Release assets |
+| .NET SDKs (`Core`, `Cas`, `MLOps`) | GitHub NuGet registry and Release assets |
+| Go Layer 1 core module (`sdkcore`) | Automatic `go/packages/sdkcore/vX.Y.Z` tag at the SDK commit and Release ZIP |
 
 PR/main checks use the same build workflow without publishing. Existing releases are retained.
-See the [release guide](docs/logging.md) for failure recovery and service validation.
 
 For local builds and consumption examples, see [`python/README.md`](python/README.md),
 [`ts/README.md`](ts/README.md), and [`dotnet/README.md`](dotnet/README.md).
@@ -391,9 +367,3 @@ Token exchange is not exposed as a credential type yet. Until CAS's RFC 8693
 surface is ready for SDK consumption, services that need on-behalf-of behavior
 should use the service-specific CAS API/flow documented by the auth platform
 team rather than constructing SDK credentials directly.
-
-
-### Shared logging
-
-Python, TypeScript, Go and .NET logging packages share the SDK release version.
-See [usage, validation and releases](docs/logging.md).

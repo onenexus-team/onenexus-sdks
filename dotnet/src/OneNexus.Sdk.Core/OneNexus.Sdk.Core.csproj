@@ -19,7 +19,6 @@
     <PackageReference Include="Microsoft.Kiota.Serialization.Json" />
     <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" />
     <InternalsVisibleTo Include="OneNexus.Sdk.Cas" />
-    <InternalsVisibleTo Include="OneNexus.Sdk.Cas.Support" />
     <InternalsVisibleTo Include="OneNexus.Sdk.MLOps" />
     <None Update="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>

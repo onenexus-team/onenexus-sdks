@@ -11,7 +11,6 @@ using System.Threading.Tasks;
 using Microsoft.IdentityModel.Tokens;
 using OneNexus.Sdk.Cas;
 using OneNexus.Sdk.Cas.Models;
-using OneNexus.Sdk.Cas.Support;
 using OneNexus.Sdk.Core;
 using OneNexus.Sdk.MLOps;
 using OneNexus.Sdk.MLOps.Models;
@@ -55,10 +54,10 @@ internal static class Program
         using var rsa = RSA.Create(2048);
         var signingKey = new RsaSecurityKey(rsa) { KeyId = "probe" };
         PrivateKeyJwtCredentials service = sdk.CreatePrivateKeyJwtCredentials(oidc, new SigningCredentials(signingKey, SecurityAlgorithms.RsaSha256));
-        CasSupportClient support = sdk.CreateCasSupportClient(service);
-        if ((await support.ListTenantsAsync()).Items?.Single().DisplayName != "Example")
+        CasClient serviceCas = sdk.CreateCasClient(service);
+        if ((await serviceCas.ListMyTenantsAsync()).Tenants?.Single().DisplayName != "Example")
         {
-            throw new InvalidOperationException("Failed to read the support response.");
+            throw new InvalidOperationException("Failed to authenticate with private_key_jwt or read the tenant response.");
         }
 
         MLOpsClient mlops = sdk.CreateMLOpsClient(credentials);
@@ -81,7 +80,7 @@ internal static class Program
         catch (PlatformException error) when (error.StatusCode == HttpStatusCode.BadRequest
             && error.Code == "invalid_argument" && error.FieldErrors["name"].Single() == "required")
         {
-            Console.WriteLine("Native AOT passed for CAS, CAS Support, MLOps, credentials and Problem Details.");
+            Console.WriteLine("Native AOT passed for CAS, MLOps, credentials and Problem Details.");
         }
     }
 
@@ -120,8 +119,8 @@ internal static class Program
                     }
                 }
                 break;
-            case "/support-api/ListTenants" when request.Headers.Authorization?.Parameter == "service":
-                return TestHandler.Json("""{"items":[{"displayName":"Example","status":"Active"}]}""");
+            case "/api/ListMyTenants" when request.Headers.Authorization?.Parameter == "service":
+                return TestHandler.Json("""{"tenants":[{"displayName":"Example","isOwner":true,"tenantId":"0193fabc-1234-7def-abcd-1234567890ab"}]}""");
             case "/api/v1/DataHub/ListDatasets" when request.Headers.Authorization?.Parameter == "user":
                 using (var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken)))
                 {

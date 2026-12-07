@@ -43,7 +43,7 @@ jobs:
         if: matrix.language == 'go'
         with:
           go-version: '1.27.4'
-          cache-dependency-path: go/packages/observability/go.sum
+          cache: false
       - name: Build and test source and installed packages
         env:
           SDK_LANGUAGE: ${{ matrix.language }}

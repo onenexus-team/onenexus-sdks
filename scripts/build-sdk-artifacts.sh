@@ -7,7 +7,6 @@ language="${1:?language required}"
 version="${2:-$(cat VERSION)}"
 [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
 export SDK_PACKAGE_VERSION="$version" PACKAGE_VERSION="$version"
-export ONENEXUS_LOGGING_SCENARIOS="$root/tests/logging/scenarios.json"
 out="$root/.artifacts/sdk/$language"
 mkdir -p "$out"
 # Callers use a fresh build directory; do not silently include old versions.
@@ -73,27 +72,20 @@ case "$language" in
     bash scripts/build-python-wheels.sh --version "$version" --out-dir "$out"
     # uv adds an output-directory marker; only package bytes belong in the release.
     rm -f "$out/.gitignore"
-    SDK_CHECK_WHEEL="$out/onenexus_observability_python-$version-py3-none-any.whl" bash scripts/check-python-observability.sh
     smoke_check_nexusai_wheel
     ;;
   typescript)
     pnpm --dir ts install --frozen-lockfile
     pnpm --dir ts package
-    bash scripts/check-typescript-observability.sh
-    cp ".artifacts/typescript-observability/onenexus-team-observability-$version.tgz" "$out/"
-    for name in sdk-core cas-client cas-support-client; do
+    for name in sdk-core cas-client; do
       cp "ts/.local-packages/onenexus-team-$name-$version.tgz" "$out/"
     done
     ;;
   dotnet)
-    bash scripts/check-dotnet-observability.sh
     bash scripts/check-dotnet-clients.sh "$out"
-    cp ".artifacts/dotnet/$version/OneNexus.Observability.$version.nupkg" "$out/"
     ;;
   go)
-    bash scripts/check-go-observability.sh
     bash scripts/check-go-sdkcore.sh
-    cp ".artifacts/go-observability/observability-go-v$version.zip" "$out/"
     cp ".artifacts/go-sdkcore/sdkcore-go-v$version.zip" "$out/"
     ;;
   *) echo 'Unknown SDK language' >&2; exit 1 ;;

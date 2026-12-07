@@ -22,13 +22,11 @@ DEFAULT_REPO = "onenexus-team/onenexus-sdks"
 DEFAULT_NPM_REGISTRY = "https://npm.pkg.github.com"
 DEFAULT_NPM_SCOPE = "@onenexus-team"
 DEFAULT_NUGET_SOURCE = "https://nuget.pkg.github.com/onenexus-team/index.json"
-NPM_PACKAGES = ("sdk-core", "cas-client", "cas-support-client", "observability")
+NPM_PACKAGES = ("sdk-core", "cas-client")
 NUGET_PACKAGES = (
     "OneNexus.Sdk.Core",
     "OneNexus.Sdk.Cas",
-    "OneNexus.Sdk.Cas.Support",
     "OneNexus.Sdk.MLOps",
-    "OneNexus.Observability",
 )
 SEMVER_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 

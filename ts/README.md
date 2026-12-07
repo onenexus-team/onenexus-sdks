@@ -8,20 +8,11 @@ and service calls; server-side token validation belongs to the services.
 
 ## Packages
 
-Node.js services use one self-contained logging package:
-
-| Package | Description |
-|---|---|
-| [`@onenexus-team/observability`](packages/observability/README.md) | Opt-in context isolation and JSON logging; no runtime download or global logger replacement |
-
-Validate both source and installed logging packages with `bash scripts/check-typescript-observability.sh` from the repository root.
-
 | Package | Description |
 | --- | --- |
 | `@onenexus-team/sdk-core` | `OneNexusSdk`, `ServiceCatalog`, credential primitives (`AccessToken`, `Credentials`, `ClientContext`), `ClientBase`, paging helpers (`paginateByCursor`, `paginateByPageNumber`), Kiota `FetchRequestAdapter` factory + platform middleware pipeline (`ProblemDetailsMiddleware`, `PlatformTransportMiddleware`), RFC 9457 error mapping. |
 | `@onenexus-team/sdk-core/node` | Node-only subpath. Exports `WorkloadIdentityFileCredentials` (reads a runtime-mounted token file off disk). |
 | `@onenexus-team/cas-client` | Generated client for the Central Auth Service, built from `specs/cas/openapi.json` via Kiota (`1.39.0`) + strict public model post-generation. |
-| `@onenexus-team/cas-support-client` | Generated client for the Central Auth Service support API, built from `specs/cas-support/openapi.json` via Kiota (`1.39.0`) + strict public model post-generation. |
 
 ## Prerequisites
 
@@ -423,7 +414,7 @@ from `./generated/models/index.js`:
 URL-shaped request builders (`api.api.createUser.post(...)`) that return
 `Promise<T | undefined>` and expose Kiota `RequestConfiguration` internals.
 `ClientBase` owns _this consumer's_ credentials, `baseUrl`, retry policy, and
-`ClientContext`, while `CasClient` / `CasSupportClient` expose a flat,
+`ClientContext`, while `CasClient` exposes a flat,
 auto-bound RPC surface, generate per-call `X-Nx1-Idempotency-Key` headers, and
 unwrap required responses via `this.required(...)`.
 
@@ -484,6 +475,6 @@ via Web Crypto.
 - `@onenexus-team/sdk-core` owns the credential primitives, `ClientBase`, Kiota
   `FetchRequestAdapter` + middleware pipeline (`ProblemDetailsMiddleware`,
   `PlatformTransportMiddleware`), and Problem Details error mapping.
-- `@onenexus-team/cas-client` and `@onenexus-team/cas-support-client` extend
-  `ClientBase` and bind Kiota-generated request builders to the shared adapter.
+- `@onenexus-team/cas-client` extends `ClientBase` and binds Kiota-generated
+  request builders to the shared adapter.
 - Token exchange is not currently exported as an SDK credential type.

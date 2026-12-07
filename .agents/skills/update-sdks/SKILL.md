@@ -1,14 +1,15 @@
 ---
 name: update-sdks
-description: Regenerate and update the OneNexus Python, TypeScript, and .NET SDKs after changes to the committed CAS or CAS Support OpenAPI specs, including facade wrappers, generated documentation, required headers such as idempotency keys, retry-safe behavior, tests, builds, and package validation. Use for changes under specs/cas/openapi.json or specs/cas-support/openapi.json.
+description: Regenerate and update the OneNexus Python, TypeScript, and .NET SDKs after changes to the committed CAS OpenAPI spec, including facade wrappers, generated documentation, required headers such as idempotency keys, retry-safe behavior, tests, builds, and package validation. Use for changes under specs/cas/openapi.json.
 ---
 
 # Update OneNexus SDKs
 
-Update generated clients and hand-written facades from the canonical specs:
+Update generated clients and hand-written facades from the canonical spec:
 
 - `specs/cas/openapi.json`
-- `specs/cas-support/openapi.json`
+
+(Internal CAS Support specs and clients live in `onenexus-internal-sdks`.)
 
 ## 1. Establish the current architecture
 
@@ -17,7 +18,7 @@ Update generated clients and hand-written facades from the canonical specs:
    - Python, TypeScript, and .NET clients all use the pinned Kiota CLI from `python/dotnet-tools.json`.
    - Each language generation script runs `scripts/strict-kiota-models.cs` (`--language python|typescript|csharp`) immediately after Kiota to apply OpenAPI `required` and non-nullable constraints across all three languages (track `microsoft/kiota#3911` and `microsoft/kiota#3492` to remove this post-processor once Kiota supports strict required/non-nullable properties natively).
    - Treat checked-in configuration as authoritative; never migrate generators as part of regeneration.
-3. Generate only existing packages. There is currently no Python CAS Support package; report that limitation instead of inventing one unless explicitly requested.
+3. Generate only existing packages.
 4. Do not add dependencies, publish, commit, or edit generated files by hand.
 
 ## 2. Inventory contract changes
@@ -42,18 +43,18 @@ Run commands from the repository root through the development environment (which
 bash -lc 'source scripts/dev-env.sh && bash scripts/generate-python-clients.sh cas'
 ```
 
-### TypeScript CAS and CAS Support (Kiota + strict public models)
+### TypeScript CAS (Kiota + strict public models)
 
-Use the package scripts (which invoke `scripts/generate-ts-clients.sh` and `scripts/strict-kiota-models.cs --language typescript`):
+Use the package script (which invokes `scripts/generate-ts-clients.sh` and `scripts/strict-kiota-models.cs --language typescript`):
 
 ```sh
-bash -lc 'source scripts/dev-env.sh && pnpm --dir ts --filter @onenexus-team/cas-client run generate && pnpm --dir ts --filter @onenexus-team/cas-support-client run generate'
+bash -lc 'source scripts/dev-env.sh && pnpm --dir ts --filter @onenexus-team/cas-client run generate'
 ```
 
-### .NET CAS and CAS Support (Kiota + strict C# models)
+### .NET CAS (Kiota + strict C# models)
 
 ```sh
-bash -lc 'source scripts/dev-env.sh && bash scripts/generate-dotnet-clients.sh'
+bash -lc 'source scripts/dev-env.sh && bash scripts/generate-dotnet-clients.sh cas'
 ```
 
 Regenerate only the affected service when only one canonical spec changed.
@@ -65,7 +66,6 @@ Generated code owns wire types and request builders; facades own the ergonomic A
 - Python CAS: `python/packages/cas-client/src/onenexus_cas_client/client.py`
 - Python exports: `python/packages/cas-client/src/onenexus_cas_client/__init__.py`
 - TypeScript CAS: `ts/packages/cas-client/src/client.ts` and `ts/packages/cas-client/src/index.ts`
-- TypeScript CAS Support: `ts/packages/cas-support-client/src/client.ts` and `ts/packages/cas-support-client/src/index.ts`
 
 For every added operation:
 
