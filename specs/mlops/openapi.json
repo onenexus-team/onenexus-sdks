@@ -535,9 +535,16 @@
             "title": "Description"
           },
           "inference_instance_id": {
-            "format": "uuid",
-            "title": "Inference Instance Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inference Instance Id"
           },
           "live": {
             "default": false,
@@ -577,7 +584,6 @@
         },
         "required": [
           "rate_key",
-          "inference_instance_id",
           "title",
           "model_id",
           "status",
@@ -1233,6 +1239,18 @@
               }
             ]
           },
+          "kv_transport": {
+            "anyOf": [
+              {
+                "const": "tcp",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kv Transport"
+          },
           "prefill": {
             "anyOf": [
               {
@@ -1854,6 +1872,10 @@
             "title": "Nodes",
             "type": "integer"
           },
+          "pd_pool": {
+            "title": "Pd Pool",
+            "type": "boolean"
+          },
           "rdma": {
             "title": "Rdma",
             "type": "boolean"
@@ -1872,6 +1894,7 @@
           "memory",
           "nodes",
           "rdma",
+          "pd_pool",
           "created_at",
           "updated_at"
         ],
@@ -2605,6 +2628,11 @@
       "InferenceKeyPublicResponse": {
         "description": "Metadata for one tenant API key. Never the token.\n\n`tenant_id` is dropped: the route is tenant-scoped, so it can only ever echo\nthe caller's own tenant back at it.\n\nThe expiry is published as `valid_until` rather than `expires_at`.\n`expires_at` is on the reviewed contract's prohibited list because it names a\nreader lease's internal liveness deadline; a credential's own expiry is\ngenuinely user-facing -- a user cannot rotate a key whose end date it cannot\nsee -- so it is published under a name that is not the banned one.\n\n`scoped_instances` is Optional and NOT defaulted to []: None means an\nunscoped, tenant-wide key that calls every model, while [] is an empty\nallowlist that authorizes nothing. Collapsing the two would invert the\nmeaning of the most permissive key in the system.",
         "properties": {
+          "can_revoke": {
+            "default": false,
+            "title": "Can Revoke",
+            "type": "boolean"
+          },
           "kind": {
             "default": "inference",
             "title": "Kind",
@@ -3286,6 +3314,18 @@
             "format": "uuid",
             "title": "Inference Instance Id",
             "type": "string"
+          },
+          "kv_transport": {
+            "anyOf": [
+              {
+                "const": "tcp",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kv Transport"
           },
           "live_pools": {
             "items": {
@@ -12075,6 +12115,18 @@
             "title": "Inference Instance Id",
             "type": "string"
           },
+          "kv_transport": {
+            "anyOf": [
+              {
+                "const": "tcp",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kv Transport"
+          },
           "prefill": {
             "anyOf": [
               {
@@ -13311,16 +13363,9 @@
         "additionalProperties": false,
         "properties": {
           "expected_revision": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expected Revision"
+            "maxLength": 64,
+            "title": "Expected Revision",
+            "type": "string"
           },
           "requests_per_minute": {
             "maximum": 1000000.0,
@@ -13346,7 +13391,8 @@
         },
         "required": [
           "tenant_id",
-          "requests_per_minute"
+          "requests_per_minute",
+          "expected_revision"
         ],
         "title": "SetInferenceRateLimitQuotaRequest",
         "type": "object"
@@ -14403,6 +14449,18 @@
               }
             ],
             "title": "Env"
+          },
+          "kv_transport": {
+            "anyOf": [
+              {
+                "const": "tcp",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kv Transport"
           },
           "prefill": {
             "anyOf": [
