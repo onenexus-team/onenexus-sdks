@@ -308,4 +308,3 @@ async def test_unretried_401_still_invalidates_the_sent_token(
 
     assert len(sent) == 1
     assert creds.invalidated == invalidated
-
