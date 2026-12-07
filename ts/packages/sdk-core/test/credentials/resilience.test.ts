@@ -227,6 +227,27 @@ describe('TokenCache renewal window and invalidation', () => {
         }
     });
 
+    it('measures the 10 s hold-off after a failed renewal on the clock that saw the failure', async () => {
+        const t = await seeded();
+        t.leftOnToken(4 * 60_000);
+        await t.resolve(() => Promise.reject(new Error('token source down')));
+        await flush();
+        expect(t.refreshes()).toBe(1);
+
+        // Another context sharing the cache reads a clock 60 s ahead; the failure is still 0 s old.
+        const ahead: ClientContext = {
+            clock: new SystemClock(() => t.now() + 60_000),
+            refreshLeewayMs: 30_000,
+        };
+        let attempts = 0;
+        await t.cache.resolve(ahead, 30_000, undefined, () => {
+            attempts += 1;
+            return Promise.reject(new Error('token source down'));
+        });
+        await flush();
+        expect(attempts).toBe(0);
+    });
+
     it('makes every caller wait for the refresh and get its error at the leeway, even right after a failed renewal', async () => {
         const t = await seeded();
         t.leftOnToken(35_000);

@@ -185,15 +185,23 @@ async def test_credential_leeway_overrides_context_leeway() -> None:
 async def test_refreshable_token_in_renewal_window_is_renewed() -> None:
     mock = MockOidc()
     mock.queue_token(access_token="renewed-at", expires_in=3600)
+    current = AccessToken("at-4min", soon(240))
     creds = TokenGrantCredentials(
-        token=AccessToken("at-4min", soon(240)),
+        token=current,
         refresh_token="rt",
         issuer=mock.issuer,
         client_id="onenexus-portal",
         transport=mock.transport(),
     )
 
-    assert (await creds.resolve(_context())).access_token == "renewed-at"
+    # The caller gets the current token while the renewal runs in the background.
+    assert await creds.resolve(_context()) is current
+    for _ in range(200):
+        token = await creds.resolve(_context())
+        if token.access_token == "renewed-at":
+            break
+        await asyncio.sleep(0)
+    assert token.access_token == "renewed-at"
     assert len(mock.token_requests) == 1
 
 

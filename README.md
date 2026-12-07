@@ -275,10 +275,9 @@ before expiry, and the **refresh leeway** (30 seconds by default, see
 So an outage of the token source (CAS, or the SPIRE agent behind a workload
 identity) that starts and ends inside the renewal window fails no request, and
 no request waits for a routine renewal. A refresh leeway of 5 minutes or more
-leaves no renewal window. Python runs a renewal in the caller that starts it,
-since a synchronous caller has nothing to run it in the background: that one
-caller waits for it and still gets the current token if it fails; other callers
-do not wait.
+leaves no renewal window. Python's `resolve_sync()` has nothing to run a renewal
+in the background, so the synchronous caller that starts one runs it and waits for
+it, and still gets the current token if it fails; other callers do not wait.
 
 A service can refuse a token before it expires: CAS removed the key that signed
 it, or the grant behind it was revoked. **Invalidating** the token tells the

@@ -329,19 +329,29 @@ interface CachedToken {
 }
 
 interface CacheEntry extends CachedToken {
-    /** When the token was stored, on the clock that measured it; absent for a token given at construction. */
-    readonly stored?: { readonly clock: Clock; readonly atMs: number };
+    /** When the token was stored; absent for a token given at construction. */
+    readonly stored?: Stamp;
     /** Set by {@link TokenCache.invalidate}; a rejected token is never returned again. */
     rejected?: boolean;
 }
 
+/** An instant together with the clock that measured it, so its age is read on that same clock. */
+interface Stamp {
+    readonly clock: Clock;
+    readonly atMs: number;
+}
+
+function stamp(clock: Clock): Stamp {
+    return { clock, atMs: clock.serverNow() };
+}
+
 /**
- * Whether `atMs` is less than {@link MIN_REFRESH_INTERVAL_MS} from `nowMs`. A time that far ahead of
- * now (the server clock was corrected backwards) counts as long ago, so a correction cannot stall
- * renewals or invalidation until the clock catches up.
+ * Whether `at` is less than {@link MIN_REFRESH_INTERVAL_MS} from now on its clock. A time that far
+ * ahead of now (the server clock was corrected backwards) counts as long ago, so a correction cannot
+ * stall renewals or invalidation until the clock catches up.
  */
-function isRecent(nowMs: number, atMs: number): boolean {
-    return Math.abs(nowMs - atMs) < MIN_REFRESH_INTERVAL_MS;
+function isRecent(at: Stamp): boolean {
+    return Math.abs(at.clock.serverNow() - at.atMs) < MIN_REFRESH_INTERVAL_MS;
 }
 
 /** `windowMs`, clamped to half the token lifetime when it is known. */
@@ -356,7 +366,7 @@ function clampToLifetime(windowMs: number, lifetimeMs: number | undefined): numb
 export class TokenCache {
     private cached: CacheEntry | undefined;
     private inFlight: Promise<AccessToken> | undefined;
-    private failedAtMs: number | undefined;
+    private failed: Stamp | undefined;
     private readonly canRefresh: () => boolean;
 
     /**
@@ -415,7 +425,7 @@ export class TokenCache {
         const entry = this.cached;
         if (entry === undefined || entry.token.accessToken !== token.accessToken) return;
         const { stored } = entry;
-        if (stored !== undefined && isRecent(stored.clock.serverNow(), stored.atMs)) return;
+        if (stored !== undefined && isRecent(stored)) return;
         if (this.canRefresh()) entry.rejected = true;
     }
 
@@ -426,7 +436,7 @@ export class TokenCache {
         const nowMs = context.clock.serverNow();
         return (
             token.expiresAt.getTime() - nowMs <= clampToLifetime(RENEWAL_WINDOW_MS, lifetimeMs) &&
-            (this.failedAtMs === undefined || !isRecent(nowMs, this.failedAtMs))
+            (this.failed === undefined || !isRecent(this.failed))
         );
     }
 
@@ -438,18 +448,17 @@ export class TokenCache {
             .then(refresh)
             .then(
                 (result) => {
-                    const { clock } = context;
                     this.cached = {
                         token: result.token,
                         lifetimeMs: result.lifetimeMs,
-                        stored: { clock, atMs: clock.serverNow() },
+                        stored: stamp(context.clock),
                     };
-                    this.failedAtMs = undefined;
+                    this.failed = undefined;
                     if (this.inFlight === started) this.inFlight = undefined;
                     return result.token;
                 },
                 (error: unknown) => {
-                    this.failedAtMs = context.clock.serverNow();
+                    this.failed = stamp(context.clock);
                     if (this.inFlight === started) this.inFlight = undefined;
                     throw error;
                 },

@@ -1403,16 +1403,21 @@ func TestTokenCacheFailedRenewalKeepsTokenAndRetriesAfterCooldown(t *testing.T) 
 		clock.Advance(time.Second)
 		expectCurrent("10s after the failure", 2)
 
+		// Seeding a grant clears the hold-off: the next caller renews at once.
+		grant, _ := cache.Grant()
+		cache.Seed(grant)
+		expectCurrent("right after Seed", 3)
+
 		// The refresh leeway is unchanged: at 30s left callers wait for a
 		// refresh and get its error, even 5s after a failed renewal.
 		clock.Advance(3*time.Minute + 15*time.Second) // 35s left
-		expectCurrent("renewal at 35s left", 3)
+		expectCurrent("renewal at 35s left", 4)
 		clock.Advance(5 * time.Second) // 30s left
 		if _, err := cache.Token(context.Background()); !errors.Is(err, boom) {
 			t.Fatalf("Token at 30s left err = %v, want %v", err, boom)
 		}
-		if got := mintCalls.Load(); got != 4 {
-			t.Fatalf("mintCalls at 30s left = %d, want 4", got)
+		if got := mintCalls.Load(); got != 5 {
+			t.Fatalf("mintCalls at 30s left = %d, want 5", got)
 		}
 	})
 }

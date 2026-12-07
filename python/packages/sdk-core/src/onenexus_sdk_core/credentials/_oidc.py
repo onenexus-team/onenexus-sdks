@@ -127,10 +127,11 @@ class TokenCache:
     - Serializes concurrent sync and async refreshes without blocking executor
       threads on async waits, and fails fast if ``get_or_refresh_sync`` is called
       on the event loop that owns an in-flight async refresh.
-    - Renews a usable token inside the renewal window in the one caller that finds
-      it due while no refresh runs and none failed recently; that caller waits for
-      the refresh and keeps the current token if it fails, other callers do not wait.
-      See "Renewal and rejected tokens" in the repository README.
+    - Renews a usable token inside the renewal window while no refresh runs and none
+      failed recently. An async caller starts the renewal as a background task and
+      returns the current token; a sync caller, with nothing to run it in, runs the
+      renewal itself and keeps the current token if it fails. Other callers do not
+      wait. See "Renewal and rejected tokens" in the repository README.
     """
 
     def __init__(
@@ -147,6 +148,9 @@ class TokenCache:
         self._cached_lifetime: timedelta | None = initial_lifetime
         self._in_flight: dict[asyncio.AbstractEventLoop, asyncio.Future[AccessToken]] = {}
         self._refresh_owner_loop: asyncio.AbstractEventLoop | None = None
+        # Strong references to running refresh tasks: the loop keeps only weak ones, and
+        # a background renewal has no caller awaiting it.
+        self._refresh_tasks: set[asyncio.Task[AccessToken]] = set()
         self._can_refresh = can_refresh
         # Ages are read on the clock that stamped them, since invalidate() gets none.
         # An initial token has no stamp and counts as old.
@@ -218,8 +222,8 @@ class TokenCache:
         with self._state_lock:
             current, due = self._usable_locked(clock, leeway)
             # A usable token is returned at once, unless it is due for renewal and this
-            # caller is eligible to renew it. Eligibility means no future is in flight,
-            # so the renewing caller always leads a new one below.
+            # caller is eligible to start the renewal. Eligibility means no future is in
+            # flight, so the renewing caller always leads a new one below.
             if current is not None and not (due and self._renewal_eligible_locked()):
                 return current
             shared = self._in_flight.get(loop)
@@ -251,8 +255,12 @@ class TokenCache:
                     shared.set_exception(exc)
                 raise
 
+            with self._state_lock:
+                self._refresh_tasks.add(task)
+
             def _finish(done_task: asyncio.Task[AccessToken]) -> None:
                 with self._state_lock:
+                    self._refresh_tasks.discard(done_task)
                     if self._in_flight.get(loop) is shared:
                         del self._in_flight[loop]
                 if not shared.done():
@@ -270,13 +278,11 @@ class TokenCache:
             else:
                 task.add_done_callback(_finish)
 
-        try:
-            return await _await_shared_future(loop, shared)
-        except Exception:
-            # A failed renewal reaches no caller: the current token stays in use.
-            if current is None:
-                raise
+        if current is not None:
+            # The renewal runs in the background: this caller keeps the current token,
+            # and a failed renewal reaches no caller.
             return current
+        return await _await_shared_future(loop, shared)
 
     async def _acquire_refresh_async(self, loop: asyncio.AbstractEventLoop) -> None:
         with self._state_lock:

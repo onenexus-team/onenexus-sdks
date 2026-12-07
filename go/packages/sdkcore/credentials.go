@@ -254,6 +254,8 @@ func (c *TokenCache) Seed(grant TokenGrant) {
 	c.hasGrant = true
 	c.storedAt = time.Time{}
 	c.rejected = false
+	// A new grant may cure what made the last refresh fail (a revoked refresh token).
+	c.lastFailure = time.Time{}
 }
 
 // Grant returns a snapshot of the most recently stored TokenGrant.

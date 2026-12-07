@@ -983,12 +983,23 @@ def _no_sync_refresh() -> tuple[AccessToken, timedelta]:
     raise AssertionError("no refresh expected")
 
 
-async def test_renewal_window_one_caller_renews_while_others_use_current_token() -> None:
+async def _renewal_settled(cache: _oidc.TokenCache) -> None:
+    """Let a background renewal finish and its callbacks run; no real-time wait."""
+    for _ in range(200):
+        if not cache._in_flight and not cache._refresh_tasks and not cache._refresh_busy:
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("the renewal did not settle")
+
+
+async def test_async_renewal_runs_in_the_background_while_callers_use_current_token() -> None:
     clock, _ = _fake_clock()
     cache, current = _hour_token_with(timedelta(minutes=4))
     refresh = _BlockingRefresh()
 
-    renewing = asyncio.create_task(cache.get_or_refresh(clock, _LEEWAY, refresh))
+    # The caller that starts the renewal does not wait for it either.
+    started = cache.get_or_refresh(clock, _LEEWAY, refresh)
+    assert await asyncio.wait_for(started, timeout=5) is current
     await asyncio.wait_for(refresh.started.wait(), timeout=5)
 
     # Same loop, another loop, and a sync caller in the window do not wait for the renewal.
@@ -999,10 +1010,9 @@ async def test_renewal_window_one_caller_renews_while_others_use_current_token()
     assert other_loop is current
     sync = await asyncio.to_thread(cache.get_or_refresh_sync, clock, _LEEWAY, _no_sync_refresh)
     assert sync is current
-    assert not renewing.done()
 
     refresh.release.set()
-    assert (await renewing).access_token == "at-renewed"
+    await _renewal_settled(cache)
     assert (await cache.get_or_refresh(clock, _LEEWAY, refresh)).access_token == "at-renewed"
     assert refresh.calls == 1
 
@@ -1027,14 +1037,18 @@ async def test_failed_renewal_keeps_current_token_and_retries_after_ten_seconds(
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             assert await cache.get_or_refresh(clock, _LEEWAY, refresh) is current
+            await _renewal_settled(cache)
             now[0] += timedelta(seconds=9)
             assert await cache.get_or_refresh(clock, _LEEWAY, refresh) is current
+            await _renewal_settled(cache)
             assert calls == 1
             now[0] += timedelta(seconds=1)
+            assert await cache.get_or_refresh(clock, _LEEWAY, refresh) is current
+            await _renewal_settled(cache)
+            assert calls == 2
             assert (await cache.get_or_refresh(clock, _LEEWAY, refresh)).access_token == (
                 "at-renewed"
             )
-            assert calls == 2
             gc.collect()
             await asyncio.sleep(0)
     finally:
@@ -1109,24 +1123,40 @@ async def test_no_early_renewal_when_leeway_covers_the_window(
     assert cache.get_or_refresh_sync(clock, leeway, _no_sync_refresh) is current
 
 
-async def test_cancelling_the_renewing_caller_propagates_and_keeps_cache_consistent() -> None:
+async def test_stalled_async_renewal_never_delays_or_fails_a_caller() -> None:
     clock, _ = _fake_clock()
     cache, current = _hour_token_with(timedelta(minutes=4))
     refresh = _BlockingRefresh()
 
-    renewing = asyncio.create_task(cache.get_or_refresh(clock, _LEEWAY, refresh))
+    # A caller with a short deadline gets the current token while the token source hangs.
+    async with asyncio.timeout(1):
+        assert await cache.get_or_refresh(clock, _LEEWAY, refresh) is current
     await asyncio.wait_for(refresh.started.wait(), timeout=5)
-    renewing.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await renewing
+    # Nobody awaits the renewal, so the cache keeps it alive.
+    assert len(cache._refresh_tasks) == 1
 
-    # The shared refresh outlives its caller; meanwhile callers keep the current token.
-    assert await cache.get_or_refresh(clock, _LEEWAY, refresh) is current
     refresh.release.set()
-    for _ in range(100):
-        if not cache._in_flight:
-            break
-        await asyncio.sleep(0)
-    assert not cache._in_flight and not cache._refresh_busy
+    await _renewal_settled(cache)
     assert (await cache.get_or_refresh(clock, _LEEWAY, refresh)).access_token == "at-renewed"
     assert refresh.calls == 1
+
+
+def test_renewal_still_running_when_its_loop_ends_leaves_the_cache_consistent() -> None:
+    clock, _ = _fake_clock()
+    cache, current = _hour_token_with(timedelta(minutes=4))
+
+    async def start_renewal() -> AccessToken:
+        refresh = _BlockingRefresh()  # never released
+        token = await asyncio.wait_for(cache.get_or_refresh(clock, _LEEWAY, refresh), timeout=5)
+        await asyncio.wait_for(refresh.started.wait(), timeout=5)
+        return token
+
+    # asyncio.run cancels the pending renewal on exit; a cancellation is not a failure.
+    assert asyncio.run(start_renewal()) is current
+    assert not cache._in_flight and not cache._refresh_busy and not cache._refresh_tasks
+
+    def renew_sync() -> tuple[AccessToken, timedelta]:
+        return AccessToken("at-sync", _T0 + _HOUR), _HOUR
+
+    assert cache.get_or_refresh_sync(clock, _LEEWAY, renew_sync).access_token == "at-sync"
+

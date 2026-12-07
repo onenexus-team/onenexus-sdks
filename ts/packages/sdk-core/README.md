@@ -1,8 +1,8 @@
 # `@onenexus-team/sdk-core`
 
 Shared credentials, `ClientContext`, and Kiota HTTP middleware for the OneNexus
-TypeScript service clients. See [`ts/README.md`](../../README.md) for the
-architecture and the repository [`README.md`](../../../README.md) for the
+TypeScript service clients. See [`ts/README.md`](https://github.com/onenexus-team/onenexus-sdks/blob/main/ts/README.md) for the
+architecture and the repository [`README.md`](https://github.com/onenexus-team/onenexus-sdks/blob/main/README.md) for the
 language-agnostic design.
 
 ## Token renewal and rejected tokens
@@ -22,4 +22,4 @@ token of every `401` before its one re-resolve-and-retry; code that sends the
 token itself, for example over gRPC, calls it on its own `401`.
 
 The full rules are in
-[Renewal and rejected tokens](../../../README.md#renewal-and-rejected-tokens).
+[Renewal and rejected tokens](https://github.com/onenexus-team/onenexus-sdks/blob/main/README.md#renewal-and-rejected-tokens).

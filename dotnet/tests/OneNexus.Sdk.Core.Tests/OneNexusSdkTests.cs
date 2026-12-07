@@ -345,6 +345,34 @@ public sealed class OneNexusSdkTests
     }
 
     [TestMethod]
+    public async Task UnauthorizedResponseIsRetriedOncePerCallEvenWhenEachResolveReturnsANewToken()
+    {
+        var sent = new List<string?>();
+        using var http = new HttpClient(new TestHandler((request, _) =>
+        {
+            sent.Add(request.Headers.Authorization?.Parameter);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        }));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, MaxRetries = 2 });
+        IRequestAdapter adapter = sdk.CreateRequestAdapter(new Uri("https://service.example.test"), new NewTokenEveryTime());
+
+        HttpRequestException refused = await Assert.ThrowsExactlyAsync<HttpRequestException>(
+            () => adapter.SendNoContentAsync(new RequestInformation { HttpMethod = Method.GET, UrlTemplate = "{+baseurl}/v1/jobs" }));
+
+        Assert.AreEqual(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.AreEqual("token-1 token-2", string.Join(' ', sent));
+    }
+
+    // A custom credential that mints on every call: only the transport's own cap stops a second 401 retry.
+    private sealed class NewTokenEveryTime : IAccessTokenCredential
+    {
+        private int _issued;
+
+        public ValueTask<AccessToken> GetTokenAsync(ClientContext context, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(new AccessToken("token-" + ++_issued, DateTimeOffset.UtcNow.AddHours(1)));
+    }
+
+    [TestMethod]
     public async Task PublicSendAsyncEnforcesTimeoutAndObservesServerDateForKnownNonCachedOriginsOnly()
     {
         var initialNow = DateTimeOffset.FromUnixTimeSeconds(1800000000);

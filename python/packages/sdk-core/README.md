@@ -4,7 +4,7 @@ Credential primitives, an async HTTP transport, and a Kiota adapter for OneNexus
 Python SDKs. The Python counterpart of `@onenexus-team/sdk-core`.
 
 The language-agnostic credential design is documented in
-[`../../../README.md`](../../../README.md).
+the [repository README](https://github.com/onenexus-team/onenexus-sdks/blob/main/README.md).
 
 ## Design
 
@@ -31,12 +31,13 @@ credential contract.
 ### Renewal and rejected tokens
 
 The built-in credentials follow the shared rules in
-[Renewal and rejected tokens](../../../README.md#renewal-and-rejected-tokens).
+[Renewal and rejected tokens](https://github.com/onenexus-team/onenexus-sdks/blob/main/README.md#renewal-and-rejected-tokens).
 From 5 minutes before expiry (at most half the token's lifetime) until the refresh
-leeway, the first caller of `resolve()` or `resolve_sync()` that finds the token due
-renews it, if the credential can refresh, no refresh is running, and none failed in
-the last 10 seconds. That caller waits for the renewal and still gets the current
-token if it fails; every other caller gets the current token at once.
+leeway, `resolve()` returns the current token at once and starts one renewal in the
+background, if the credential can refresh, no refresh is running, and none failed in
+the last 10 seconds. `resolve_sync()` has nothing to run a renewal in, so the
+synchronous caller that finds the token due runs it and waits for it, and still gets
+the current token if it fails; every other caller gets the current token at once.
 
 When a service refuses a token, `invalidate(token)` on `TokenGrantCredentials`,
 `PrivateKeyJwtCredentials`, and the workload-identity credentials makes the next

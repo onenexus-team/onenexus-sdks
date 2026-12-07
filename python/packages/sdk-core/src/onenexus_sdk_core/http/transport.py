@@ -231,7 +231,14 @@ async def send_authorized_request(
                 and attempt < retry.limit
             ):
                 refreshed_401 = True
-                replacement = await credentials.resolve(context)
+                try:
+                    # After invalidating, this can mint a new token, which can fail. send()
+                    # without stream=True has already read and closed the response; closing
+                    # it here keeps that true if streaming is ever enabled.
+                    replacement = await credentials.resolve(context)
+                except BaseException:
+                    await response.aclose()
+                    raise
                 if replacement.access_token != token.access_token:
                     await response.aclose()
                     token = replacement
