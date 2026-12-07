@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { AccessToken } from '../../src/credentials/credentials.js';
 import { AuthenticationError, StaleCredentialsError } from '../../src/credentials/credentials.js';
@@ -146,6 +146,57 @@ describe('TokenGrantCredentials', () => {
         expect(first.accessToken).toBe('first-at');
         expect(second.accessToken).toBe('second-at');
         expect(mock.tokenRequests[1]!.form['refresh_token']).toBe('rt-2');
+    });
+
+    it('returns the token inside the renewal window without trying to refresh when it cannot', async () => {
+        const refresh = vi.spyOn(
+            TokenGrantCredentials.prototype as unknown as { refresh(): Promise<unknown> },
+            'refresh',
+        );
+        try {
+            const context = testContext();
+            const token = { ...fixtureToken, expiresAt: new Date(Date.now() + 4 * 60_000) };
+            const credentials = new TokenGrantCredentials({ token, clientId: 'onenexus-portal' });
+
+            await expect(credentials.resolve(context)).resolves.toBe(token);
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            expect(refresh).not.toHaveBeenCalled();
+        } finally {
+            refresh.mockRestore();
+        }
+    });
+
+    it('invalidate() makes the next resolve refresh with the kept refresh token', async () => {
+        mock.queueTokenResponse({ access_token: 'after-invalidate', expires_in: 3600 });
+
+        const context = testContext();
+        const credentials = new TokenGrantCredentials({
+            token: fixtureToken,
+            refreshToken: 'kept-rt',
+            issuer: mock.issuer,
+            clientId: 'onenexus-portal',
+        });
+
+        credentials.invalidate(fixtureToken);
+        expect(mock.tokenRequests).toHaveLength(0);
+        expect(credentials.snapshot()).toMatchObject({
+            token: fixtureToken,
+            refreshToken: 'kept-rt',
+        });
+
+        const token = await credentials.resolve(context);
+        expect(token.accessToken).toBe('after-invalidate');
+        expect(mock.tokenRequests).toHaveLength(1);
+        expect(mock.tokenRequests[0]!.form['refresh_token']).toBe('kept-rt');
+    });
+
+    it('invalidate() is a no-op without a refresh-token grant', async () => {
+        const context = testContext();
+        const credentials = new TokenGrantCredentials({ token: fixtureToken, refreshToken: 'rt' });
+
+        credentials.invalidate(fixtureToken);
+
+        await expect(credentials.resolve(context)).resolves.toBe(fixtureToken);
     });
 
     it('maps refresh-token 401s to AuthenticationError', async () => {

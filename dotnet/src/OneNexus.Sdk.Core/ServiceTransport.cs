@@ -190,6 +190,11 @@ internal static class ServiceTransport
                 {
                     _sdk.ObserveResponseDate(response);
                 }
+                if (response.StatusCode == HttpStatusCode.Unauthorized && token is not null)
+                {
+                    // Report every refusal, retried or not. The credential drops only its own cached token, so routed tokens are safe to report.
+                    _credentials?.Invalidate(token);
+                }
                 if (response.IsSuccessStatusCode || attempt >= maxRetries)
                 {
                     return response;

@@ -70,6 +70,14 @@ public interface IAccessTokenCredential
 {
     /// <summary>Resolves an access token using the service clock and refresh leeway.</summary>
     ValueTask<AccessToken> GetTokenAsync(ClientContext context, CancellationToken cancellationToken = default);
+
+    /// <summary>Reports that a service refused <paramref name="token"/> before it expired, for example with a 401 response.</summary>
+    /// <remarks>
+    /// SDK transports call this for every 401 response to a request that carried a token, before their one retry.
+    /// A credential that can get a new token stops returning the refused one, so the next <see cref="GetTokenAsync"/> waits for a new one.
+    /// Implementations must not block, start a refresh or throw. The default implementation does nothing.
+    /// </remarks>
+    void Invalidate(AccessToken token) { }
 }
 
 /// <summary>Provides a server-adjusted clock for credential expiry and refresh.</summary>
@@ -104,24 +112,38 @@ public sealed class StaleCredentialsException : InvalidOperationException
 }
 
 /// <summary>Shares one grant acquisition across concurrent callers of a credential.</summary>
+/// <remarks>
+/// A token with 5 minutes or less left (at most half its lifetime) is still returned at once while one refresh runs in the background.
+/// A failed background refresh reaches no caller, and the next one starts no sooner than 10 seconds later.
+/// </remarks>
 public abstract class CachedCredentials : IAccessTokenCredential
 {
+    private static readonly TimeSpan RenewalWindow = TimeSpan.FromMinutes(5);
+
+    // How long a failed renewal holds off the next one, and how old a token must be before a refusal drops it.
+    private static readonly TimeSpan MinimumInterval = TimeSpan.FromSeconds(10);
+
     private readonly Lock _refreshGate = new Lock();
-    private TokenGrant? _grant;
+    private Entry? _entry;
+    private Stamp? _lastFailure;
     private Task<AccessToken>? _refresh;
 
-    private protected CachedCredentials(TokenGrant? grant = null) => _grant = grant;
+    private protected CachedCredentials(TokenGrant? grant = null) => _entry = grant is null ? null : new Entry(grant, StoredAt: null);
 
-    private protected TokenGrant? CurrentGrant => Volatile.Read(ref _grant);
+    private protected TokenGrant? CurrentGrant => Volatile.Read(ref _entry)?.Grant;
+
+    /// <summary>Whether this credential can get a new token when the cached one nears expiry or is refused.</summary>
+    private protected virtual bool CanRefresh => true;
 
     /// <inheritdoc/>
     public ValueTask<AccessToken> GetTokenAsync(ClientContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
         cancellationToken.ThrowIfCancellationRequested();
-        if (GetFreshToken(context) is AccessToken cached)
+        AccessToken? usable = GetUsableToken(context, out var renew);
+        if (usable is not null && !renew)
         {
-            return ValueTask.FromResult(cached);
+            return ValueTask.FromResult(usable);
         }
 
         TaskCompletionSource? gate = null;
@@ -130,10 +152,12 @@ public abstract class CachedCredentials : IAccessTokenCredential
         {
             if (_refresh is null || _refresh.IsCompleted)
             {
-                // Another caller may have finished refreshing while we waited for the gate.
-                if (GetFreshToken(context) is AccessToken refreshed)
+                // Another caller may have refreshed, or a renewal may have failed, while we waited for the gate.
+                usable = GetUsableToken(context, out renew);
+                var failedRecently = Volatile.Read(ref _lastFailure) is Stamp failure && failure.Age < MinimumInterval;
+                if (usable is not null && (!renew || failedRecently))
                 {
-                    return ValueTask.FromResult(refreshed);
+                    return ValueTask.FromResult(usable);
                 }
 
                 gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -142,7 +166,8 @@ public abstract class CachedCredentials : IAccessTokenCredential
                 _ = started.ContinueWith(
                     static (task, state) =>
                     {
-                        // Waiters cancel independently via WaitAsync; mark observed so an abandoned failed refresh never raises UnobservedTaskException.
+                        // Waiters cancel independently via WaitAsync and a background renewal has none; mark observed so a failed
+                        // refresh nobody awaits never raises UnobservedTaskException.
                         if (task.IsFaulted)
                         {
                             _ = task.Exception;
@@ -166,33 +191,99 @@ public abstract class CachedCredentials : IAccessTokenCredential
 
         gate?.TrySetResult();
 
-        // Cancel only this wait. Other callers can still use the grant being acquired.
-        return new ValueTask<AccessToken>(refresh.WaitAsync(cancellationToken));
+        // A usable token is returned while it renews. Otherwise cancel only this wait: other callers can still use the grant being acquired.
+        return usable is not null ? ValueTask.FromResult(usable) : new ValueTask<AccessToken>(refresh.WaitAsync(cancellationToken));
     }
 
-    private AccessToken? GetFreshToken(ClientContext context)
+    /// <summary>Stops returning <paramref name="token"/> after a service refused it, so the next <see cref="GetTokenAsync"/> waits for a new one.</summary>
+    /// <remarks>
+    /// Does nothing unless <paramref name="token"/> is still the cached token, was obtained at least 10 seconds ago, and this credential
+    /// can get another. The rest of the grant, such as the refresh token, is kept. Never blocks, throws or starts a refresh.
+    /// </remarks>
+    public void Invalidate(AccessToken token)
     {
-        AccessToken? token = CurrentGrant?.AccessToken;
-        if (token is null)
+        ArgumentNullException.ThrowIfNull(token);
+        Entry? entry = Volatile.Read(ref _entry);
+        if (entry is null
+            || entry.Rejected
+            || !string.Equals(entry.Grant.AccessToken.Value, token.Value, StringComparison.Ordinal)
+            || (entry.StoredAt is Stamp stored && stored.Age < MinimumInterval)
+            || !CanRefresh)
+        {
+            return;
+        }
+
+        // Fails harmlessly if a refresh stored a new grant meanwhile: a newly stored token is never rejected.
+        Interlocked.CompareExchange(ref _entry, entry with { Rejected = true }, entry);
+    }
+
+    // The cached token while it is present, not refused and outside the refresh leeway. renew is true when it is also inside the renewal
+    // window and the credential can replace it. Both windows shrink to half the token's lifetime when that is known.
+    private AccessToken? GetUsableToken(ClientContext context, out bool renew)
+    {
+        renew = false;
+        Entry? entry = Volatile.Read(ref _entry);
+        if (entry is null || entry.Rejected)
         {
             return null;
         }
 
+        AccessToken token = entry.Grant.AccessToken;
         TimeSpan leeway = context.RefreshLeeway;
-        if (token.Lifetime is TimeSpan lifetime && lifetime / 2 < leeway)
+        TimeSpan window = RenewalWindow;
+        if (token.Lifetime is TimeSpan lifetime)
         {
-            leeway = lifetime / 2;
+            TimeSpan half = lifetime / 2;
+            leeway = leeway < half ? leeway : half;
+            window = window < half ? window : half;
         }
-        return token.ExpiresAt - context.UtcNow > leeway ? token : null;
+
+        TimeSpan remaining = token.ExpiresAt - context.UtcNow;
+        if (remaining <= leeway)
+        {
+            return null;
+        }
+        renew = remaining <= window && CanRefresh;
+        return token;
     }
 
     private async Task<AccessToken> RefreshAndStoreAsync(ClientContext context, Task start)
     {
         await start.ConfigureAwait(false);
-        TokenGrant grant = await RefreshAsync(context).ConfigureAwait(false);
-        Volatile.Write(ref _grant, grant);
+        TokenGrant grant;
+        try
+        {
+            grant = await RefreshAsync(context).ConfigureAwait(false);
+        }
+        catch
+        {
+            Volatile.Write(ref _lastFailure, new Stamp(context.Clock));
+            throw;
+        }
+
+        Volatile.Write(ref _entry, new Entry(grant, new Stamp(context.Clock)));
+        Volatile.Write(ref _lastFailure, null);
         return grant.AccessToken;
     }
 
     private protected abstract Task<TokenGrant> RefreshAsync(ClientContext context);
+
+    // One immutable value, so Invalidate never pairs a token with another token's age. StoredAt is null for the grant given at
+    // construction, which counts as old.
+    private sealed record Entry(TokenGrant Grant, Stamp? StoredAt, bool Rejected = false);
+
+    // A monotonic instant together with the clock that took it, since Invalidate has no ClientContext to measure the age with.
+    private sealed class Stamp
+    {
+        private readonly TimeProvider _clock;
+        private readonly long _timestamp;
+
+        internal Stamp(TimeProvider clock)
+        {
+            _clock = clock;
+            _timestamp = clock.GetTimestamp();
+        }
+
+        internal TimeSpan Age => _clock.GetElapsedTime(_timestamp);
+    }
 }

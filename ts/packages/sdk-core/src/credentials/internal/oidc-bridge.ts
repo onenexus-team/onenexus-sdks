@@ -313,37 +313,82 @@ export class RetryableLazy<T> {
     }
 }
 
+/** The renewal window opens this long before expiry (clamped to half the token lifetime). */
+const RENEWAL_WINDOW_MS = 5 * 60_000;
+
+/**
+ * Shortest gap between token requests the cache starts on its own: no renewal
+ * within this long after a failed refresh, and no invalidation of a token
+ * stored less than this long ago.
+ */
+const MIN_REFRESH_INTERVAL_MS = 10_000;
+
 interface CachedToken {
     readonly token: AccessToken;
     readonly lifetimeMs?: number | undefined;
 }
 
+interface CacheEntry extends CachedToken {
+    /** When the token was stored, on the clock that measured it; absent for a token given at construction. */
+    readonly stored?: { readonly clock: Clock; readonly atMs: number };
+    /** Set by {@link TokenCache.invalidate}; a rejected token is never returned again. */
+    rejected?: boolean;
+}
+
+/**
+ * Whether `atMs` is less than {@link MIN_REFRESH_INTERVAL_MS} from `nowMs`. A time that far ahead of
+ * now (the server clock was corrected backwards) counts as long ago, so a correction cannot stall
+ * renewals or invalidation until the clock catches up.
+ */
+function isRecent(nowMs: number, atMs: number): boolean {
+    return Math.abs(nowMs - atMs) < MIN_REFRESH_INTERVAL_MS;
+}
+
+/** `windowMs`, clamped to half the token lifetime when it is known. */
+function clampToLifetime(windowMs: number, lifetimeMs: number | undefined): number {
+    return lifetimeMs === undefined ? windowMs : Math.min(windowMs, lifetimeMs / 2);
+}
+
 /**
  * Cached access token plus single-flight refresh, shared by every built-in
- * credential.
+ * credential. See "Renewal and rejected tokens" in the repository `README.md`.
  */
 export class TokenCache {
-    private cached: CachedToken | undefined;
+    private cached: CacheEntry | undefined;
     private inFlight: Promise<AccessToken> | undefined;
+    private failedAtMs: number | undefined;
+    private readonly canRefresh: () => boolean;
 
-    constructor(initial?: AccessToken) {
+    /**
+     * @param initial Token to start with; it counts as old for {@link invalidate}.
+     * @param canRefresh Whether the credential can get another token right now.
+     */
+    constructor(initial?: AccessToken, canRefresh: () => boolean = () => true) {
         if (initial !== undefined) this.cached = { token: initial };
+        this.canRefresh = canRefresh;
     }
 
+    /** The stored token, even when it is stale or rejected. */
     get token(): AccessToken | undefined {
         return this.cached?.token;
     }
 
     /**
-     * The cached token if it is outside the refresh window (`min(leewayMs, lifetime / 2)`).
+     * The cached token if it is usable: not rejected and outside the refresh
+     * leeway (`min(leewayMs, lifetime / 2)`).
      */
     fresh(context: ClientContext, leewayMs: number): AccessToken | undefined {
-        if (this.cached === undefined) return undefined;
+        if (this.cached === undefined || this.cached.rejected === true) return undefined;
         const { token, lifetimeMs } = this.cached;
-        const leeway = lifetimeMs === undefined ? leewayMs : Math.min(leewayMs, lifetimeMs / 2);
-        return token.expiresAt.getTime() - context.clock.serverNow() > leeway ? token : undefined;
+        const remainingMs = token.expiresAt.getTime() - context.clock.serverNow();
+        return remainingMs > clampToLifetime(leewayMs, lifetimeMs) ? token : undefined;
     }
 
+    /**
+     * A usable token is returned at once; inside the renewal window this also
+     * starts a refresh the caller does not wait for. Without a usable token,
+     * every caller waits for one shared refresh.
+     */
     resolve(
         context: ClientContext,
         leewayMs: number,
@@ -351,26 +396,66 @@ export class TokenCache {
         refresh: () => Promise<CachedToken>,
     ): Promise<AccessToken> {
         if (signal?.aborted) return Promise.reject(abortReason(signal));
-        const fresh = this.fresh(context, leewayMs);
-        if (fresh !== undefined) return Promise.resolve(fresh);
-
-        if (this.inFlight === undefined) {
-            const started: Promise<AccessToken> = Promise.resolve()
-                .then(refresh)
-                .then(
-                    (result) => {
-                        this.cached = result;
-                        if (this.inFlight === started) this.inFlight = undefined;
-                        return result.token;
-                    },
-                    (error: unknown) => {
-                        if (this.inFlight === started) this.inFlight = undefined;
-                        throw error;
-                    },
-                );
-            started.catch(() => {});
-            this.inFlight = started;
+        const usable = this.fresh(context, leewayMs);
+        if (usable === undefined) {
+            return raceAbort(this.inFlight ?? this.startRefresh(context, refresh), signal);
         }
-        return raceAbort(this.inFlight, signal);
+        if (this.inFlight === undefined && this.renewalDue(context) && this.canRefresh()) {
+            void this.startRefresh(context, refresh);
+        }
+        return Promise.resolve(usable);
+    }
+
+    /**
+     * Stop using `token` if it is the cached one, was stored at least
+     * {@link MIN_REFRESH_INTERVAL_MS} ago and the credential can refresh.
+     * Never throws, blocks, or starts a refresh.
+     */
+    invalidate(token: AccessToken): void {
+        const entry = this.cached;
+        if (entry === undefined || entry.token.accessToken !== token.accessToken) return;
+        const { stored } = entry;
+        if (stored !== undefined && isRecent(stored.clock.serverNow(), stored.atMs)) return;
+        if (this.canRefresh()) entry.rejected = true;
+    }
+
+    /** Whether the cached token is inside the renewal window and no refresh failed recently. */
+    private renewalDue(context: ClientContext): boolean {
+        if (this.cached === undefined) return false;
+        const { token, lifetimeMs } = this.cached;
+        const nowMs = context.clock.serverNow();
+        return (
+            token.expiresAt.getTime() - nowMs <= clampToLifetime(RENEWAL_WINDOW_MS, lifetimeMs) &&
+            (this.failedAtMs === undefined || !isRecent(nowMs, this.failedAtMs))
+        );
+    }
+
+    private startRefresh(
+        context: ClientContext,
+        refresh: () => Promise<CachedToken>,
+    ): Promise<AccessToken> {
+        const started: Promise<AccessToken> = Promise.resolve()
+            .then(refresh)
+            .then(
+                (result) => {
+                    const { clock } = context;
+                    this.cached = {
+                        token: result.token,
+                        lifetimeMs: result.lifetimeMs,
+                        stored: { clock, atMs: clock.serverNow() },
+                    };
+                    this.failedAtMs = undefined;
+                    if (this.inFlight === started) this.inFlight = undefined;
+                    return result.token;
+                },
+                (error: unknown) => {
+                    this.failedAtMs = context.clock.serverNow();
+                    if (this.inFlight === started) this.inFlight = undefined;
+                    throw error;
+                },
+            );
+        started.catch(() => {});
+        this.inFlight = started;
+        return started;
     }
 }

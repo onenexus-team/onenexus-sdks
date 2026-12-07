@@ -302,6 +302,49 @@ public sealed class OneNexusSdkTests
     }
 
     [TestMethod]
+    public async Task UnauthorizedResponseInvalidatesTheTokenSoTheRetryCarriesANewOne()
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.FromUnixTimeSeconds(1800000000));
+        var issued = 0;
+        var sent = new List<string?>();
+        var statuses = new Queue<HttpStatusCode>();
+        using var http = new HttpClient(new TestHandler((request, _) =>
+        {
+            if (request.RequestUri!.Host == "auth.example.test")
+            {
+                return Task.FromResult(TestHandler.Json($$"""{"access_token":"token-{{++issued}}","expires_in":3600}"""));
+            }
+            sent.Add(request.Headers.Authorization?.Parameter);
+            return Task.FromResult(new HttpResponseMessage(statuses.Dequeue()));
+        }));
+        using var sdk = new OneNexusSdk(new OneNexusSdkOptions { HttpClient = http, Context = new ClientContext(clock) });
+        WorkloadIdentityCredentials credentials = sdk.CreateWorkloadIdentityCredentials(
+            new OidcOptions(new Uri("https://auth.example.test")) { TokenEndpoint = new Uri("https://auth.example.test/connect/token") },
+            _ => Task.FromResult("subject"));
+        IRequestAdapter adapter = sdk.CreateRequestAdapter(new Uri("https://service.example.test"), credentials);
+        Task Send(Method method) => adapter.SendNoContentAsync(new RequestInformation { HttpMethod = method, UrlTemplate = "{+baseurl}/v1/jobs" });
+        await credentials.GetTokenAsync(sdk.Context);
+
+        // The refused token is 10 seconds old, so it is dropped and the one retry carries a new token.
+        clock.Advance(TimeSpan.FromSeconds(10));
+        statuses.Enqueue(HttpStatusCode.Unauthorized);
+        statuses.Enqueue(HttpStatusCode.NoContent);
+        await Send(Method.GET);
+
+        // The new token is too young to drop, so re-resolving returns it again and the 401 is surfaced without a retry.
+        statuses.Enqueue(HttpStatusCode.Unauthorized);
+        HttpRequestException refused = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => Send(Method.GET));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, refused.StatusCode);
+
+        // A POST without an idempotency key is never retried, but its 401 still drops the token for the next request.
+        clock.Advance(TimeSpan.FromSeconds(10));
+        statuses.Enqueue(HttpStatusCode.Unauthorized);
+        await Assert.ThrowsExactlyAsync<HttpRequestException>(() => Send(Method.POST));
+        Assert.AreEqual("token-3", (await credentials.GetTokenAsync(sdk.Context)).Value);
+        Assert.AreEqual("token-1 token-2 token-2 token-2", string.Join(' ', sent));
+    }
+
+    [TestMethod]
     public async Task PublicSendAsyncEnforcesTimeoutAndObservesServerDateForKnownNonCachedOriginsOnly()
     {
         var initialNow = DateTimeOffset.FromUnixTimeSeconds(1800000000);

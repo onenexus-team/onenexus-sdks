@@ -12,9 +12,11 @@ from onenexus_cas_client import AssumeS3RoleResponse
 from onenexus_sdk_core import (
     AccessToken,
     ClientContext,
+    ForbiddenError,
     OneNexusSdk,
     PrivateKeyJwtCredentials,
     SystemClock,
+    UnauthenticatedError,
     UnavailableError,
 )
 
@@ -269,6 +271,38 @@ def test_create_s3_client_uses_credentials_endpoint_and_region() -> None:
     assert s3.meta.region_name == "us-test-1"
     # Still lazy until an actual S3 call signs a request.
     assert credentials.resolve_sync_calls == 0
+
+
+def test_refused_token_is_invalidated_before_the_error_is_raised() -> None:
+    class InvalidatingCredentials(SyncStaticCredentials):
+        def __init__(self) -> None:
+            super().__init__()
+            self.invalidated: list[AccessToken] = []
+
+        def invalidate(self, token: AccessToken) -> None:
+            self.invalidated.append(token)
+
+    credentials = InvalidatingCredentials()
+    statuses = iter([403, 401])
+
+    def handle(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(next(statuses), json={"detail": "refused"})
+
+    bridge = WorkloadIdentityS3Credentials(
+        cas_base_url="https://auth.test.invalid",
+        role_name="S3ObjectFullAccess",
+        credentials=credentials,
+        s3_endpoint_url="https://s3.test.invalid",
+        transport=httpx.MockTransport(handle),
+    )
+
+    with pytest.raises(ForbiddenError):
+        bridge._assume_sync()
+    assert credentials.invalidated == []
+
+    with pytest.raises(UnauthenticatedError):
+        bridge._assume_sync()
+    assert [t.access_token for t in credentials.invalidated] == ["cas-at"]
 
 
 def test_bridge_uses_finite_default_timeout_observes_date_and_accepts_sdk() -> None:

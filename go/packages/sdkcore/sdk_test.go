@@ -515,3 +515,60 @@ func TestSystemClockSkewObservation(t *testing.T) {
 		t.Fatalf("advanced clock.Now() = %v, want %v", clock.Now(), serverTime.Add(10*time.Second))
 	}
 }
+
+// scriptedRoundTripper answers requests with statuses in order and records the
+// Authorization header of each request.
+type scriptedRoundTripper struct {
+	statuses []int
+	auths    []string
+}
+
+func (s *scriptedRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.auths = append(s.auths, req.Header.Get("Authorization"))
+	status := s.statuses[0]
+	s.statuses = s.statuses[1:]
+	return &http.Response{
+		StatusCode: status,
+		Body:       io.NopCloser(strings.NewReader("")),
+		Header:     make(http.Header),
+		Request:    req,
+	}, nil
+}
+
+func TestTransportInvalidatesTokenOn401(t *testing.T) {
+	t.Parallel()
+
+	clock := newManualClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+	var mintCalls atomic.Int32
+	cache := sdkcore.NewTokenCache(func(context.Context, *sdkcore.TokenGrant) (sdkcore.TokenGrant, error) {
+		mintCalls.Add(1)
+		return sdkcore.TokenGrant{AccessToken: hourToken(clock, "minted")}, nil
+	}, clock, sdkcore.DefaultRefreshLeeway)
+	cache.Seed(sdkcore.TokenGrant{AccessToken: hourToken(clock, "seeded")})
+
+	rt := &scriptedRoundTripper{statuses: []int{http.StatusForbidden, http.StatusUnauthorized, http.StatusOK}}
+	transport := &sdkcore.Transport{Base: rt, BaseURL: "https://service.example.com", Credentials: cache}
+	var got []int
+	for range 3 {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://service.example.com/v1/items", nil)
+		if err != nil {
+			t.Fatalf("NewRequest failed: %v", err)
+		}
+		resp, err := transport.RoundTrip(req)
+		if err != nil {
+			t.Fatalf("RoundTrip failed: %v", err)
+		}
+		resp.Body.Close()
+		got = append(got, resp.StatusCode)
+	}
+
+	// A 403 keeps the token. A 401 is returned to the caller without a retry,
+	// and the next request carries a new token.
+	wantAuths := []string{"Bearer seeded", "Bearer seeded", "Bearer minted"}
+	if strings.Join(rt.auths, ",") != strings.Join(wantAuths, ",") {
+		t.Fatalf("Authorization headers = %v, want %v", rt.auths, wantAuths)
+	}
+	if got[1] != http.StatusUnauthorized || mintCalls.Load() != 1 {
+		t.Fatalf("statuses = %v with mintCalls=%d, want the 401 returned and 1 mint", got, mintCalls.Load())
+	}
+}

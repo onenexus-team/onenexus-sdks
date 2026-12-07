@@ -135,6 +135,211 @@ describe('TokenCache single-flight resilience', () => {
     });
 });
 
+describe('TokenCache renewal window and invalidation', () => {
+    const HOUR_MS = 3_600_000;
+    const START_MS = 1_700_000_000_000;
+    /** Lets settled refreshes run their handlers; no real-time wait. */
+    const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+    /** A cache holding `tok-1` (lifetime `lifetimeMs`, stored at `START_MS`) and a settable clock. */
+    async function seeded(lifetimeMs = HOUR_MS, refreshLeewayMs = 30_000) {
+        const state = { nowMs: START_MS };
+        const ctx: ClientContext = {
+            clock: new SystemClock(() => state.nowMs),
+            refreshLeewayMs,
+        };
+        const cache = new TokenCache();
+        await cache.resolve(ctx, refreshLeewayMs, undefined, () =>
+            Promise.resolve(makeEntry('tok-1', START_MS, lifetimeMs)),
+        );
+        let refreshes = 0;
+        const counting = (next: () => Promise<CachedEntry>) => () => {
+            refreshes += 1;
+            return next();
+        };
+        return {
+            ctx,
+            cache,
+            /** Sets the clock to `remainingMs` before `tok-1` expires. */
+            leftOnToken: (remainingMs: number) => {
+                state.nowMs = START_MS + lifetimeMs - remainingMs;
+            },
+            advance: (byMs: number) => {
+                state.nowMs += byMs;
+            },
+            now: () => state.nowMs,
+            refreshes: () => refreshes,
+            resolve: (refresh: () => Promise<CachedEntry>) =>
+                cache.resolve(ctx, refreshLeewayMs, undefined, counting(refresh)),
+        };
+    }
+
+    it('returns the current token inside the renewal window while one background refresh runs', async () => {
+        const t = await seeded();
+        t.leftOnToken(4 * 60_000);
+        const gate = deferred<CachedEntry>();
+
+        const tokens = await Promise.all([
+            t.resolve(() => gate.promise),
+            t.resolve(() => gate.promise),
+            t.resolve(() => gate.promise),
+        ]);
+        expect(tokens.map((token) => token.accessToken)).toEqual(['tok-1', 'tok-1', 'tok-1']);
+        expect(t.refreshes()).toBe(1);
+
+        gate.resolve(makeEntry('tok-2', t.now(), HOUR_MS));
+        await flush();
+        const renewed = await t.resolve(() => Promise.reject(new Error('should not refresh')));
+        expect(renewed.accessToken).toBe('tok-2');
+        expect(t.refreshes()).toBe(1);
+    });
+
+    it('keeps the token when a renewal fails, with no unhandled rejection, and retries only after 10 s', async () => {
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown) => {
+            unhandled.push(reason);
+        };
+        process.on('unhandledRejection', onUnhandled);
+        try {
+            const t = await seeded();
+            t.leftOnToken(4 * 60_000);
+            const failing = () => Promise.reject(new Error('CAS down'));
+
+            expect((await t.resolve(failing)).accessToken).toBe('tok-1');
+            await flush();
+            expect(t.refreshes()).toBe(1);
+            expect(unhandled).toEqual([]);
+
+            t.advance(9_999);
+            expect((await t.resolve(failing)).accessToken).toBe('tok-1');
+            await flush();
+            expect(t.refreshes()).toBe(1);
+
+            t.advance(1);
+            const recovered = makeEntry('tok-2', t.now(), HOUR_MS);
+            expect((await t.resolve(() => Promise.resolve(recovered))).accessToken).toBe('tok-1');
+            await flush();
+            expect(t.refreshes()).toBe(2);
+            expect((await t.resolve(failing)).accessToken).toBe('tok-2');
+            expect(unhandled).toEqual([]);
+        } finally {
+            process.off('unhandledRejection', onUnhandled);
+        }
+    });
+
+    it('makes every caller wait for the refresh and get its error at the leeway, even right after a failed renewal', async () => {
+        const t = await seeded();
+        t.leftOnToken(35_000);
+        expect((await t.resolve(() => Promise.reject(new Error('first outage')))).accessToken).toBe(
+            'tok-1',
+        );
+        await flush();
+
+        t.advance(5_000); // 30 s left: not usable any more, the 10 s retry interval does not apply
+        const gate = deferred<CachedEntry>();
+        const callers = [t.resolve(() => gate.promise), t.resolve(() => gate.promise)];
+        gate.reject(new Error('CAS down'));
+        for (const caller of callers) await expect(caller).rejects.toThrow('CAS down');
+        expect(t.refreshes()).toBe(2);
+    });
+
+    it('does not renew a short-lived token early: both windows clamp to half its lifetime', async () => {
+        const t = await seeded(60_000);
+        t.leftOnToken(30_001);
+        expect((await t.resolve(() => Promise.reject(new Error('too early')))).accessToken).toBe(
+            'tok-1',
+        );
+        await flush();
+        expect(t.refreshes()).toBe(0);
+
+        t.leftOnToken(30_000);
+        const next = makeEntry('tok-2', t.now(), 60_000);
+        expect((await t.resolve(() => Promise.resolve(next))).accessToken).toBe('tok-2');
+        expect(t.refreshes()).toBe(1);
+    });
+
+    it('has no renewal window when the refresh leeway is 5 minutes or more', async () => {
+        const t = await seeded(HOUR_MS, 5 * 60_000);
+        t.leftOnToken(5 * 60_000 + 1);
+        expect((await t.resolve(() => Promise.reject(new Error('too early')))).accessToken).toBe(
+            'tok-1',
+        );
+        await flush();
+        expect(t.refreshes()).toBe(0);
+    });
+
+    it('starts no renewal when the credential cannot refresh', async () => {
+        const nowMs = START_MS;
+        const ctx = makeContext(nowMs);
+        const token = makeEntry('static', nowMs, 4 * 60_000).token;
+        const cache = new TokenCache(token, () => false);
+        let refreshes = 0;
+
+        const resolved = await cache.resolve(ctx, 30_000, undefined, () => {
+            refreshes += 1;
+            return Promise.reject(new Error('cannot refresh'));
+        });
+        await flush();
+        expect(resolved).toBe(token);
+        expect(refreshes).toBe(0);
+    });
+
+    it('invalidate() drops the cached token only once it is 10 s old, never starting a refresh itself', async () => {
+        const t = await seeded();
+        const tok1 = makeEntry('tok-1', START_MS, HOUR_MS).token;
+        const next = makeEntry('tok-2', START_MS, HOUR_MS);
+
+        t.advance(9_999);
+        t.cache.invalidate(tok1);
+        expect((await t.resolve(() => Promise.resolve(next))).accessToken).toBe('tok-1');
+
+        t.advance(1);
+        t.cache.invalidate({ ...tok1, accessToken: 'another-token' });
+        expect((await t.resolve(() => Promise.resolve(next))).accessToken).toBe('tok-1');
+
+        t.cache.invalidate(tok1);
+        await flush();
+        expect(t.refreshes()).toBe(0);
+        expect(t.cache.token?.accessToken).toBe('tok-1');
+        expect((await t.resolve(() => Promise.resolve(next))).accessToken).toBe('tok-2');
+        expect(t.refreshes()).toBe(1);
+
+        // The newly stored token is young, so invalidating it right away is a no-op.
+        t.cache.invalidate(next.token);
+        expect((await t.resolve(() => Promise.reject(new Error('no refresh')))).accessToken).toBe(
+            'tok-2',
+        );
+        expect(t.refreshes()).toBe(1);
+    });
+
+    it('invalidate() counts a token stored more than 10 s ahead of a clock set back as old', async () => {
+        const t = await seeded();
+        const tok1 = makeEntry('tok-1', START_MS, HOUR_MS).token;
+
+        t.advance(-60_000);
+        t.cache.invalidate(tok1);
+        const next = makeEntry('tok-2', START_MS, HOUR_MS);
+        expect((await t.resolve(() => Promise.resolve(next))).accessToken).toBe('tok-2');
+    });
+
+    it('invalidate() treats a token given at construction as old and ignores it when the credential cannot refresh', async () => {
+        const ctx = makeContext(START_MS);
+        const initial = makeEntry('initial', START_MS, HOUR_MS).token;
+        const replacement = makeEntry('replacement', START_MS, HOUR_MS);
+
+        const refreshable = new TokenCache(initial);
+        refreshable.invalidate(initial);
+        const renewed = await refreshable.resolve(ctx, 30_000, undefined, () =>
+            Promise.resolve(replacement),
+        );
+        expect(renewed.accessToken).toBe('replacement');
+
+        const fixed = new TokenCache(initial, () => false);
+        fixed.invalidate(initial);
+        expect(fixed.fresh(ctx, 30_000)).toBe(initial);
+    });
+});
+
 describe('toTokenGrant strict validation', () => {
     const clock = new SystemClock(() => 1_700_000_000_000);
 

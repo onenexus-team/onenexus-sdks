@@ -46,7 +46,7 @@ class TokenGrantCredentials:
         elif sdk is not None and server_metadata is None and refresh_token is not None:
             resolved_issuer = sdk.resolve_issuer()
 
-        self._cache = _oidc.TokenCache(initial=token)
+        self._cache = _oidc.TokenCache(initial=token, can_refresh=self._can_refresh)
         self._discovery = _oidc.DiscoveryCache(resolved_issuer, server_metadata)
         self._refresh_token = refresh_token
         self._id_token = id_token
@@ -90,6 +90,15 @@ class TokenGrantCredentials:
         return self._cache.get_or_refresh_sync(
             context.clock, leeway, lambda: self._refresh_sync(context)
         )
+
+    def invalidate(self, token: AccessToken) -> None:
+        """Report that a service refused ``token``, so the next resolve gets a new one.
+
+        Takes effect only if ``token`` is the cached access token, was obtained at least
+        10 seconds ago, and a refresh-token grant is configured; the refresh token is
+        kept. Otherwise does nothing. Never raises, blocks, or starts a refresh.
+        """
+        self._cache.invalidate(token)
 
     def _can_refresh(self) -> bool:
         return (

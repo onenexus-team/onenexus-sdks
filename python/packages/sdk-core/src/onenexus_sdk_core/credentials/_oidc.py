@@ -13,7 +13,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -40,6 +40,13 @@ _AUTH_FAILURE_ERRORS = frozenset(
 #: Fallback access-token lifetime when the server omits ``expires_in``
 #: (the OAuth 2.0 default per RFC 6749 §5.1).
 _DEFAULT_EXPIRES_IN = timedelta(hours=1)
+
+#: A usable cached token this close to expiry is renewed early (clamped to half its lifetime).
+_RENEWAL_WINDOW = timedelta(minutes=5)
+
+#: No renewal starts this soon after a failed refresh, and a cached token younger than this
+#: is not invalidated: at most one token request per interval when a new token does not help.
+_MIN_REFRESH_INTERVAL = timedelta(seconds=10)
 
 JWT_BEARER_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 CLIENT_ASSERTION_JWT_TYPE = "client-authentication+jwt"
@@ -120,12 +127,17 @@ class TokenCache:
     - Serializes concurrent sync and async refreshes without blocking executor
       threads on async waits, and fails fast if ``get_or_refresh_sync`` is called
       on the event loop that owns an in-flight async refresh.
+    - Renews a usable token inside the renewal window in the one caller that finds
+      it due while no refresh runs and none failed recently; that caller waits for
+      the refresh and keeps the current token if it fails, other callers do not wait.
+      See "Renewal and rejected tokens" in the repository README.
     """
 
     def __init__(
         self,
         initial: AccessToken | None = None,
         initial_lifetime: timedelta | None = None,
+        can_refresh: Callable[[], bool] = lambda: True,
     ) -> None:
         self._state_lock = threading.Lock()
         self._refresh_cond = threading.Condition(self._state_lock)
@@ -135,22 +147,63 @@ class TokenCache:
         self._cached_lifetime: timedelta | None = initial_lifetime
         self._in_flight: dict[asyncio.AbstractEventLoop, asyncio.Future[AccessToken]] = {}
         self._refresh_owner_loop: asyncio.AbstractEventLoop | None = None
+        self._can_refresh = can_refresh
+        # Ages are read on the clock that stamped them, since invalidate() gets none.
+        # An initial token has no stamp and counts as old.
+        self._stored_at: tuple[Clock, datetime] | None = None
+        self._failed_at: tuple[Clock, datetime] | None = None
+        self._rejected = False
 
     @property
     def cached(self) -> AccessToken | None:
         with self._state_lock:
             return self._cached
 
-    def _fresh_locked(self, clock: Clock, leeway: timedelta) -> AccessToken | None:
+    def _usable_locked(self, clock: Clock, leeway: timedelta) -> tuple[AccessToken | None, bool]:
+        """Return the cached token if usable (else ``None``) and whether it is due for renewal."""
         token = self._cached
-        if token is None:
-            return None
-        effective = (
-            min(leeway, self._cached_lifetime / 2)
-            if self._cached_lifetime is not None
-            else leeway
+        if token is None or self._rejected:
+            return None, False
+        renewal = _RENEWAL_WINDOW
+        if self._cached_lifetime is not None:
+            half = self._cached_lifetime / 2
+            leeway, renewal = min(leeway, half), min(renewal, half)
+        remaining = token.expires_at - clock.server_now()
+        if remaining <= leeway:
+            return None, False
+        return token, remaining <= renewal
+
+    def _renewal_eligible_locked(self) -> bool:
+        """Whether a caller holding a token due for renewal should run the refresh itself."""
+        return (
+            not self._refresh_busy
+            and not self._in_flight
+            and (self._failed_at is None or not _recent(self._failed_at))
+            and self._can_refresh()
         )
-        return None if is_near_expiry(token, clock, effective) else token
+
+    def _store_locked(self, clock: Clock, token: AccessToken, lifetime: timedelta | None) -> None:
+        self._cached = token
+        self._cached_lifetime = lifetime
+        self._stored_at = (clock, clock.server_now())
+        self._failed_at = None
+        self._rejected = False
+
+    def invalidate(self, token: AccessToken) -> None:
+        """Stop using ``token`` if it is the cached one, old enough, and can be replaced.
+
+        Never raises, blocks, or starts a refresh; the next caller waits for one.
+        """
+        with self._state_lock:
+            cached = self._cached
+            if (
+                cached is None
+                or cached.access_token != token.access_token
+                or (self._stored_at is not None and _recent(self._stored_at))
+                or not self._can_refresh()
+            ):
+                return
+            self._rejected = True
 
     async def get_or_refresh(
         self,
@@ -163,9 +216,12 @@ class TokenCache:
         loop = asyncio.get_running_loop()
         leader = False
         with self._state_lock:
-            fresh = self._fresh_locked(clock, leeway)
-            if fresh is not None:
-                return fresh
+            current, due = self._usable_locked(clock, leeway)
+            # A usable token is returned at once, unless it is due for renewal and this
+            # caller is eligible to renew it. Eligibility means no future is in flight,
+            # so the renewing caller always leads a new one below.
+            if current is not None and not (due and self._renewal_eligible_locked()):
+                return current
             shared = self._in_flight.get(loop)
             if shared is None or shared.done():
                 shared = loop.create_future()
@@ -178,7 +234,14 @@ class TokenCache:
             shared.add_done_callback(_consume_future_exception)
             try:
                 task = loop.create_task(
-                    self._run_async_refresh(loop, clock, leeway, refresher, timeout=timeout)
+                    self._run_async_refresh(
+                        loop,
+                        clock,
+                        leeway,
+                        refresher,
+                        renewal=current is not None,
+                        timeout=timeout,
+                    )
                 )
             except BaseException as exc:
                 with self._state_lock:
@@ -207,7 +270,13 @@ class TokenCache:
             else:
                 task.add_done_callback(_finish)
 
-        return await _await_shared_future(loop, shared)
+        try:
+            return await _await_shared_future(loop, shared)
+        except Exception:
+            # A failed renewal reaches no caller: the current token stays in use.
+            if current is None:
+                raise
+            return current
 
     async def _acquire_refresh_async(self, loop: asyncio.AbstractEventLoop) -> None:
         with self._state_lock:
@@ -267,6 +336,7 @@ class TokenCache:
         leeway: timedelta,
         refresher: Callable[[], Awaitable[tuple[AccessToken, timedelta | None]]],
         *,
+        renewal: bool,
         timeout: float | None = None,  # noqa: ASYNC109
     ) -> AccessToken:
         acquired = False
@@ -275,14 +345,19 @@ class TokenCache:
                 await self._acquire_refresh_async(loop)
                 acquired = True
                 with self._state_lock:
-                    fresh = self._fresh_locked(clock, leeway)
-                    if fresh is not None:
+                    # Another refresh may have finished meanwhile. Waiters take any usable
+                    # token; a renewal still replaces one that is due.
+                    fresh, due = self._usable_locked(clock, leeway)
+                    if fresh is not None and not (renewal and due):
                         return fresh
                 token, lifetime = await refresher()
                 with self._state_lock:
-                    self._cached = token
-                    self._cached_lifetime = lifetime
+                    self._store_locked(clock, token, lifetime)
                 return token
+        except Exception:
+            with self._state_lock:
+                self._failed_at = (clock, clock.server_now())
+            raise
         finally:
             if acquired:
                 with self._state_lock:
@@ -300,9 +375,9 @@ class TokenCache:
             running_loop = None
 
         with self._refresh_cond:
-            fresh = self._fresh_locked(clock, leeway)
-            if fresh is not None:
-                return fresh
+            current, due = self._usable_locked(clock, leeway)
+            if current is not None and not (due and self._renewal_eligible_locked()):
+                return current
             if running_loop is not None and (
                 running_loop is self._refresh_owner_loop or running_loop in self._in_flight
             ):
@@ -310,20 +385,29 @@ class TokenCache:
                     "Cannot call resolve_sync() on the event loop that owns an in-flight "
                     "async credential refresh; await resolve() instead."
                 )
+            # A renewing caller found no refresh busy and kept the lock, so only
+            # waiters need to wait and re-check.
             while self._refresh_busy:
                 self._refresh_cond.wait()
-            fresh = self._fresh_locked(clock, leeway)
-            if fresh is not None:
-                return fresh
+            if current is None:
+                fresh, _ = self._usable_locked(clock, leeway)
+                if fresh is not None:
+                    return fresh
             self._refresh_busy = True
             self._refresh_owner_loop = None
 
         try:
             token, lifetime = refresher()
             with self._state_lock:
-                self._cached = token
-                self._cached_lifetime = lifetime
+                self._store_locked(clock, token, lifetime)
             return token
+        except Exception:
+            with self._state_lock:
+                self._failed_at = (clock, clock.server_now())
+            # A failed renewal reaches no caller: the current token stays in use.
+            if current is None:
+                raise
+            return current
         finally:
             with self._state_lock:
                 self._release_refresh_locked()
@@ -642,9 +726,14 @@ def to_access_token(payload: dict[str, Any], clock: Clock) -> tuple[AccessToken,
     return grant.access_token, grant.lifetime
 
 
-def is_near_expiry(token: AccessToken, clock: Clock, leeway: timedelta) -> bool:
-    """Whether ``token`` should be refreshed now, accounting for ``leeway``."""
-    return token.expires_at - clock.server_now() <= leeway
+def _recent(stamp: tuple[Clock, datetime]) -> bool:
+    """Whether ``stamp`` is less than ``_MIN_REFRESH_INTERVAL`` from now, on the clock that took it.
+
+    A stamp that far ahead of now (the server clock was corrected backwards) counts as long
+    ago, so a correction cannot stall renewals or invalidation until the clock catches up.
+    """
+    clock, at = stamp
+    return abs(clock.server_now() - at) < _MIN_REFRESH_INTERVAL
 
 
 def build_client_assertion(

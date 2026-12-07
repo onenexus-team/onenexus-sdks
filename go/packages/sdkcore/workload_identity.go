@@ -119,6 +119,11 @@ func (c *WorkloadIdentityCredentials) Token(ctx context.Context) (AccessToken, e
 	return c.cache.Token(ctx)
 }
 
+// Invalidate reports that a service refused token; see TokenCache.Invalidate.
+func (c *WorkloadIdentityCredentials) Invalidate(token AccessToken) {
+	c.cache.Invalidate(token)
+}
+
 // WorkloadIdentityFileConfig configures file-backed WorkloadIdentityCredentials.
 type WorkloadIdentityFileConfig struct {
 	OIDCOptions

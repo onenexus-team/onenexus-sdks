@@ -121,6 +121,26 @@ describe('WorkloadIdentityFileCredentials', () => {
         expect(mock.tokenRequests[1]!.form['subject_token']).toBe('rotated-workload-identity-token');
     });
 
+    it('invalidate() drops a cached token at least 10 s old so the next resolve exchanges again', async () => {
+        mock.queueTokenResponse({ access_token: 'wif-at-refused', expires_in: 3600 });
+        mock.queueTokenResponse({ access_token: 'wif-at-replacement', expires_in: 3600 });
+
+        const context = testContext();
+        const credentials = new WorkloadIdentityFileCredentials({
+            issuer: mock.issuer,
+            tokenPath,
+        });
+
+        const refused = await credentials.resolve(context);
+        advanceServerClock(context, 60_000);
+        credentials.invalidate(refused);
+        expect(mock.tokenRequests).toHaveLength(1);
+
+        const replacement = await credentials.resolve(context);
+        expect(replacement.accessToken).toBe('wif-at-replacement');
+        expect(mock.tokenRequests).toHaveLength(2);
+    });
+
     it('trims trailing whitespace/newlines from the file (common in projected tokens)', async () => {
         mock.queueTokenResponse({ access_token: 'wif-at-trim', expires_in: 3600 });
         await writeToken('token-with-trailing-newline\n');

@@ -419,7 +419,10 @@ type Transport struct {
 }
 
 // RoundTrip validates the request URL against BaseURL, acquires a bearer token
-// from Credentials, clones req, sets the Authorization header, and delegates to Base.
+// from Credentials, clones req, sets the Authorization header, and delegates to
+// Base. On a 401 response it invalidates the token it attached when Credentials
+// implements Invalidator, so the next request carries a new token; it does not
+// retry the request itself.
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	closeBody := func() {
 		if req != nil && req.Body != nil {
@@ -469,7 +472,13 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return base.RoundTrip(cloned)
+	resp, err := base.RoundTrip(cloned)
+	if err == nil && resp != nil && resp.StatusCode == http.StatusUnauthorized {
+		if invalidator, ok := t.Credentials.(Invalidator); ok {
+			invalidator.Invalidate(token)
+		}
+	}
+	return resp, err
 }
 
 // AuthorizedClient returns a shallow copy of the SDK's HTTP client bound to

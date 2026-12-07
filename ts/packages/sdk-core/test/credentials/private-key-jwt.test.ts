@@ -152,6 +152,28 @@ describe('PrivateKeyJwtCredentials', () => {
         expect(mock.tokenRequests).toHaveLength(2);
     });
 
+    it('invalidate() drops a cached token at least 10 s old so the next resolve mints a new one', async () => {
+        mock.queueTokenResponse({ access_token: 'pkj-at-refused', expires_in: 3600 });
+        mock.queueTokenResponse({ access_token: 'pkj-at-replacement', expires_in: 3600 });
+
+        const context = testContext();
+        const credentials = new PrivateKeyJwtCredentials({
+            issuer: mock.issuer,
+            clientId: 'acme-batch-recon',
+            signingKey,
+            signingKeyId: 'kid',
+        });
+
+        const refused = await credentials.resolve(context);
+        advanceServerClock(context, 60_000);
+        credentials.invalidate(refused);
+        expect(mock.tokenRequests).toHaveLength(1);
+
+        const replacement = await credentials.resolve(context);
+        expect(replacement.accessToken).toBe('pkj-at-replacement');
+        expect(mock.tokenRequests).toHaveLength(2);
+    });
+
     it('omits `scope` and `audience` from the request when not configured', async () => {
         mock.queueTokenResponse({ access_token: 'no-scope', expires_in: 3600 });
 
