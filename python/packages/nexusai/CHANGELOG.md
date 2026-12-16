@@ -3,6 +3,20 @@
 All notable NexusAI changes are recorded here. The project follows semantic
 versioning and the compatibility policy in `COMPATIBILITY.md`.
 
+## Unreleased
+
+- Refreshed `specs/mlops/openapi.json` from MLOps `main` (identical to dev):
+  `kv_transport` on inference runtime configs, `can_revoke` on inference
+  keys and `pd_pool` on flavors (`Flavor.pd_pool`).
+- Inference: `get_inference_runtime_config`, `update_inference_runtime_config`
+  (fields left out stay unchanged, `None` clears), `resolve_inference_configuration`,
+  `get_inference_operation`, `list_inference_revisions`, `get_inference_revision`,
+  `create_inference_key`, `list_inference_keys`, `revoke_inference_key` and
+  `invoke_inference_endpoint`, with matching `nexusai Inference` commands.
+- Platform catalog: `list_skus`.
+- `MintedInferenceKey.token` is the only time a key's token is returned and is
+  left out of `repr`.
+
 ## 1.1.1
 
 - `download_dataset` now refuses datasets that are not `FINALIZED`, `READY` or

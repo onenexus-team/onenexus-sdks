@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from typing import Any
 
 from onenexus_sdk_core import default_client_context
@@ -804,3 +805,113 @@ def parse_json(value: str | None) -> dict[str, Any] | None:
     if not isinstance(parsed, dict):
         raise ValueError("JSON value must be an object")
     return parsed
+
+
+def handle_get_inference_runtime_config(
+    client: OneNexusClient, args: argparse.Namespace
+) -> Any:
+    return client.inference.get_inference_runtime_config(args.inference_instance_id)
+
+
+def handle_update_inference_runtime_config(
+    client: OneNexusClient, args: argparse.Namespace
+) -> Any:
+    changes: dict[str, Any] = {}
+    for name in ("server_image", "server_image_pull_secret", "kv_transport"):
+        value = getattr(args, name)
+        if value is not None:
+            changes[name] = value
+    for name in (
+        "env",
+        "additional_args",
+        "prefill",
+        "decode",
+        "sgl_router_additional_args",
+        "sgl_router_env",
+    ):
+        raw = getattr(args, f"{name}_json")
+        if raw is not None:
+            changes[name] = json.loads(raw)
+    if not changes:
+        raise ValueError("pass at least one runtime field to change")
+    return client.inference.update_inference_runtime_config(
+        args.inference_instance_id, **changes
+    )
+
+
+def handle_resolve_inference_configuration(
+    client: OneNexusClient, args: argparse.Namespace
+) -> Any:
+    return client.inference.resolve_inference_configuration(
+        model_id=args.model_id,
+        model_version_id=args.model_version_id,
+        flavor=args.flavor,
+        runtime=args.runtime,
+        recipe=args.recipe,
+        configuration=parse_json(args.configuration_json),
+    )
+
+
+def handle_get_inference_operation(
+    client: OneNexusClient, args: argparse.Namespace
+) -> Any:
+    return client.inference.get_inference_operation(
+        args.inference_instance_id, args.operation_id
+    )
+
+
+def handle_list_inference_revisions(
+    client: OneNexusClient, args: argparse.Namespace
+) -> Any:
+    return client.inference.list_inference_revisions(
+        args.inference_instance_id, page=args.page, limit=args.limit
+    )
+
+
+def handle_get_inference_revision(
+    client: OneNexusClient, args: argparse.Namespace
+) -> Any:
+    return client.inference.get_inference_revision(
+        args.inference_instance_id, args.revision_id
+    )
+
+
+def handle_create_inference_key(
+    client: OneNexusClient, args: argparse.Namespace
+) -> Any:
+    minted = client.inference.create_inference_key(
+        kind=args.kind,
+        inference_instance_ids=args.inference_instance_ids,
+        ttl_seconds=args.ttl_seconds,
+        username=args.username,
+    )
+    # The token is shown only once; the CLI never saves it.
+    return {"lookup_id": minted.lookup_id, "token": minted.token}
+
+
+def handle_list_inference_keys(
+    client: OneNexusClient, args: argparse.Namespace
+) -> Any:
+    return client.inference.list_inference_keys(
+        kind=args.kind, page=args.page, limit=args.limit
+    )
+
+
+def handle_revoke_inference_key(
+    client: OneNexusClient, args: argparse.Namespace
+) -> Any:
+    return client.inference.revoke_inference_key(args.lookup_id)
+
+
+def handle_invoke_inference_public_endpoint(
+    client: OneNexusClient, args: argparse.Namespace
+) -> Any:
+    api_key = args.api_key or os.getenv("NEXUSAI_INFERENCE_KEY")
+    if not api_key:
+        raise ValueError("pass --api-key or set NEXUSAI_INFERENCE_KEY")
+    payload = json.loads(args.payload_json)
+    if not isinstance(payload, dict):
+        raise ValueError("--payload-json must be a JSON object")
+    return client.inference.invoke_inference_endpoint(
+        args.inference_instance_id, payload, api_key=api_key, path=args.path
+    )
