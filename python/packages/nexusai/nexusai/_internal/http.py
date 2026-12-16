@@ -10,7 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from onenexus_sdk_core import ClientContext, Credentials, default_client_context
+from onenexus_sdk_core import AccessToken, ClientContext, Credentials, default_client_context
 
 from .._version import __version__
 from ..cas import credentials_from_token
@@ -162,9 +162,10 @@ class APIClient:
     ) -> APIEnvelope[Any] | APIListEnvelope[Any]:
         url = self._url(path, params=params)
         data = None
+        token = self._credentials.resolve_sync(self._context)
         headers = {
             "Accept": "application/json",
-            "Authorization": self._authorization_header(),
+            "Authorization": _authorization(token),
             "User-Agent": f"nexusai/{__version__}",
         }
         if body is not None:
@@ -185,6 +186,7 @@ class APIClient:
         )
         attempt = 1
         started_at = time.monotonic()
+        refreshed_401 = False
         while True:
             request = Request(url=url, data=data, headers=headers, method=method)
             try:
@@ -208,6 +210,19 @@ class APIClient:
                         ),
                     )
             except HTTPError as error:
+                if error.code == 401:
+                    # As in the sdk-core transport: report the refused token, resolve once
+                    # more, and retry only when that produced a different token.
+                    invalidate = getattr(self._credentials, "invalidate", None)
+                    if callable(invalidate):
+                        invalidate(token)
+                    if not refreshed_401:
+                        refreshed_401 = True
+                        replacement = self._credentials.resolve_sync(self._context)
+                        if replacement.access_token != token.access_token:
+                            token = replacement
+                            headers["Authorization"] = _authorization(token)
+                            continue
                 if not self._should_retry(
                     retryable_operation,
                     attempt,
@@ -234,9 +249,9 @@ class APIClient:
             time.sleep(delay)
             attempt += 1
 
+
     def _authorization_header(self) -> str:
-        access_token = self._credentials.resolve_sync(self._context)
-        return f"{access_token.token_type} {access_token.access_token}"
+        return _authorization(self._credentials.resolve_sync(self._context))
 
     def _url(
         self,
@@ -421,3 +436,7 @@ class APIClient:
             return json.loads(raw.decode("utf-8"))
         except json.JSONDecodeError:
             return raw.decode("utf-8", errors="replace")
+
+
+def _authorization(token: AccessToken) -> str:
+    return f"{token.token_type} {token.access_token}"
