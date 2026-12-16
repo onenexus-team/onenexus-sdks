@@ -371,3 +371,78 @@ def test_canonical_problem_type_normalizes_only_known_legacy_values(
     expected: str | None,
 ) -> None:
     assert canonical_problem_type(problem_type) == expected
+
+
+class RefusableCredentials:
+    """Hands out token-N; invalidate() makes the next resolve return a new token."""
+
+    def __init__(self, *, renews: bool = True) -> None:
+        self.number = 1
+        self.renews = renews
+        self.invalidated: list[str] = []
+
+    def resolve_sync(self, _context):
+        from datetime import UTC, datetime, timedelta
+
+        from onenexus_sdk_core import AccessToken
+
+        return AccessToken(access_token=f"token-{self.number}", expires_at=datetime.now(UTC) + timedelta(hours=1))
+
+    def invalidate(self, token) -> None:
+        self.invalidated.append(token.access_token)
+        if self.renews:
+            self.number += 1
+
+
+def _authorized_client(credentials: RefusableCredentials) -> APIClient:
+    return APIClient(
+        credentials=credentials,
+        base_url="https://api.example.test",
+        retry_policy=RetryPolicy(max_attempts=3, max_elapsed_seconds=30, base_delay_seconds=0, max_delay_seconds=10),
+    )
+
+
+def _recording(replies: list[object], seen: list[str]):
+    def send(request, **_kwargs):
+        seen.append(request.get_header("Authorization"))
+        reply = replies.pop(0)
+        if isinstance(reply, HTTPError):
+            raise reply
+        return reply
+
+    return send
+
+
+def test_refused_token_is_invalidated_and_the_request_retried_once_with_a_new_token(monkeypatch) -> None:
+    credentials = RefusableCredentials()
+    seen: list[str] = []
+    replies: list[object] = [http_error(401), Response({"data": {"id": "w-1"}})]
+    monkeypatch.setattr(http_module, "urlopen", _recording(replies, seen))
+
+    # A create is not idempotent, but a 401 means the service did not act on it.
+    client = _authorized_client(credentials)
+    assert client.post("/v1/TenantWorkspace/CreateTenantWorkspace", {"name": "w"}) == {"id": "w-1"}
+    assert seen == ["Bearer token-1", "Bearer token-2"]
+    assert credentials.invalidated == ["token-1"]
+
+
+def test_refused_token_is_not_retried_when_the_credentials_give_the_same_token(monkeypatch) -> None:
+    credentials = RefusableCredentials(renews=False)
+    seen: list[str] = []
+    monkeypatch.setattr(http_module, "urlopen", _recording([http_error(401)], seen))
+
+    with pytest.raises(OneNexusAPIError):
+        _authorized_client(credentials).post_list("/v1/DataHub/ListDatasets", {})
+    assert seen == ["Bearer token-1"]
+    assert credentials.invalidated == ["token-1"]
+
+
+def test_a_second_401_is_not_retried_again(monkeypatch) -> None:
+    credentials = RefusableCredentials()
+    seen: list[str] = []
+    monkeypatch.setattr(http_module, "urlopen", _recording([http_error(401), http_error(401)], seen))
+
+    with pytest.raises(OneNexusAPIError):
+        _authorized_client(credentials).post_list("/v1/DataHub/ListDatasets", {})
+    assert seen == ["Bearer token-1", "Bearer token-2"]
+    assert credentials.invalidated == ["token-1", "token-2"]

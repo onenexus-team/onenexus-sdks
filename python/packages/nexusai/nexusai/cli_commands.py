@@ -9,7 +9,32 @@ def add_auth_commands(
     domains: argparse._SubParsersAction[argparse.ArgumentParser],
 ) -> None:
     login = domains.add_parser("login")
-    login.add_argument("--token", help="Token to save. Prompts if omitted.")
+    login.add_argument(
+        "--token",
+        nargs="?",
+        const=handlers.PROMPT_FOR_TOKEN,
+        help="Save an access token instead of signing in. Prompts when no value follows.",
+    )
+    login.add_argument(
+        "--use-device-code",
+        action="store_true",
+        help="Sign in by entering a code on another device (for hosts without a browser).",
+    )
+    login.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Print the sign-in address instead of opening a browser.",
+    )
+    login.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="Loopback port for the browser sign-in callback. Defaults to any free port.",
+    )
+    login.add_argument(
+        "--tenant",
+        help="Tenant ID to sign in to when the account belongs to several tenants.",
+    )
     login.add_argument(
         "--client-id",
         help="CAS service client ID for private-key JWT authentication.",
