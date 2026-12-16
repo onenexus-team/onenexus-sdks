@@ -561,6 +561,20 @@ def test_new_login_revokes_the_previous_session(config_dir: Path, cas: FakeCas) 
     assert not (config_dir / "session.json").exists()
 
 
+def test_failed_login_keeps_the_previous_session(config_dir: Path, cas: FakeCas, monkeypatch: pytest.MonkeyPatch) -> None:
+    auth.session_file().write(_saved())
+
+    def cancelled(**kwargs: Any) -> SavedSession:
+        raise oauth.SignInError("CAS sign-in failed: access_denied")
+
+    monkeypatch.setattr("nexusai.cli_handlers.login_with_browser", cancelled)
+
+    with pytest.raises(oauth.SignInError):
+        handle_login(_login_args("--cas-url", ISSUER))
+    assert cas.revoked == []
+    assert auth.session_file().read() is not None
+
+
 def test_logout_revokes_then_deletes(config_dir: Path, cas: FakeCas) -> None:
     auth.session_file().write(_saved())
     (config_dir / "cas_url").write_text(ISSUER)

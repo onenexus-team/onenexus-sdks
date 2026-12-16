@@ -320,17 +320,29 @@ def end_session() -> str | None:
             return "The saved session was damaged and could not be revoked at CAS."
         if session is None:
             return None
-        warning = None
-        if session.revocation_endpoint is None:
-            warning = "CAS offers no revocation endpoint; the refresh token stays valid until it expires."
-        else:
-            try:
-                with _http_client() as http:
-                    oauth.revoke(http, session.revocation_endpoint, session.refresh_token)
-            except (httpx.HTTPError, oauth.SignInError) as error:
-                warning = f"Could not revoke the session at CAS ({error}); it stays valid until it expires."
+        warning = revoke_session(session)
         store.delete()
         return warning
+
+
+def saved_session() -> SavedSession | None:
+    """The saved browser or device session, or None when there is none or it is damaged."""
+    try:
+        return session_file().read()
+    except ValueError:
+        return None
+
+
+def revoke_session(session: SavedSession) -> str | None:
+    """Revoke ``session``'s refresh token at CAS. Returns a warning when revocation failed."""
+    if session.revocation_endpoint is None:
+        return "CAS offers no revocation endpoint; the refresh token stays valid until it expires."
+    try:
+        with _http_client() as http:
+            oauth.revoke(http, session.revocation_endpoint, session.refresh_token)
+    except (httpx.HTTPError, oauth.SignInError) as error:
+        return f"Could not revoke the session at CAS ({error}); it stays valid until it expires."
+    return None
 
 
 def session_profile(credentials: SessionCredentials) -> dict[str, Any]:

@@ -15,6 +15,8 @@ from .auth import (
     load_session_credentials,
     login_with_browser,
     login_with_device_code,
+    revoke_session,
+    saved_session,
     session_file,
     session_profile,
     load_api_url,
@@ -57,8 +59,9 @@ def handle_login(args: argparse.Namespace) -> Any:
     if chosen and browser_options:
         raise ValueError("--no-browser, --port and --tenant apply only to the browser sign-in")
 
-    # A new login replaces the saved session; revoke it first so its refresh token does not outlive it.
-    warning = end_session()
+    # A new login replaces the saved session. Revoke the old one only once the new login succeeded,
+    # so a cancelled or failed sign-in leaves the person signed in as before.
+    previous = saved_session()
     result = _login(
         args,
         api_url=api_url,
@@ -67,6 +70,7 @@ def handle_login(args: argparse.Namespace) -> Any:
         token_requested=token_requested,
         use_device_code=use_device_code,
     )
+    warning = revoke_session(previous) if previous is not None else None
     if warning:
         result["warning"] = warning
     return result
