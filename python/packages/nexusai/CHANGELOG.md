@@ -3,7 +3,7 @@
 All notable NexusAI changes are recorded here. The project follows semantic
 versioning and the compatibility policy in `COMPATIBILITY.md`.
 
-## Unreleased
+## 1.6.0
 
 - Refreshed `specs/mlops/openapi.json` from MLOps `main` (identical to dev):
   `kv_transport` on inference runtime configs, `can_revoke` on inference
