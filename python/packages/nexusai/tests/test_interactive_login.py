@@ -234,9 +234,15 @@ def test_browser_login_reports_access_denied() -> None:
     fake = FakeCas()
 
     def respond(redirect: str, query: dict[str, str]) -> list[str]:
-        return [f"{redirect}?{urlencode({'error': 'access_denied', 'state': query['state'], 'iss': ISSUER})}"]
+        reply = {
+            "error": "access_denied",
+            "error_description": "You have no access to this tenant.\x1b[2J",
+            "state": query["state"],
+            "iss": ISSUER,
+        }
+        return [f"{redirect}?{urlencode(reply)}"]
 
-    with pytest.raises(oauth.SignInError, match="customer tenants"):
+    with pytest.raises(oauth.SignInError, match=r"denied: You have no access to this tenant\.\[2J$"):
         _browser(fake, respond)
     assert fake.token_calls() == []
 
@@ -316,6 +322,13 @@ def test_device_login_stops_on_terminal_errors(error: str, message: str) -> None
     fake = FakeCas()
     fake.token_replies.append((400, {"error": error}))
     with pytest.raises(oauth.SignInError, match=message):
+        _device(fake, FakeTime())
+
+
+def test_device_login_reports_the_reason_cas_gives() -> None:
+    fake = FakeCas()
+    fake.token_replies.append((400, {"error": "access_denied", "error_description": "Device sign-in is off for this tenant."}))
+    with pytest.raises(oauth.SignInError, match="denied: Device sign-in is off for this tenant"):
         _device(fake, FakeTime())
 
 

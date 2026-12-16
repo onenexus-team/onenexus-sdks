@@ -27,6 +27,12 @@ versioning and the compatibility policy in `COMPATIBILITY.md`.
   so a rotated refresh token is never replayed.
 - A saved session refreshes once a service refuses its access token (HTTP 401),
   through the sdk-core `invalidate` hook.
+- API requests answered with HTTP 401 now report the refused token to the
+  credentials, resolve once more and retry once when that gave a new token, as
+  the sdk-core transport does. This covers token, session and service-client
+  logins.
+- A refused sign-in shows the reason CAS gives (for example no access to the
+  named tenant) instead of a fixed message.
 - `nexusai logout` revokes the session's refresh token at CAS; `nexusai
   whoami` reports the session's user from the CAS userinfo endpoint.
 - Added `OneNexusClient.from_saved_login()`.

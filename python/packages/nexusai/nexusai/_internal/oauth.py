@@ -230,11 +230,7 @@ class _CallbackServer:
             return 400, "This response does not match the sign-in nexusai started."
         error = single("error")
         if error is not None:
-            self.failure = (
-                "Sign-in was cancelled or denied. NexusAI CLI signs in only to customer tenants."
-                if error == "access_denied"
-                else f"CAS could not complete the sign-in ({error})."
-            )
+            self.failure = _denial("Sign-in", error, single("error_description"))
             return 200, "Sign-in did not complete. Return to your terminal."
         code = single("code")
         if code is None:
@@ -318,17 +314,30 @@ def poll_device_login(
             headers={"Accept": "application/json"},
         )
         if response.status_code == 400:
-            error, _ = _oauth_error(response)
+            error, description = _oauth_error(response)
             if error == "authorization_pending":
                 continue
             if error == "slow_down":
                 interval += DEVICE_SLOW_DOWN_SECONDS
                 continue
             if error == "access_denied":
-                raise SignInError("Device sign-in was cancelled or denied.")
+                raise SignInError(_denial("Device sign-in", error, description))
             if error == "expired_token":
                 raise SignInError("The device code expired before it was approved. Run nexusai login --use-device-code again.")
         return _require_refresh(_read_tokens(response, "CAS rejected the device sign-in"))
+
+
+def _denial(what: str, error: str, description: str | None) -> str:
+    """The message for a refused sign-in, with CAS's reason when it gave one.
+
+    CAS explains each refusal in ``error_description`` (no access to the tenant, a suspended
+    account, a cancelled request, or a tenant this client does not serve). The text arrives
+    through the browser, so only printable characters are kept and it is shortened.
+    """
+    reason = "".join(char for char in description or "" if char.isprintable())[:200].strip()
+    if error == "access_denied":
+        return f"{what} was cancelled or denied: {reason}" if reason else f"{what} was cancelled or denied."
+    return f"CAS could not complete the {what.lower()} ({error}: {reason})." if reason else f"CAS could not complete the {what.lower()} ({error})."
 
 
 # --------------------------------------------------------------------------
