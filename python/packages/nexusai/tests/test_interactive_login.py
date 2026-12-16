@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 from argparse import Namespace
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -408,6 +409,51 @@ def test_async_resolve_refreshes_too(tmp_path: Path) -> None:
     token = asyncio.run(credentials.resolve(default_client_context()))
 
     assert token.access_token == "access.token.2"
+
+
+def test_refused_token_refreshes_on_the_next_resolve(tmp_path: Path) -> None:
+    store = SessionFile(tmp_path / "session.json")
+    store.write(_saved(timedelta(minutes=50)))
+    fake = FakeCas()
+    fake.token_replies.append((200, _tokens(access="access.token.2", refresh="refresh-2")))
+    credentials = SessionCredentials(store, http_factory=fake.client)
+    refused = credentials.resolve_sync(default_client_context())
+
+    credentials.invalidate(refused)
+    token = credentials.resolve_sync(default_client_context())
+
+    assert token.access_token == "access.token.2"
+    assert len(fake.token_calls()) == 1
+    saved = store.read()
+    assert saved is not None and saved.refresh_token == "refresh-2"
+
+
+def test_invalidate_keeps_a_token_younger_than_ten_seconds(tmp_path: Path) -> None:
+    store = SessionFile(tmp_path / "session.json")
+    store.write(_saved())
+    fake = FakeCas()
+    credentials = SessionCredentials(store, http_factory=fake.client)
+    token = credentials.resolve_sync(default_client_context())
+
+    credentials.invalidate(token)
+
+    assert credentials.resolve_sync(default_client_context()).access_token == ACCESS
+    assert fake.requests == []
+
+
+def test_invalidate_uses_a_token_another_process_already_refreshed(tmp_path: Path) -> None:
+    store = SessionFile(tmp_path / "session.json")
+    store.write(_saved(timedelta(minutes=50)))
+    fake = FakeCas()
+    credentials = SessionCredentials(store, http_factory=fake.client)
+    refused = credentials.resolve_sync(default_client_context())
+    store.write(replace(_saved(timedelta(minutes=50)), access_token="access.token.other"))
+
+    credentials.invalidate(refused)
+    token = credentials.resolve_sync(default_client_context())
+
+    assert token.access_token == "access.token.other"
+    assert fake.requests == []
 
 
 def test_rejected_refresh_ends_the_session(tmp_path: Path) -> None:

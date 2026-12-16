@@ -25,6 +25,8 @@ versioning and the compatibility policy in `COMPATIBILITY.md`.
 - Browser and device sessions are saved in `~/.nexusai/session.json` (mode
   600) and refresh themselves; concurrent processes refresh under a lock file
   so a rotated refresh token is never replayed.
+- A saved session refreshes once a service refuses its access token (HTTP 401),
+  through the sdk-core `invalidate` hook.
 - `nexusai logout` revokes the session's refresh token at CAS; `nexusai
   whoami` reports the session's user from the CAS userinfo endpoint.
 - Added `OneNexusClient.from_saved_login()`.

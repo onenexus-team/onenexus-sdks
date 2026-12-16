@@ -31,6 +31,8 @@ SESSION_VERSION = 1
 # Longer than one refresh can take with the default HTTP timeout.
 LOCK_TIMEOUT_SECONDS = 35.0
 HTTP_TIMEOUT_SECONDS = 30.0
+# A refused token younger than this is kept, as in the sdk-core credentials.
+INVALIDATE_MIN_AGE = timedelta(seconds=10)
 
 
 class SessionEndedError(AuthenticationError):
@@ -176,12 +178,28 @@ class SessionCredentials:
         self._file = file
         self._http_factory = http_factory or (lambda: httpx.Client(timeout=HTTP_TIMEOUT_SECONDS))
         self._cached: SavedSession | None = None
+        self._refused: str | None = None
         self._thread_lock = threading.Lock()
 
     @property
     def issuer(self) -> str | None:
         session = self._cached or self._file.read()
         return session.issuer if session else None
+
+    def invalidate(self, token: AccessToken) -> None:
+        """Report that a service refused ``token``, so the next resolve refreshes the session.
+
+        Takes effect only if ``token`` is the cached access token and was obtained at least
+        10 seconds ago; the refresh token is kept. Never raises, blocks, or refreshes.
+        """
+        cached = self._cached
+        if cached is None or cached.access_token != token.access_token:
+            return
+        obtained_at = cached.expires_at - timedelta(seconds=cached.lifetime_seconds)
+        if datetime.now(UTC) - obtained_at < INVALIDATE_MIN_AGE:
+            return
+        self._refused = cached.access_token
+        self._cached = None
 
     async def resolve(self, context: ClientContext) -> AccessToken:
         cached = self._cached
@@ -203,8 +221,11 @@ class SessionCredentials:
                 if session is None:
                     self._cached = None
                     raise SessionEndedError("No saved NexusAI session. Run nexusai login.")
-                if not session.is_fresh(context.clock.server_now(), context.refresh_leeway):
+                # A refused token is refreshed unless another process already replaced it.
+                refused = session.access_token == self._refused
+                if refused or not session.is_fresh(context.clock.server_now(), context.refresh_leeway):
                     session = self._refresh_locked(session)
+                self._refused = None
                 self._cached = session
                 return _access_token(session)
 
