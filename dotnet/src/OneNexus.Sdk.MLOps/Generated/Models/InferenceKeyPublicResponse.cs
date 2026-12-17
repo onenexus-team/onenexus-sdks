@@ -17,6 +17,8 @@ namespace OneNexus.Sdk.MLOps.Models
     {
         /// <summary>Stores additional data not described in the OpenAPI description found when deserializing. Can be used for serialization as well.</summary>
         public IDictionary<string, object> AdditionalData { get; set; }
+        /// <summary>The can_revoke property</summary>
+        public bool? CanRevoke { get; set; }
         /// <summary>The kind property</summary>
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
 #nullable enable
@@ -71,6 +73,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public InferenceKeyPublicResponse()
         {
             AdditionalData = new Dictionary<string, object>();
+            CanRevoke = false;
             Kind = "inference";
         }
         /// <summary>
@@ -91,6 +94,7 @@ namespace OneNexus.Sdk.MLOps.Models
         {
             return new Dictionary<string, Action<IParseNode>>
             {
+                { "can_revoke", n => { CanRevoke = n.GetBoolValue(); } },
                 { "kind", n => { Kind = n.GetStringValue(); } },
                 { "lookup_id", n => { if (n.GetStringValue() is { } v) LookupId = v; } },
                 { "scoped_instances", n => { ScopedInstances = n.GetCollectionOfObjectValues<global::OneNexus.Sdk.MLOps.Models.InferenceKeyScopeResponse>(global::OneNexus.Sdk.MLOps.Models.InferenceKeyScopeResponse.CreateFromDiscriminatorValue)?.AsList(); } },
@@ -106,6 +110,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public virtual void Serialize(ISerializationWriter writer)
         {
             if(ReferenceEquals(writer, null)) throw new ArgumentNullException(nameof(writer));
+            writer.WriteBoolValue("can_revoke", CanRevoke);
             writer.WriteStringValue("kind", Kind);
             writer.WriteStringValue("lookup_id", LookupId);
             writer.WriteCollectionOfObjectValues<global::OneNexus.Sdk.MLOps.Models.InferenceKeyScopeResponse>("scoped_instances", ScopedInstances);

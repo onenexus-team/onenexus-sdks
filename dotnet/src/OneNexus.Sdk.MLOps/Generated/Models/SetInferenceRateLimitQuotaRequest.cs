@@ -17,7 +17,7 @@ namespace OneNexus.Sdk.MLOps.Models
         /// <summary>The expected_revision property</summary>
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
 #nullable enable
-        public string? ExpectedRevision { get; set; }
+        public string ExpectedRevision { get; set; } = default!;
 #nullable restore
 #else
         public string ExpectedRevision { get; set; }
@@ -52,7 +52,7 @@ namespace OneNexus.Sdk.MLOps.Models
         {
             return new Dictionary<string, Action<IParseNode>>
             {
-                { "expected_revision", n => { ExpectedRevision = n.GetStringValue(); } },
+                { "expected_revision", n => { if (n.GetStringValue() is { } v) ExpectedRevision = v; } },
                 { "requests_per_minute", n => { if (n.GetIntValue() is { } v) RequestsPerMinute = v; } },
                 { "tenant_id", n => { if (n.GetGuidValue() is { } v) TenantId = v; } },
                 { "window", n => { Window = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.RateLimitWindow>(global::OneNexus.Sdk.MLOps.Models.RateLimitWindow.CreateFromDiscriminatorValue); } },

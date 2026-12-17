@@ -1884,6 +1884,28 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "gpu_sku": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Sku"
+          },
+          "gpu_vendor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Vendor"
           }
         },
         "required": [
@@ -2916,6 +2938,11 @@
               }
             ],
             "title": "Pools"
+          },
+          "grafana_catalog_metrics_offered": {
+            "default": false,
+            "title": "Grafana Catalog Metrics Offered",
+            "type": "boolean"
           }
         },
         "required": [
@@ -7753,7 +7780,7 @@
             "type": "string",
             "maxLength": 50,
             "minLength": 1,
-            "pattern": "\\S"
+            "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
           },
           "recipe": {
             "anyOf": [
@@ -10491,6 +10518,17 @@
                 "type": "null"
               }
             ]
+          },
+          "served_model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Served Model Name"
           }
         },
         "title": "RpcListInferenceInstancesRequest",
@@ -15045,6 +15083,239 @@
         "type": "object",
         "title": "RpcGetBudgetStatusRequest",
         "description": "Without ``tenant_id`` the caller's own tenant; with it, Support only."
+      },
+      "GetTenantToolAccessResponse": {
+        "properties": {
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/TenantToolAccessEntry"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tools"
+        ],
+        "title": "GetTenantToolAccessResponse",
+        "type": "object"
+      },
+      "ListToolsResponse": {
+        "properties": {
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolCatalogEntry"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tools"
+        ],
+        "title": "ListToolsResponse",
+        "type": "object"
+      },
+      "Response_GetTenantToolAccessResponse_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/GetTenantToolAccessResponse"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "Response[GetTenantToolAccessResponse]",
+        "type": "object"
+      },
+      "Response_ListToolsResponse_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ListToolsResponse"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "Response[ListToolsResponse]",
+        "type": "object"
+      },
+      "Response_SetTenantToolAccessResponse_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SetTenantToolAccessResponse"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "Response[SetTenantToolAccessResponse]",
+        "type": "object"
+      },
+      "RpcGetTenantToolAccessRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "tenant_id": {
+            "format": "uuid",
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant_id"
+        ],
+        "title": "RpcGetTenantToolAccessRequest",
+        "type": "object"
+      },
+      "RpcListToolsRequest": {
+        "additionalProperties": false,
+        "description": "ListTools takes an empty body (`{}`).",
+        "properties": {},
+        "title": "RpcListToolsRequest",
+        "type": "object"
+      },
+      "RpcSetTenantToolAccessRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "effect": {
+            "description": "allow or deny",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Effect",
+            "type": "string"
+          },
+          "expected_revision": {
+            "description": "The revision read before this change; 0 for a tool without a row.",
+            "maximum": 9007199254740990.0,
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "tenant_id": {
+            "format": "uuid",
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "tool_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Tool Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "tool_id",
+          "effect",
+          "expected_revision"
+        ],
+        "title": "RpcSetTenantToolAccessRequest",
+        "type": "object"
+      },
+      "SetTenantToolAccessResponse": {
+        "properties": {
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "SetTenantToolAccessResponse",
+        "type": "object"
+      },
+      "TenantToolAccessEntry": {
+        "properties": {
+          "effect": {
+            "enum": [
+              "allow",
+              "deny",
+              "none"
+            ],
+            "title": "Effect",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id",
+          "effect",
+          "revision"
+        ],
+        "title": "TenantToolAccessEntry",
+        "type": "object"
+      },
+      "ToolCatalogEntry": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "rate_per_minute": {
+            "title": "Rate Per Minute",
+            "type": "integer"
+          },
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tool_id",
+          "version",
+          "description",
+          "rate_per_minute"
+        ],
+        "title": "ToolCatalogEntry",
+        "type": "object"
       }
     }
   },
@@ -19225,7 +19496,7 @@
         "tags": [
           "Inference"
         ],
-        "description": "Find serving instances by model, version, name, creation time or status. Use the\nreturned ID for instance operations.",
+        "description": "Find serving instances by model, version, name, served model name, creation\ntime or status. Use the returned ID for instance operations.",
         "x-onenexus": {
           "authorizationActions": [
             "MLOps::ReadInferenceInstance"
@@ -39624,6 +39895,424 @@
           "caller": "tenant",
           "effect": "read",
           "sensitiveData": "usageAndBilling",
+          "tenantScope": "selectedTenant"
+        }
+      }
+    },
+    "/api/v1/ToolCatalog/GetTenantToolAccess": {
+      "post": {
+        "description": "Inspect the selected tenant's grant for every platform tool: allow,\ndeny or none (no grant, which denies), with its revision.",
+        "operationId": "get_tenant_tool_access_api_v1_ToolCatalog_GetTenantToolAccess_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RpcGetTenantToolAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response_GetTenantToolAccessResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Payload too large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying",
+                "schema": {
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Dependency unavailable"
+          }
+        },
+        "summary": "Get Tenant Tool Access",
+        "tags": [
+          "Tool Catalog"
+        ],
+        "x-onenexus": {
+          "authorizationActions": [
+            "MLOps::ReadTenantToolAccess"
+          ],
+          "caller": "operator",
+          "effect": "read",
+          "tenantScope": "selectedTenant"
+        }
+      }
+    },
+    "/api/v1/ToolCatalog/ListTools": {
+      "post": {
+        "description": "List every platform tool Support can grant, with its description and\npackage default rate per tenant per minute.",
+        "operationId": "list_tools_api_v1_ToolCatalog_ListTools_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RpcListToolsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response_ListToolsResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Payload too large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying",
+                "schema": {
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Dependency unavailable"
+          }
+        },
+        "summary": "List Tools",
+        "tags": [
+          "Tool Catalog"
+        ],
+        "x-onenexus": {
+          "authorizationActions": [
+            "MLOps::ReadTenantToolAccess"
+          ],
+          "caller": "operator",
+          "effect": "read",
+          "tenantScope": "selectedTenant"
+        }
+      }
+    },
+    "/api/v1/ToolCatalog/SetTenantToolAccess": {
+      "post": {
+        "description": "Allow or deny one platform tool for the selected tenant, using the\nrevision read before the change. Answers the new revision.",
+        "operationId": "set_tenant_tool_access_api_v1_ToolCatalog_SetTenantToolAccess_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RpcSetTenantToolAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response_SetTenantToolAccessResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Payload too large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying",
+                "schema": {
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            },
+            "description": "Dependency unavailable"
+          }
+        },
+        "summary": "Set Tenant Tool Access",
+        "tags": [
+          "Tool Catalog"
+        ],
+        "x-onenexus": {
+          "authorizationActions": [
+            "MLOps::UpdateTenantToolAccess"
+          ],
+          "caller": "operator",
+          "effect": "write",
+          "idempotencyKeyHeader": "Idempotency-Key",
           "tenantScope": "selectedTenant"
         }
       }

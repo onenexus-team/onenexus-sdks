@@ -28,6 +28,22 @@ namespace OneNexus.Sdk.MLOps.Models
         public DateTimeOffset CreatedAt { get; set; }
         /// <summary>The gpus property</summary>
         public int Gpus { get; set; }
+        /// <summary>The gpu_sku property</summary>
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
+#nullable enable
+        public string? GpuSku { get; set; }
+#nullable restore
+#else
+        public string GpuSku { get; set; }
+#endif
+        /// <summary>The gpu_vendor property</summary>
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
+#nullable enable
+        public string? GpuVendor { get; set; }
+#nullable restore
+#else
+        public string GpuVendor { get; set; }
+#endif
         /// <summary>The id property</summary>
         public Guid Id { get; set; }
         /// <summary>The memory property</summary>
@@ -48,6 +64,8 @@ namespace OneNexus.Sdk.MLOps.Models
 #endif
         /// <summary>The nodes property</summary>
         public int Nodes { get; set; }
+        /// <summary>The pd_pool property</summary>
+        public bool PdPool { get; set; }
         /// <summary>The rdma property</summary>
         public bool Rdma { get; set; }
         /// <summary>The updated_at property</summary>
@@ -79,11 +97,14 @@ namespace OneNexus.Sdk.MLOps.Models
             {
                 { "cpus", n => { if (n.GetStringValue() is { } v) Cpus = v; } },
                 { "created_at", n => { if (n.GetDateTimeOffsetValue() is { } v) CreatedAt = v; } },
+                { "gpu_sku", n => { GpuSku = n.GetStringValue(); } },
+                { "gpu_vendor", n => { GpuVendor = n.GetStringValue(); } },
                 { "gpus", n => { if (n.GetIntValue() is { } v) Gpus = v; } },
                 { "id", n => { if (n.GetGuidValue() is { } v) Id = v; } },
                 { "memory", n => { if (n.GetStringValue() is { } v) Memory = v; } },
                 { "name", n => { if (n.GetStringValue() is { } v) Name = v; } },
                 { "nodes", n => { if (n.GetIntValue() is { } v) Nodes = v; } },
+                { "pd_pool", n => { if (n.GetBoolValue() is { } v) PdPool = v; } },
                 { "rdma", n => { if (n.GetBoolValue() is { } v) Rdma = v; } },
                 { "updated_at", n => { if (n.GetDateTimeOffsetValue() is { } v) UpdatedAt = v; } },
             };
@@ -98,10 +119,13 @@ namespace OneNexus.Sdk.MLOps.Models
             writer.WriteStringValue("cpus", Cpus);
             writer.WriteDateTimeOffsetValue("created_at", CreatedAt);
             writer.WriteIntValue("gpus", Gpus);
+            writer.WriteStringValue("gpu_sku", GpuSku);
+            writer.WriteStringValue("gpu_vendor", GpuVendor);
             writer.WriteGuidValue("id", Id);
             writer.WriteStringValue("memory", Memory);
             writer.WriteStringValue("name", Name);
             writer.WriteIntValue("nodes", Nodes);
+            writer.WriteBoolValue("pd_pool", PdPool);
             writer.WriteBoolValue("rdma", Rdma);
             writer.WriteDateTimeOffsetValue("updated_at", UpdatedAt);
             writer.WriteAdditionalData(AdditionalData);

@@ -474,6 +474,7 @@ def add_inference_commands(
     command.add_argument("--model-id")
     command.add_argument("--model-version-id")
     command.add_argument("--status")
+    command.add_argument("--served-model-name")
     command.set_defaults(handler=handlers.handle_list_inference_instances)
 
     command = commands.add_parser("GetInferenceInstance")

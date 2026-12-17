@@ -38,6 +38,14 @@ namespace OneNexus.Sdk.MLOps.Models
 #endif
         /// <summary>The page property</summary>
         public int? Page { get; set; }
+        /// <summary>The served_model_name property</summary>
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
+#nullable enable
+        public string? ServedModelName { get; set; }
+#nullable restore
+#else
+        public string ServedModelName { get; set; }
+#endif
         /// <summary>The start_time property</summary>
         public DateTimeOffset? StartTime { get; set; }
         /// <summary>The status property</summary>
@@ -75,6 +83,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "model_version_id", n => { ModelVersionId = n.GetGuidValue(); } },
                 { "name", n => { Name = n.GetStringValue(); } },
                 { "page", n => { Page = n.GetIntValue(); } },
+                { "served_model_name", n => { ServedModelName = n.GetStringValue(); } },
                 { "start_time", n => { StartTime = n.GetDateTimeOffsetValue(); } },
                 { "status", n => { Status = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceInstanceStatus>(); } },
             };
@@ -92,6 +101,7 @@ namespace OneNexus.Sdk.MLOps.Models
             writer.WriteGuidValue("model_version_id", ModelVersionId);
             writer.WriteStringValue("name", Name);
             writer.WriteIntValue("page", Page);
+            writer.WriteStringValue("served_model_name", ServedModelName);
             writer.WriteDateTimeOffsetValue("start_time", StartTime);
             writer.WriteEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceInstanceStatus>("status", Status);
             writer.WriteAdditionalData(AdditionalData);

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import inspect
 import json
 from dataclasses import fields
 from pathlib import Path
@@ -19,6 +20,7 @@ from nexusai.models import (
     Flavor,
     InferenceConfiguration,
     InferenceActionResult,
+    InferenceEndpoint,
     InferenceInstanceDetail,
     InferenceInstanceSummary,
     InferenceLogsResult,
@@ -82,6 +84,7 @@ PUBLIC_MODEL_SCHEMAS = {
     RunMonitoringResult: "RunLogsResponse",
     InferenceLogsResult: "InferenceLogsPublicResponse",
     InferenceMetricsResult: "InferenceMetricsPublicResponse",
+    InferenceEndpoint: "InferenceEndpointPublicResponse",
 }
 
 
@@ -126,6 +129,17 @@ def test_public_sdk_models_match_backend_schema_fields() -> None:
         assert {field.name for field in fields(model)} == set(
             schemas[schema_name]["properties"]
         )
+
+
+def test_list_inference_instances_filters_match_backend_request() -> None:
+    schemas = _openapi()["components"]["schemas"]
+    parameters = set(
+        inspect.signature(inference.InferenceClient.list_inference_instances).parameters
+    )
+
+    assert parameters - {"self"} == set(
+        schemas["RpcListInferenceInstancesRequest"]["properties"]
+    )
 
 
 def test_committed_openapi_excludes_internal_contracts() -> None:

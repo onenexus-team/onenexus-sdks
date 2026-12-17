@@ -81,6 +81,7 @@ class InferenceClient:
         status: Optional[str] = None,
         start_time: Optional[str] = None,
         end_time: Optional[str] = None,
+        served_model_name: Optional[str] = None,
     ) -> Page[InferenceInstanceSummary]:
         return self._api.post_page(
             "/v1/Inference/ListInferenceInstances",
@@ -95,6 +96,7 @@ class InferenceClient:
                     "status": status,
                     "start_time": start_time,
                     "end_time": end_time,
+                    "served_model_name": served_model_name,
                 }
             ),
         )

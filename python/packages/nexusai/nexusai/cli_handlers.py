@@ -816,6 +816,7 @@ def handle_list_inference_instances(
         status=args.status,
         start_time=args.start_time,
         end_time=args.end_time,
+        served_model_name=args.served_model_name,
     )
 
 

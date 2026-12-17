@@ -446,6 +446,7 @@ class InferenceMetricsResult(APIModel):
     grafana_catalog_metrics_url: Optional[str] = None
     metrics_charts: Optional[list[Any]] = None
     pd_metrics_router_scope: Optional[str] = None
+    grafana_catalog_metrics_offered: bool = False
 
 
 InferenceMonitoringResult = InferenceLogsResult | InferenceMetricsResult
@@ -523,6 +524,8 @@ class InferenceEndpoint(APIModel):
     status_message: str
     endpoint: Optional[str] = None
     sample_curl: Optional[str] = None
+    message_code: Optional[str] = None
+    playground_ready: bool = False
 
 
 @dataclass(frozen=True)
@@ -537,6 +540,8 @@ class Flavor(APIModel):
     created_at: str
     updated_at: str
     pd_pool: bool = False
+    gpu_sku: Optional[str] = None
+    gpu_vendor: Optional[str] = None
 
 
 @dataclass(frozen=True)

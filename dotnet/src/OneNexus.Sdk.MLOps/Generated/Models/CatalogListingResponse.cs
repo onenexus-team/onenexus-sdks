@@ -41,7 +41,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public string Description { get; set; }
 #endif
         /// <summary>The inference_instance_id property</summary>
-        public Guid InferenceInstanceId { get; set; }
+        public Guid? InferenceInstanceId { get; set; }
         /// <summary>The live property</summary>
         public bool? Live { get; set; }
         /// <summary>The model_id property</summary>
@@ -115,7 +115,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "base_url", n => { BaseUrl = n.GetStringValue(); } },
                 { "capabilities", n => { Capabilities = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.CatalogModelCapabilities>(global::OneNexus.Sdk.MLOps.Models.CatalogModelCapabilities.CreateFromDiscriminatorValue); } },
                 { "description", n => { Description = n.GetStringValue(); } },
-                { "inference_instance_id", n => { if (n.GetGuidValue() is { } v) InferenceInstanceId = v; } },
+                { "inference_instance_id", n => { InferenceInstanceId = n.GetGuidValue(); } },
                 { "live", n => { Live = n.GetBoolValue(); } },
                 { "model_id", n => { if (n.GetStringValue() is { } v) ModelId = v; } },
                 { "owned_by_caller", n => { if (n.GetBoolValue() is { } v) OwnedByCaller = v; } },
