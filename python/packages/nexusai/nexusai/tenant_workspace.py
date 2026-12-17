@@ -1,7 +1,12 @@
 from typing import Any, Optional
 
 from ._internal.http import APIClient
-from .models import Page, TenantWorkspaceDetail, TenantWorkspaceSummary
+from .models import (
+    Page,
+    TenantWorkspaceActionResult,
+    TenantWorkspaceDetail,
+    TenantWorkspaceSummary,
+)
 
 
 def _clean(body: dict[str, Any]) -> dict[str, Any]:
@@ -20,10 +25,10 @@ class TenantWorkspaceClient:
         checkpoint_bucket: str,
         tokenizer_bucket: str,
         extras_data: Optional[dict[str, Any]] = None,
-    ) -> TenantWorkspaceDetail:
+    ) -> TenantWorkspaceActionResult:
         return self._api.post_model(
             "/v1/TenantWorkspace/CreateTenantWorkspace",
-            TenantWorkspaceDetail,
+            TenantWorkspaceActionResult,
             body=_clean(
                 {
                     "name": name,

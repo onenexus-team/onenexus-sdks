@@ -3,6 +3,22 @@
 All notable NexusAI changes are recorded here. The project follows semantic
 versioning and the compatibility policy in `COMPATIBILITY.md`.
 
+## Unreleased
+
+- Fixed: `create_tenant_workspace` (and `nexusai TenantWorkspace
+  CreateTenantWorkspace`) failed with `TypeError` on the server's `202 Accepted`
+  reply even though the workspace was created. It now returns
+  `TenantWorkspaceActionResult` (`resource_id`, `status`, `message_code`); poll
+  `get_tenant_workspace` until the workspace is `ACTIVE`.
+- Fixed: `TenantWorkspaceSummary` and `TenantWorkspaceDetail` no longer fail
+  when the server omits a null `message_code`, which now defaults to `None`.
+- `OneNexusAPIError.reason` and `OneNexusAPIError.errors` expose the problem
+  `reason` and per-field validation errors. The CLI prints them as `Reason` and
+  `Field error` rows.
+- A contract test now parses every response model the SDK uses against both
+  sparse (all nullable fields omitted, as the server sends them) and full
+  payloads built from `specs/mlops/openapi.json`.
+
 ## 1.6.0
 
 - Refreshed `specs/mlops/openapi.json` from MLOps `main` (identical to dev):

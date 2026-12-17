@@ -65,3 +65,20 @@ class OneNexusAPIError(OneNexusError):
         super().__init__(
             f"{status_code} {self.problem_type or 'about:blank'} {title}: {detail}"
         )
+
+    @property
+    def reason(self) -> Optional[str]:
+        """Machine-readable cause the server adds to some problems, e.g.
+        ``INFERENCE_EDIT_STATUS_UNSUPPORTED``."""
+
+        value = self.payload.get("reason")
+        return value if isinstance(value, str) and value else None
+
+    @property
+    def errors(self) -> list[dict[str, Any]]:
+        """Per-field validation errors (``field``, ``code``, ``message``)."""
+
+        value = self.payload.get("errors")
+        if not isinstance(value, list):
+            return []
+        return [item for item in value if isinstance(item, dict)]

@@ -32,6 +32,7 @@ from nexusai import (
     RunMonitoringResult,
     RunSummary,
     RunTokenizer,
+    TenantWorkspaceActionResult,
     TenantWorkspaceDetail,
     TenantWorkspaceSummary,
     TrainingClient,
@@ -88,6 +89,7 @@ def test_public_models_have_exact_bounded_fields() -> None:
             "created_at",
             "updated_at",
         },
+        TenantWorkspaceActionResult: {"resource_id", "status", "message_code"},
         TenantWorkspaceDetail: {
             "id",
             "name",

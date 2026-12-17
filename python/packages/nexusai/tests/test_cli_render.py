@@ -140,6 +140,45 @@ def test_error_table_contains_stable_fields_and_exit_code() -> None:
     assert "Traceback" not in output
 
 
+def test_error_table_shows_problem_reason_and_field_errors() -> None:
+    stream = TerminalBuffer(tty=False)
+    error = OneNexusAPIError(
+        status_code=400,
+        problem_type=ProblemType.INVALID_REQUEST,
+        title="Invalid request",
+        detail="The request is invalid",
+        payload={
+            "reason": "INFERENCE_EDIT_STATUS_UNSUPPORTED",
+            "errors": [
+                {"field": "flavor", "code": "invalid", "message": "Unknown\x1b flavor"}
+            ],
+        },
+    )
+
+    exit_code = render_error(error, stream=stream)
+
+    output = stream.getvalue()
+    assert exit_code == ExitCode.VALIDATION_OR_CONFLICT
+    assert "Reason        INFERENCE_EDIT_STATUS_UNSUPPORTED" in output
+    assert "Field error   flavor: Unknown flavor" in output
+    assert "\x1b" not in output
+
+
+def test_error_table_omits_reason_row_when_absent() -> None:
+    stream = TerminalBuffer(tty=False)
+    error = OneNexusAPIError(
+        status_code=404,
+        problem_type=ProblemType.RESOURCE_NOT_FOUND,
+        title="Resource not found",
+        detail="Dataset does not exist",
+    )
+
+    render_error(error, stream=stream)
+
+    assert "Reason" not in stream.getvalue()
+    assert "Field error" not in stream.getvalue()
+
+
 def test_credential_authentication_failure_uses_auth_exit_code() -> None:
     stream = TerminalBuffer(tty=False)
 
