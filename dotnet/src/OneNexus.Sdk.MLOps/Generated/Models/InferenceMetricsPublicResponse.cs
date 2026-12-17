@@ -17,6 +17,8 @@ namespace OneNexus.Sdk.MLOps.Models
     {
         /// <summary>Stores additional data not described in the OpenAPI description found when deserializing. Can be used for serialization as well.</summary>
         public IDictionary<string, object> AdditionalData { get; set; }
+        /// <summary>The grafana_catalog_metrics_offered property</summary>
+        public bool? GrafanaCatalogMetricsOffered { get; set; }
         /// <summary>The grafana_catalog_metrics_url property</summary>
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
 #nullable enable
@@ -91,6 +93,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public InferenceMetricsPublicResponse()
         {
             AdditionalData = new Dictionary<string, object>();
+            GrafanaCatalogMetricsOffered = false;
         }
         /// <summary>
         /// Creates a new instance of the appropriate class based on discriminator value
@@ -110,6 +113,7 @@ namespace OneNexus.Sdk.MLOps.Models
         {
             return new Dictionary<string, Action<IParseNode>>
             {
+                { "grafana_catalog_metrics_offered", n => { GrafanaCatalogMetricsOffered = n.GetBoolValue(); } },
                 { "grafana_catalog_metrics_url", n => { GrafanaCatalogMetricsUrl = n.GetStringValue(); } },
                 { "grafana_logs_url", n => { GrafanaLogsUrl = n.GetStringValue(); } },
                 { "grafana_metrics_url", n => { GrafanaMetricsUrl = n.GetStringValue(); } },
@@ -129,6 +133,7 @@ namespace OneNexus.Sdk.MLOps.Models
         public virtual void Serialize(ISerializationWriter writer)
         {
             if(ReferenceEquals(writer, null)) throw new ArgumentNullException(nameof(writer));
+            writer.WriteBoolValue("grafana_catalog_metrics_offered", GrafanaCatalogMetricsOffered);
             writer.WriteStringValue("grafana_catalog_metrics_url", GrafanaCatalogMetricsUrl);
             writer.WriteStringValue("grafana_logs_url", GrafanaLogsUrl);
             writer.WriteStringValue("grafana_metrics_url", GrafanaMetricsUrl);

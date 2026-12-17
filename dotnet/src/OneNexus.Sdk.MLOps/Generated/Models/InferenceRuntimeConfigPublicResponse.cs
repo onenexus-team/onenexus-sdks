@@ -59,6 +59,8 @@ namespace OneNexus.Sdk.MLOps.Models
 #endif
         /// <summary>The inference_instance_id property</summary>
         public Guid InferenceInstanceId { get; set; }
+        /// <summary>The kv_transport property</summary>
+        public global::OneNexus.Sdk.MLOps.Models.InferenceRuntimeConfigPublicResponse_kv_transport? KvTransport { get; set; }
         /// <summary>The live_pools property</summary>
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
 #nullable enable
@@ -151,6 +153,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "decode", n => { Decode = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimePoolOverridePublicResponse>(global::OneNexus.Sdk.MLOps.Models.InferenceRuntimePoolOverridePublicResponse.CreateFromDiscriminatorValue); } },
                 { "env", n => { Env = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimeConfigPublicResponse_env>(global::OneNexus.Sdk.MLOps.Models.InferenceRuntimeConfigPublicResponse_env.CreateFromDiscriminatorValue); } },
                 { "inference_instance_id", n => { if (n.GetGuidValue() is { } v) InferenceInstanceId = v; } },
+                { "kv_transport", n => { KvTransport = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimeConfigPublicResponse_kv_transport>(); } },
                 { "live_pools", n => { LivePools = n.GetCollectionOfObjectValues<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimePoolPublicResponse>(global::OneNexus.Sdk.MLOps.Models.InferenceRuntimePoolPublicResponse.CreateFromDiscriminatorValue)?.AsList(); } },
                 { "live_pools_source", n => { LivePoolsSource = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimeConfigPublicResponse_live_pools_source>(); } },
                 { "pd_enabled", n => { PdEnabled = n.GetBoolValue(); } },
@@ -175,6 +178,7 @@ namespace OneNexus.Sdk.MLOps.Models
             writer.WriteObjectValue<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimePoolOverridePublicResponse>("decode", Decode);
             writer.WriteObjectValue<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimeConfigPublicResponse_env>("env", Env);
             writer.WriteGuidValue("inference_instance_id", InferenceInstanceId);
+            writer.WriteEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimeConfigPublicResponse_kv_transport>("kv_transport", KvTransport);
             writer.WriteCollectionOfObjectValues<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimePoolPublicResponse>("live_pools", LivePools);
             writer.WriteEnumValue<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimeConfigPublicResponse_live_pools_source>("live_pools_source", LivePoolsSource);
             writer.WriteBoolValue("pd_enabled", PdEnabled);

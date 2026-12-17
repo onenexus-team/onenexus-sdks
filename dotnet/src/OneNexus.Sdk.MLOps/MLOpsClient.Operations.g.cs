@@ -1703,6 +1703,38 @@ public sealed partial class MLOpsClient
             _api.Api.V1.TenantWorkspace.RepairTenantWorkspace.PostAsync(
                 request, config => AddIdempotencyKey(config, idempotencyKey), cancellationToken: cancellationToken));
 
+    /// <summary>Get Tenant Tool Access (POST /api/v1/ToolCatalog/GetTenantToolAccess).</summary>
+    public Task<Response_GetTenantToolAccessResponse_> GetTenantToolAccessAsync(
+        RpcGetTenantToolAccessRequest request,
+        CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.Api.V1.ToolCatalog.GetTenantToolAccess.PostAsync(
+                request, cancellationToken: cancellationToken));
+
+    /// <summary>List Tools (POST /api/v1/ToolCatalog/ListTools).</summary>
+    public Task<Response_ListToolsResponse_> ListToolsAsync(
+        RpcListToolsRequest? request = null,
+        CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.Api.V1.ToolCatalog.ListTools.PostAsync(
+                request ?? new RpcListToolsRequest(), cancellationToken: cancellationToken));
+
+    /// <summary>Set Tenant Tool Access (POST /api/v1/ToolCatalog/SetTenantToolAccess).</summary>
+    public Task<Response_SetTenantToolAccessResponse_> SetTenantToolAccessAsync(
+        RpcSetTenantToolAccessRequest request,
+        CancellationToken cancellationToken = default) =>
+        SetTenantToolAccessAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Set Tenant Tool Access (POST /api/v1/ToolCatalog/SetTenantToolAccess).</summary>
+    /// <remarks>Supply the same key and request body to replay a timed-out operation.</remarks>
+    public Task<Response_SetTenantToolAccessResponse_> SetTenantToolAccessAsync(
+        RpcSetTenantToolAccessRequest request,
+        string? idempotencyKey,
+        CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.Api.V1.ToolCatalog.SetTenantToolAccess.PostAsync(
+                request, config => AddIdempotencyKey(config, idempotencyKey), cancellationToken: cancellationToken));
+
     /// <summary>Cancel Checkpoint Upload (POST /api/v1/Training/CancelCheckpointUpload).</summary>
     public Task<Response_TrainingActionResponse_> CancelCheckpointUploadAsync(
         RpcCancelCheckpointUploadRequest request,

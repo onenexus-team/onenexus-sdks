@@ -11,6 +11,7 @@ using OneNexus.Sdk.MLOps.Api.V1.ModelRegistry;
 using OneNexus.Sdk.MLOps.Api.V1.PlatformCatalog;
 using OneNexus.Sdk.MLOps.Api.V1.Quota;
 using OneNexus.Sdk.MLOps.Api.V1.TenantWorkspace;
+using OneNexus.Sdk.MLOps.Api.V1.ToolCatalog;
 using OneNexus.Sdk.MLOps.Api.V1.Training;
 using OneNexus.Sdk.MLOps.Api.V1.WebTools;
 using System.Collections.Generic;
@@ -69,6 +70,11 @@ namespace OneNexus.Sdk.MLOps.Api.V1
         public global::OneNexus.Sdk.MLOps.Api.V1.TenantWorkspace.TenantWorkspaceRequestBuilder TenantWorkspace
         {
             get => new global::OneNexus.Sdk.MLOps.Api.V1.TenantWorkspace.TenantWorkspaceRequestBuilder(PathParameters, RequestAdapter);
+        }
+        /// <summary>The ToolCatalog property</summary>
+        public global::OneNexus.Sdk.MLOps.Api.V1.ToolCatalog.ToolCatalogRequestBuilder ToolCatalog
+        {
+            get => new global::OneNexus.Sdk.MLOps.Api.V1.ToolCatalog.ToolCatalogRequestBuilder(PathParameters, RequestAdapter);
         }
         /// <summary>The Training property</summary>
         public global::OneNexus.Sdk.MLOps.Api.V1.Training.TrainingRequestBuilder Training

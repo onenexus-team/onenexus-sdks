@@ -41,6 +41,8 @@ namespace OneNexus.Sdk.MLOps.Models
 #endif
         /// <summary>The env_strategy property</summary>
         public global::OneNexus.Sdk.MLOps.Models.EnvStrategy? EnvStrategy { get; set; }
+        /// <summary>The kv_transport property</summary>
+        public global::OneNexus.Sdk.MLOps.Models.CreateInferenceRuntimeConfigRequest_kv_transport? KvTransport { get; set; }
         /// <summary>The prefill property</summary>
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
 #nullable enable
@@ -110,6 +112,7 @@ namespace OneNexus.Sdk.MLOps.Models
                 { "decode", n => { Decode = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimePoolOverrideRequest>(global::OneNexus.Sdk.MLOps.Models.InferenceRuntimePoolOverrideRequest.CreateFromDiscriminatorValue); } },
                 { "env", n => { Env = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.CreateInferenceRuntimeConfigRequest_env>(global::OneNexus.Sdk.MLOps.Models.CreateInferenceRuntimeConfigRequest_env.CreateFromDiscriminatorValue); } },
                 { "env_strategy", n => { EnvStrategy = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.EnvStrategy>(); } },
+                { "kv_transport", n => { KvTransport = n.GetEnumValue<global::OneNexus.Sdk.MLOps.Models.CreateInferenceRuntimeConfigRequest_kv_transport>(); } },
                 { "prefill", n => { Prefill = n.GetObjectValue<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimePoolOverrideRequest>(global::OneNexus.Sdk.MLOps.Models.InferenceRuntimePoolOverrideRequest.CreateFromDiscriminatorValue); } },
                 { "server_image", n => { ServerImage = n.GetStringValue(); } },
                 { "server_image_pull_secret", n => { ServerImagePullSecret = n.GetStringValue(); } },
@@ -128,6 +131,7 @@ namespace OneNexus.Sdk.MLOps.Models
             writer.WriteObjectValue<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimePoolOverrideRequest>("decode", Decode);
             writer.WriteObjectValue<global::OneNexus.Sdk.MLOps.Models.CreateInferenceRuntimeConfigRequest_env>("env", Env);
             writer.WriteEnumValue<global::OneNexus.Sdk.MLOps.Models.EnvStrategy>("env_strategy", EnvStrategy);
+            writer.WriteEnumValue<global::OneNexus.Sdk.MLOps.Models.CreateInferenceRuntimeConfigRequest_kv_transport>("kv_transport", KvTransport);
             writer.WriteObjectValue<global::OneNexus.Sdk.MLOps.Models.InferenceRuntimePoolOverrideRequest>("prefill", Prefill);
             writer.WriteStringValue("server_image", ServerImage);
             writer.WriteStringValue("server_image_pull_secret", ServerImagePullSecret);
