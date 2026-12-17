@@ -99,7 +99,6 @@ def test_handle_login_verifies_and_saves_client_credential() -> None:
         )
     )
     args = Namespace(
-        token=None,
         url="https://api.example.test",
         base_url=None,
         cas_url="https://cas.example.test",
@@ -137,10 +136,10 @@ def test_whoami_mints_fresh_token_for_saved_credential() -> None:
             expires_at=datetime(2030, 1, 1, tzinfo=UTC),
         )
     )
-    args = Namespace(token=None, base_url=None, cas_url=None)
+    args = Namespace(base_url=None, cas_url=None)
 
     with (
-        patch("nexusai.cli_handlers.load_token", return_value=None),
+        patch("nexusai.cli_handlers.load_session_credentials", return_value=None),
         patch(
             "nexusai.cli_handlers.load_credential_login",
             return_value=CredentialLogin("client-1", "key-1", "/private.pem"),

@@ -22,18 +22,12 @@ from .auth import (
     load_api_url,
     load_cas_url,
     load_credential_login,
-    load_token,
-    prompt_token,
     save_credential_login,
-    save_login,
     token_profile,
 )
 from .client import OneNexusClient
 from .config import CAS_BASE_URL, PLATFORM_BASE_URL
 from .models import ExistingRunOutputModel, NewRunOutputModel, RunOutputModel
-
-PROMPT_FOR_TOKEN = "\0prompt"
-
 
 def handle_login(args: argparse.Namespace) -> Any:
     api_url = args.url or args.base_url or PLATFORM_BASE_URL
@@ -43,11 +37,9 @@ def handle_login(args: argparse.Namespace) -> Any:
     credential_file = getattr(args, "credential_file", None)
     use_device_code = bool(getattr(args, "use_device_code", False))
     credential_values = (client_id, key_id, credential_file)
-    token_requested = args.token is not None
     chosen = [
         name
         for name, used in (
-            ("--token", token_requested),
             ("--client-id", any(credential_values)),
             ("--use-device-code", use_device_code),
         )
@@ -67,7 +59,6 @@ def handle_login(args: argparse.Namespace) -> Any:
         api_url=api_url,
         cas_url=cas_url,
         credential_values=credential_values,
-        token_requested=token_requested,
         use_device_code=use_device_code,
     )
     warning = revoke_session(previous) if previous is not None else None
@@ -82,7 +73,6 @@ def _login(
     api_url: str,
     cas_url: str,
     credential_values: tuple[str | None, str | None, str | None],
-    token_requested: bool,
     use_device_code: bool,
 ) -> dict[str, Any]:
     client_id, key_id, credential_file = credential_values
@@ -111,17 +101,6 @@ def _login(
         return {
             "logged_in": True,
             "authentication_method": "private_key_jwt",
-            "api_url": api_url,
-            "cas_url": cas_url,
-            **token_profile(token),
-        }
-
-    if token_requested:
-        token = prompt_token() if args.token == PROMPT_FOR_TOKEN else args.token
-        save_login(token=token, api_url=api_url, cas_url=cas_url)
-        return {
-            "logged_in": True,
-            "authentication_method": "token",
             "api_url": api_url,
             "cas_url": cas_url,
             **token_profile(token),
@@ -159,8 +138,7 @@ def handle_logout(args: argparse.Namespace) -> Any:
 def handle_whoami(args: argparse.Namespace) -> Any:
     api_url = load_api_url(args.base_url)
     cas_url = load_cas_url(args.cas_url)
-    token = load_token(args.token)
-    session = None if token else load_session_credentials(cas_url)
+    session = load_session_credentials(cas_url)
     if session is not None:
         return {
             "logged_in": True,
@@ -169,22 +147,25 @@ def handle_whoami(args: argparse.Namespace) -> Any:
             "cas_url": cas_url,
             **session_profile(session),
         }
-    credential_login = None if token else load_credential_login()
-    if credential_login:
-        credentials = create_private_key_jwt_credentials(
-            credential_login,
-            cas_url=cas_url,
-        )
-        token = credentials.resolve_sync(default_client_context()).access_token
-    profile = token_profile(token) if token else {}
+    credential_login = load_credential_login()
+    if credential_login is None:
+        return {
+            "logged_in": False,
+            "authentication_method": None,
+            "api_url": api_url,
+            "cas_url": cas_url,
+        }
+    credentials = create_private_key_jwt_credentials(
+        credential_login,
+        cas_url=cas_url,
+    )
+    token = credentials.resolve_sync(default_client_context()).access_token
     return {
-        "logged_in": bool(token),
-        "authentication_method": (
-            "private_key_jwt" if credential_login else "token" if token else None
-        ),
+        "logged_in": True,
+        "authentication_method": "private_key_jwt",
         "api_url": api_url,
         "cas_url": cas_url,
-        **profile,
+        **token_profile(token),
     }
 
 

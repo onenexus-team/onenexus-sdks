@@ -3,6 +3,20 @@
 All notable NexusAI changes are recorded here. The project follows semantic
 versioning and the compatibility policy in `COMPATIBILITY.md`.
 
+## Unreleased
+
+- Breaking: the CLI no longer accepts a static access token. `nexusai login
+  --token`, the global `--token` option and the `NEXUSAI_TOKEN` /
+  `ONENEXUS_TOKEN` environment variables are gone, and a token saved in
+  `~/.nexusai/token` by an earlier version is ignored (a new login or `nexusai
+  logout` deletes it). People sign in with `nexusai login` (browser) or
+  `nexusai login --use-device-code`; CI, servers and workloads use the
+  service-client login (`--client-id`, `--key-id`, `--credential-file`).
+  `OneNexusClient.from_saved_login()` follows the same rule.
+  `OneNexusClient(token=...)` stays for applications that already hold a CAS
+  access token. `nexusai.auth.load_token`, `save_token`, `save_login` and
+  `prompt_token` are removed.
+
 ## 1.6.2
 
 - Fixed: the S3 endpoint no longer defaults to dev for every environment.
