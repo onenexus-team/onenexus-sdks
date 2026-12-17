@@ -16,7 +16,6 @@ from ..config import (
     CAS_BASE_URL,
     CAS_S3_ROLE_NAME,
     PLATFORM_API_BASE_URL,
-    S3_ENDPOINT_URL,
 )
 
 
@@ -42,7 +41,7 @@ def create_workload_client(
     private_jwk_path: str,
     base_url: str = PLATFORM_API_BASE_URL,
     cas_url: str = CAS_BASE_URL,
-    s3_endpoint_url: str = S3_ENDPOINT_URL,
+    s3_endpoint_url: str | None = None,
     s3_role_name: str = CAS_S3_ROLE_NAME,
     timeout: float = 60.0,
 ) -> OneNexusClient:
@@ -80,7 +79,7 @@ def create_workload_identity_client(
     client_id: str = "onenexus-platform-workload",
     base_url: str = PLATFORM_API_BASE_URL,
     cas_url: str = CAS_BASE_URL,
-    s3_endpoint_url: str = S3_ENDPOINT_URL,
+    s3_endpoint_url: str | None = None,
     s3_role_name: str = CAS_S3_ROLE_NAME,
     timeout: float = 60.0,
 ) -> OneNexusClient:

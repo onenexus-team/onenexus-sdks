@@ -304,15 +304,23 @@ def poll_device_login(
         sleep(interval)
         if monotonic() >= deadline:
             raise SignInError("The device code expired before it was approved. Run nexusai login --use-device-code again.")
-        response = http.post(
-            metadata.token_endpoint,
-            data={
-                "client_id": CLIENT_ID,
-                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-                "device_code": authorization.device_code,
-            },
-            headers={"Accept": "application/json"},
-        )
+        try:
+            response = http.post(
+                metadata.token_endpoint,
+                data={
+                    "client_id": CLIENT_ID,
+                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                    "device_code": authorization.device_code,
+                },
+                headers={"Accept": "application/json"},
+            )
+        except httpx.TransportError:
+            # RFC 8628 section 3.5: back off and keep polling until the code expires.
+            interval += DEVICE_SLOW_DOWN_SECONDS
+            continue
+        if response.status_code == 429 or response.status_code >= 500:
+            interval += DEVICE_SLOW_DOWN_SECONDS
+            continue
         if response.status_code == 400:
             error, description = _oauth_error(response)
             if error == "authorization_pending":

@@ -3,6 +3,20 @@
 All notable NexusAI changes are recorded here. The project follows semantic
 versioning and the compatibility policy in `COMPATIBILITY.md`.
 
+## Unreleased
+
+- Fixed: the S3 endpoint no longer defaults to dev for every environment.
+  `OneNexusClient`, `from_credentials`, `from_saved_login`, the CLI and the
+  workload helpers now derive it from the CAS URL (`https://auth.<domain>` ->
+  `https://s3.<domain>`), so a prod login (`auth.onenexus.cloud`) uploads to and
+  downloads from `s3.onenexus.cloud` instead of sending prod credentials to dev
+  S3. `ONENEXUS_S3_ENDPOINT_URL` and an explicit `s3_endpoint_url` still win;
+  other CAS hosts keep the previous default.
+- Fixed: `nexusai login --use-device-code` no longer aborts on a single network
+  error, `429` or `5xx` while waiting for approval. Polling backs off by 5
+  seconds per failure (RFC 8628 section 3.5) and still stops when the code
+  expires.
+
 ## 1.6.1
 
 - Fixed: `create_tenant_workspace` (and `nexusai TenantWorkspace
