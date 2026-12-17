@@ -3,7 +3,7 @@
 All notable NexusAI changes are recorded here. The project follows semantic
 versioning and the compatibility policy in `COMPATIBILITY.md`.
 
-## Unreleased
+## 1.6.2
 
 - Fixed: the S3 endpoint no longer defaults to dev for every environment.
   `OneNexusClient`, `from_credentials`, `from_saved_login`, the CLI and the
