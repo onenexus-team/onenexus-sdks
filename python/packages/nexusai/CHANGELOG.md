@@ -3,7 +3,7 @@
 All notable NexusAI changes are recorded here. The project follows semantic
 versioning and the compatibility policy in `COMPATIBILITY.md`.
 
-## Unreleased
+## 2.0.0
 
 - Breaking: the CLI no longer accepts a static access token. `nexusai login
   --token`, the global `--token` option and the `NEXUSAI_TOKEN` /
