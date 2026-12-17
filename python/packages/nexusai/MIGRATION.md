@@ -1,4 +1,4 @@
-# Static access tokens removed from the CLI (2.0.0)
+# Static access tokens removed from the CLI (1.7.0)
 
 The CLI and `OneNexusClient.from_saved_login()` no longer use a static access
 token: `nexusai login --token`, `nexusai --token`, `NEXUSAI_TOKEN`,
