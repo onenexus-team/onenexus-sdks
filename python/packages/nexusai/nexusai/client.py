@@ -11,8 +11,8 @@ from .config import (
     CAS_BASE_URL,
     CAS_S3_ROLE_NAME,
     PLATFORM_API_BASE_URL,
-    S3_ENDPOINT_URL,
     normalize_api_base_url,
+    s3_endpoint_for,
 )
 from .data_hub import DataHubClient
 from .inference import InferenceClient
@@ -29,7 +29,7 @@ class OneNexusClient:
         token: str | None = None,
         base_url: str = PLATFORM_API_BASE_URL,
         cas_url: str = CAS_BASE_URL,
-        s3_endpoint_url: str = S3_ENDPOINT_URL,
+        s3_endpoint_url: str | None = None,
         s3_role_name: str = CAS_S3_ROLE_NAME,
         timeout: float = 60.0,
         retry_policy: RetryPolicy | None = None,
@@ -55,7 +55,7 @@ class OneNexusClient:
         *,
         base_url: str = PLATFORM_API_BASE_URL,
         cas_url: str = CAS_BASE_URL,
-        s3_endpoint_url: str = S3_ENDPOINT_URL,
+        s3_endpoint_url: str | None = None,
         s3_role_name: str = CAS_S3_ROLE_NAME,
         timeout: float = 60.0,
         retry_policy: RetryPolicy | None = None,
@@ -81,7 +81,7 @@ class OneNexusClient:
         *,
         base_url: str | None = None,
         cas_url: str | None = None,
-        s3_endpoint_url: str = S3_ENDPOINT_URL,
+        s3_endpoint_url: str | None = None,
         s3_role_name: str = CAS_S3_ROLE_NAME,
         timeout: float = 60.0,
         retry_policy: RetryPolicy | None = None,
@@ -137,7 +137,7 @@ class OneNexusClient:
         credentials: Credentials,
         base_url: str,
         cas_url: str,
-        s3_endpoint_url: str,
+        s3_endpoint_url: str | None,
         s3_role_name: str,
         timeout: float,
         retry_policy: RetryPolicy | None,
@@ -147,7 +147,7 @@ class OneNexusClient:
         self._credentials = credentials
         self._context = default_client_context()
         self.cas_url = cas_url.rstrip("/")
-        self.s3_endpoint_url = s3_endpoint_url
+        self.s3_endpoint_url = s3_endpoint_url or s3_endpoint_for(self.cas_url)
         self.s3_role_name = s3_role_name
         self._api = APIClient(
             credentials=credentials,

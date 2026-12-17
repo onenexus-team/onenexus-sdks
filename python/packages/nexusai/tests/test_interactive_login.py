@@ -56,6 +56,9 @@ def _tokens(access: str = ACCESS, refresh: str | None = REFRESH, expires_in: int
     return body
 
 
+CONNECT_TIMEOUT = -1
+
+
 class FakeCas:
     """Scripted CAS: discovery plus a queue of token endpoint replies."""
 
@@ -85,6 +88,8 @@ class FakeCas:
                 return httpx.Response(200, json=self.discovery)
             if path == "/connect/token":
                 status, body = self.token_replies.pop(0)
+                if status == CONNECT_TIMEOUT:
+                    raise httpx.ConnectTimeout("timed out", request=request)
                 return httpx.Response(status, json=body)
             if path == "/connect/device":
                 return httpx.Response(self.device_reply[0], json=self.device_reply[1])
@@ -329,6 +334,31 @@ def test_device_login_reports_the_reason_cas_gives() -> None:
     fake = FakeCas()
     fake.token_replies.append((400, {"error": "access_denied", "error_description": "Device sign-in is off for this tenant."}))
     with pytest.raises(oauth.SignInError, match="denied: Device sign-in is off for this tenant"):
+        _device(fake, FakeTime())
+
+
+def test_device_login_backs_off_and_keeps_polling_after_network_and_server_errors() -> None:
+    fake = FakeCas()
+    fake.token_replies += [
+        (CONNECT_TIMEOUT, {}),
+        (503, {}),
+        (429, {}),
+        (400, {"error": "authorization_pending"}),
+        (200, _tokens()),
+    ]
+    clock = FakeTime()
+
+    tokens = _device(fake, clock)
+
+    assert tokens.refresh_token == REFRESH
+    assert clock.sleeps == [5, 10, 15, 20, 20]
+
+
+def test_device_login_still_expires_while_cas_is_unreachable() -> None:
+    fake = FakeCas()
+    fake.device_reply[1]["expires_in"] = 30
+    fake.token_replies += [(CONNECT_TIMEOUT, {})] * 10
+    with pytest.raises(oauth.SignInError, match="expired"):
         _device(fake, FakeTime())
 
 
