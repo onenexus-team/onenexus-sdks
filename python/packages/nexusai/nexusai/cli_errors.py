@@ -11,6 +11,17 @@ from .cli_render import RED, _color_enabled, _style
 from .errors import OneNexusAPIError, OneNexusError
 
 
+_MAX_FIELD_ERRORS = 10
+_MAX_SERVER_TEXT = 300
+
+
+def _printable(value: str) -> str:
+    """Bound server-supplied text and drop control characters before printing."""
+
+    cleaned = "".join(char for char in value if char.isprintable())
+    return cleaned[:_MAX_SERVER_TEXT]
+
+
 class ExitCode(IntEnum):
     SUCCESS = 0
     USAGE = 2
@@ -33,12 +44,22 @@ def render_error(
     code = type(error).__name__
     detail = str(error) or "Unexpected failure"
     request_id = "-"
+    extra_rows: list[tuple[str, str]] = []
 
     if isinstance(error, OneNexusAPIError):
         status = str(error.status_code)
         code = error.problem_type or "about:blank"
         detail = error.detail
         request_id = error.request_id or "-"
+        if error.reason:
+            extra_rows.append(("Reason", _printable(error.reason)))
+        for item in error.errors[:_MAX_FIELD_ERRORS]:
+            field = _printable(str(item.get("field") or "-"))
+            message = _printable(str(item.get("message") or item.get("code") or ""))
+            extra_rows.append(("Field error", f"{field}: {message}"))
+        hidden = len(error.errors) - _MAX_FIELD_ERRORS
+        if hidden > 0:
+            extra_rows.append(("Field error", f"... {hidden} more"))
 
     use_color = _color_enabled(stream, no_color)
     print(_style("ERROR", RED, use_color), file=stream)
@@ -46,6 +67,7 @@ def render_error(
         ("HTTP status", status),
         ("Code", code),
         ("Detail", detail),
+        *extra_rows,
         ("Request ID", request_id),
     ):
         print(f"{key:<12}  {value}", file=stream)

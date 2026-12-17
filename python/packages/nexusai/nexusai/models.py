@@ -100,7 +100,6 @@ class TenantWorkspaceSummary(APIModel):
     id: str
     name: str
     status: str
-    message_code: Optional[str]
     num_models: int
     num_model_versions: int
     num_datasets: int
@@ -108,6 +107,16 @@ class TenantWorkspaceSummary(APIModel):
     num_experiment_runs: int
     created_at: str
     updated_at: str
+    message_code: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class TenantWorkspaceActionResult(APIModel):
+    """Accepted workspace provisioning request; poll GetTenantWorkspace for progress."""
+
+    resource_id: str
+    status: str
+    message_code: str
 
 
 @dataclass(frozen=True)

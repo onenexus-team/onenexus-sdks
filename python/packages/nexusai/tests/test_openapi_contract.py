@@ -6,6 +6,7 @@ from dataclasses import fields
 from pathlib import Path
 from types import ModuleType
 
+from nexusai import models as sdk_models
 from nexusai import data_hub, inference, model_registry, platform_catalog
 from nexusai import tenant_workspace, training
 from nexusai.models import (
@@ -32,6 +33,7 @@ from nexusai.models import (
     RunMonitoringResult,
     RunSummary,
     RunTokenizer,
+    TenantWorkspaceActionResult,
     TenantWorkspaceDetail,
     TenantWorkspaceSummary,
     TrainingConfiguration,
@@ -52,6 +54,7 @@ PUBLIC_CLIENT_MODULES = (
 )
 PUBLIC_MODEL_SCHEMAS = {
     TenantWorkspaceSummary: "TenantWorkspaceSummaryResponse",
+    TenantWorkspaceActionResult: "TenantWorkspaceActionResponse",
     TenantWorkspaceDetail: "TenantWorkspaceDetailResponse",
     DatasetSummary: "DatasetSummaryResponse",
     DatasetDetail: "DatasetDetailResponse",
@@ -161,3 +164,162 @@ def test_create_run_openapi_does_not_expose_internal_storage_paths() -> None:
         "NewRunOutputModelRequest",
         "ExistingRunOutputModelRequest",
     }
+
+
+# Public MLOps RPC routes serialise with response_model_exclude_none=True, so a
+# nullable property may be missing from the JSON entirely. Every model the SDK
+# parses a response with must accept both the sparsest and the fullest payload.
+DYNAMIC_PATH_CALLS = {
+    ("inference", "_action"): (
+        "InferenceActionResult",
+        "post_model",
+        (
+            "/v1/Inference/StopInferenceInstance",
+            "/v1/Inference/RestartInferenceInstance",
+            "/v1/Inference/FinalizeInferenceInstance",
+        ),
+    ),
+    ("training", "_run_action"): (
+        "ActionResult",
+        "post_model",
+        ("/v1/Training/StopRun", "/v1/Training/CancelRun"),
+    ),
+    ("training", "_run_monitoring"): (
+        "RunMonitoringResult",
+        "post_model",
+        ("/v1/Training/GetRunLogs", "/v1/Training/GetRunMetrics"),
+    ),
+}
+
+
+def _schemas() -> dict:
+    return _openapi()["components"]["schemas"]
+
+
+def _resolve(schema: dict) -> dict:
+    schemas = _schemas()
+    while "$ref" in schema:
+        schema = schemas[schema["$ref"].rsplit("/", 1)[-1]]
+    return schema
+
+
+def _is_nullable(schema: dict) -> bool:
+    options = schema.get("anyOf", []) + schema.get("oneOf", [])
+    return schema.get("type") == "null" or any(
+        _resolve(option).get("type") == "null" for option in options
+    )
+
+
+def _non_null(schema: dict) -> dict:
+    schema = _resolve(schema)
+    for key in ("anyOf", "oneOf"):
+        if key in schema:
+            options = [
+                _resolve(option)
+                for option in schema[key]
+                if _resolve(option).get("type") != "null"
+            ]
+            return options[0] if options else {"type": "null"}
+    if "allOf" in schema:
+        return _resolve(schema["allOf"][0])
+    return schema
+
+
+def _sample(schema: dict, *, full: bool, depth: int = 0):
+    schema = _non_null(schema)
+    if depth > 8:
+        return None
+    if "enum" in schema:
+        return schema["enum"][0]
+    kind = schema.get("type")
+    if kind == "object" or "properties" in schema:
+        return {
+            name: _sample(prop, full=full, depth=depth + 1)
+            for name, prop in schema.get("properties", {}).items()
+            if full or not _is_nullable(prop)
+        }
+    if kind == "array":
+        return (
+            [_sample(schema.get("items", {}), full=full, depth=depth + 1)]
+            if full
+            else []
+        )
+    if kind == "string":
+        return "2026-12-17T00:00:00Z" if schema.get("format") == "date-time" else "x"
+    if kind == "integer":
+        return 1
+    if kind == "number":
+        return 1.0
+    if kind == "boolean":
+        return True
+    return {}
+
+
+def _response_item_schema(path: str, method: str) -> dict:
+    operation = _openapi()["paths"]["/api" + path]["post"]
+    status = next(code for code in operation["responses"] if code.startswith("2"))
+    envelope = _resolve(
+        operation["responses"][status]["content"]["application/json"]["schema"]
+    )
+    if method == "post_page":
+        return envelope["properties"]["items"]["items"]
+    return envelope["properties"]["data"]
+
+
+def _model_calls() -> list[tuple[str, str, str, str]]:
+    calls = []
+    for module in PUBLIC_CLIENT_MODULES:
+        module_name = module.__name__.rsplit(".", 1)[-1]
+        tree = ast.parse(Path(module.__file__ or "").read_text())
+        for function in ast.walk(tree):
+            if not isinstance(function, ast.FunctionDef):
+                continue
+            dynamic = DYNAMIC_PATH_CALLS.get((module_name, function.name))
+            if dynamic:
+                model_name, method, paths = dynamic
+                calls += [
+                    (f"{module_name}.{function.name}", path, method, model_name)
+                    for path in paths
+                ]
+                continue
+            for node in ast.walk(function):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Attribute)
+                    and node.func.value.attr == "_api"
+                    and node.func.attr
+                    in {"post_model", "post_optional_model", "post_page"}
+                ):
+                    path_node, model_node = node.args[0], node.args[1]
+                    assert isinstance(path_node, ast.Constant), (
+                        f"{module_name}.{function.name}: add dynamic path to DYNAMIC_PATH_CALLS"
+                    )
+                    assert isinstance(model_node, ast.Name)
+                    calls.append(
+                        (
+                            f"{module_name}.{function.name}",
+                            path_node.value,
+                            node.func.attr,
+                            model_node.id,
+                        )
+                    )
+    return calls
+
+
+def test_every_response_model_parses_sparse_and_full_server_payloads() -> None:
+    calls = _model_calls()
+    failures = []
+
+    for where, path, method, model_name in calls:
+        model = getattr(sdk_models, model_name)
+        schema = _response_item_schema(path, method)
+        for full in (False, True):
+            try:
+                model.from_dict(_sample(schema, full=full))
+            except Exception as error:  # noqa: BLE001 - collect every mismatch
+                label = "full" if full else "sparse"
+                failures.append(f"{where} {path} [{label}] {model_name}: {error}")
+
+    assert len(calls) > 60
+    assert failures == []
