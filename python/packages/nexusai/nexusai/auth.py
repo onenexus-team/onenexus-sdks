@@ -1,4 +1,3 @@
-import getpass
 import base64
 import json
 import os
@@ -22,14 +21,14 @@ from ._internal.session import (
 )
 from .config import CAS_BASE_URL, PLATFORM_BASE_URL
 
-TOKEN_ENV_NAME = "NEXUSAI_TOKEN"
 URL_ENV_NAME = "NEXUSAI_API_URL"
 CAS_URL_ENV_NAME = "NEXUSAI_CAS_URL"
-LEGACY_TOKEN_ENV_NAME = "ONENEXUS_TOKEN"
 LEGACY_URL_ENV_NAME = "ONENEXUS_API_URL"
 LEGACY_CAS_URL_ENV_NAME = "ONENEXUS_CAS_URL"
 CONFIG_DIR = Path.home() / ".nexusai"
 LEGACY_CONFIG_DIR = Path.home() / ".onenexus"
+# Written by nexusai before 1.7.0, which could save a static access token.
+# Never read now; a new login and logout delete it.
 TOKEN_FILE = CONFIG_DIR / "token"
 API_URL_FILE = CONFIG_DIR / "api_url"
 CAS_URL_FILE = CONFIG_DIR / "cas_url"
@@ -62,23 +61,6 @@ def _first_file(*paths: Path) -> str | None:
             if value:
                 return value
     return None
-
-
-def load_token(explicit_token: str | None = None) -> str | None:
-    if explicit_token:
-        return explicit_token
-    return _first_env(TOKEN_ENV_NAME, LEGACY_TOKEN_ENV_NAME) or _first_file(
-        TOKEN_FILE,
-        LEGACY_TOKEN_FILE,
-    )
-
-
-def save_token(token: str) -> None:
-    CONFIG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    TOKEN_FILE.write_text(token.strip())
-    TOKEN_FILE.chmod(0o600)
-    CREDENTIAL_LOGIN_FILE.unlink(missing_ok=True)
-    SESSION_FILE.unlink(missing_ok=True)
 
 
 def load_api_url(explicit_url: str | None = None) -> str:
@@ -129,13 +111,6 @@ def delete_token() -> bool:
             path.unlink()
             deleted = True
     return deleted
-
-
-def save_login(token: str, api_url: str, cas_url: str | None = None) -> None:
-    save_token(token)
-    save_api_url(api_url)
-    if cas_url:
-        save_cas_url(cas_url)
 
 
 def save_credential_login(
@@ -364,13 +339,6 @@ def session_profile(credentials: SessionCredentials) -> dict[str, Any]:
         "client_id": session.client_id,
         "expires_at": token.expires_at.isoformat(),
     }
-
-
-def prompt_token() -> str:
-    token = getpass.getpass("Token: ").strip()
-    if not token:
-        raise ValueError("token is required")
-    return token
 
 
 def decode_jwt_payload(token: str) -> dict[str, Any] | None:

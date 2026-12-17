@@ -1,4 +1,19 @@
-# Interactive sign-in (next release)
+# Static access tokens removed from the CLI (next release)
+
+The CLI and `OneNexusClient.from_saved_login()` no longer use a static access
+token: `nexusai login --token`, `nexusai --token`, `NEXUSAI_TOKEN`,
+`ONENEXUS_TOKEN` and `~/.nexusai/token` are gone or ignored. Replace them with:
+
+- a person at a machine with a browser: `nexusai login`;
+- a person on a host without a browser: `nexusai login --use-device-code` (the
+  tenant owner turns device sign-in on in CAS), or forward the loopback port
+  and use `nexusai login --no-browser --port <port>`;
+- CI, servers and workloads: `nexusai login --client-id ... --key-id ...
+  --credential-file ...` with a CAS service client;
+- Python code that already holds a CAS access token:
+  `OneNexusClient(token=access_token)`, which is unchanged.
+
+# Interactive sign-in (1.6.0)
 
 `nexusai login` with no options now opens the CAS sign-in page in the browser
 instead of prompting for a token. Scripts that piped a token into the prompt

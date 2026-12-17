@@ -10,12 +10,6 @@ def add_auth_commands(
 ) -> None:
     login = domains.add_parser("login")
     login.add_argument(
-        "--token",
-        nargs="?",
-        const=handlers.PROMPT_FOR_TOKEN,
-        help="Save an access token instead of signing in. Prompts when no value follows.",
-    )
-    login.add_argument(
         "--use-device-code",
         action="store_true",
         help="Sign in by entering a code on another device (for hosts without a browser).",

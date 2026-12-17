@@ -28,6 +28,7 @@ from nexusai._internal.session import (
 )
 from nexusai.cli import build_parser
 from nexusai.cli_handlers import handle_login, handle_logout, handle_whoami
+from nexusai.config import CAS_BASE_URL, PLATFORM_BASE_URL
 from onenexus_sdk_core import default_client_context
 
 ISSUER = "https://cas.example.test"
@@ -557,13 +558,6 @@ def _login_args(*argv: str) -> Namespace:
     return args
 
 
-def test_login_token_flag_without_a_value_prompts(config_dir: Path, cas: FakeCas, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nexusai.cli_handlers.prompt_token", lambda: "header.e30.sig")
-    result = handle_login(_login_args("--token", "--cas-url", ISSUER))
-    assert result["authentication_method"] == "token"
-    assert (config_dir / "token").read_text() == "header.e30.sig"
-
-
 def test_login_defaults_to_the_browser(config_dir: Path, cas: FakeCas, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, Any]] = []
 
@@ -583,13 +577,34 @@ def test_login_defaults_to_the_browser(config_dir: Path, cas: FakeCas, monkeypat
     assert "refresh" not in json.dumps(result)
 
 
+def test_login_defaults_to_current_urls_not_saved_ones(
+    config_dir: Path, cas: FakeCas, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "api_url").write_text("http://165.245.166.16:30210/")
+    (config_dir / "cas_url").write_text("https://cas.onenexus-do.cloud")
+    calls: list[dict[str, Any]] = []
+
+    def fake_browser(**kwargs: Any) -> SavedSession:
+        calls.append(kwargs)
+        return auth._save_session(_saved(), api_url=kwargs["api_url"], cas_url=ISSUER)
+
+    monkeypatch.setattr("nexusai.cli_handlers.login_with_browser", fake_browser)
+    monkeypatch.setattr("nexusai.cli_handlers.load_session_credentials", lambda cas_url: auth.load_session_credentials(ISSUER))
+
+    result = handle_login(_login_args())
+
+    assert calls[0]["api_url"] == PLATFORM_BASE_URL
+    assert calls[0]["cas_url"] == CAS_BASE_URL
+    assert result["api_url"] == PLATFORM_BASE_URL and result["cas_url"] == CAS_BASE_URL
+
+
 @pytest.mark.parametrize(
     "argv",
     [
-        ("--token", "t", "--use-device-code"),
         ("--use-device-code", "--client-id", "c"),
         ("--use-device-code", "--no-browser"),
-        ("--token", "t", "--port", "9000"),
+        ("--client-id", "c", "--port", "9000"),
     ],
 )
 def test_login_rejects_mixed_methods(argv: tuple[str, ...], config_dir: Path, cas: FakeCas) -> None:
@@ -597,11 +612,24 @@ def test_login_rejects_mixed_methods(argv: tuple[str, ...], config_dir: Path, ca
         handle_login(_login_args(*argv))
 
 
-def test_new_login_revokes_the_previous_session(config_dir: Path, cas: FakeCas) -> None:
+def test_new_login_revokes_the_previous_session_and_drops_an_old_token_file(
+    config_dir: Path, cas: FakeCas, monkeypatch: pytest.MonkeyPatch
+) -> None:
     auth.session_file().write(_saved())
-    handle_login(_login_args("--token", "header.e30.sig", "--cas-url", ISSUER))
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "token").write_text("header.e30.sig")
+    replacement = _saved(refresh="refresh.new")
+
+    def fake_browser(**kwargs: Any) -> SavedSession:
+        return auth._save_session(replacement, api_url=kwargs["api_url"], cas_url=kwargs["cas_url"])
+
+    monkeypatch.setattr("nexusai.cli_handlers.login_with_browser", fake_browser)
+
+    handle_login(_login_args("--cas-url", ISSUER))
+
     assert cas.revoked == [REFRESH]
-    assert not (config_dir / "session.json").exists()
+    assert auth.session_file().read().refresh_token == "refresh.new"
+    assert not (config_dir / "token").exists()
 
 
 def test_failed_login_keeps_the_previous_session(config_dir: Path, cas: FakeCas, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -645,7 +673,7 @@ def test_logout_warns_when_revocation_fails(config_dir: Path, monkeypatch: pytes
 
 def test_whoami_asks_cas_for_a_session(config_dir: Path, cas: FakeCas) -> None:
     auth.session_file().write(_saved())
-    result = handle_whoami(Namespace(token=None, base_url=None, cas_url=ISSUER))
+    result = handle_whoami(Namespace(base_url=None, cas_url=ISSUER))
     assert result["authentication_method"] == "browser"
     assert result["subject"] == "user-1"
     assert result["claims_verified"] is True
@@ -657,16 +685,29 @@ def test_session_for_another_cas_is_refused(config_dir: Path) -> None:
         auth.load_session_credentials("https://other.example.test")
 
 
-def test_client_from_saved_login_prefers_token_then_session(config_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_client_from_saved_login_uses_the_session_and_ignores_static_tokens(
+    config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     auth.session_file().write(_saved())
     (config_dir / "cas_url").write_text(ISSUER)
+    (config_dir / "token").write_text("header.e30.sig")
+    monkeypatch.setenv("NEXUSAI_TOKEN", "header.e30.sig")
 
     client = OneNexusClient.from_saved_login()
+
     assert isinstance(client._credentials, SessionCredentials)
     assert client.token is None
 
+
+def test_client_from_saved_login_ignores_a_static_token_alone(
+    config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "token").write_text("header.e30.sig")
     monkeypatch.setenv("NEXUSAI_TOKEN", "header.e30.sig")
-    assert OneNexusClient.from_saved_login().token == "header.e30.sig"
+
+    with pytest.raises(ValueError, match="nexusai login"):
+        OneNexusClient.from_saved_login()
 
 
 def test_client_from_saved_login_without_any_login(config_dir: Path) -> None:

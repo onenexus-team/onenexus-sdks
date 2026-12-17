@@ -91,13 +91,6 @@ issues a new refresh token on every refresh and ends the session when an old
 one is reused. `nexusai logout` revokes the session at CAS before deleting it.
 `nexusai whoami` asks CAS who the session belongs to.
 
-To save an access token you already have instead, pass it to `--token`, or
-pass `--token` alone to be prompted for it:
-
-```bash
-nexusai login --token
-```
-
 For a CAS service client, register the public key in CAS and keep its PEM
 private key in a file readable only by its owner:
 
@@ -116,24 +109,20 @@ only the client ID, key ID, and private-key path under `~/.nexusai`; it mints
 and refreshes short-lived access tokens in memory. It never copies the private
 key or saves a minted token.
 
-For non-interactive use, pass a token explicitly:
+For non-interactive use (CI, servers, workloads), use the service-client login
+above. The CLI does not accept a static access token.
 
-```bash
-export NEXUSAI_TOKEN="<token>"
-nexusai --token "$NEXUSAI_TOKEN" DataHub ListDatasets
-```
-
-For a saved token or a service client, `nexusai whoami` decodes JWT claims
-locally for display only. Its output marks those claims as unverified;
+For a service client, `nexusai whoami` decodes JWT claims locally for display
+only. Its output marks those claims as unverified;
 authorization is always decided by the server.
 
-When several logins are available, commands use the first of: `--token` or
-`NEXUSAI_TOKEN`, a token saved by `nexusai login --token`, the browser or
-device session, then the service-client login. Each `nexusai login` replaces
+When both are saved, commands use the browser or device session first, then
+the service-client login. Each `nexusai login` replaces
 whatever was saved before.
 
 In Python, `OneNexusClient.from_saved_login()` builds a client from the same
-saved login, in the same order:
+saved login, in the same order. An application that already holds a CAS
+access token passes it to `OneNexusClient(token=...)` instead:
 
 ```python
 from nexusai import OneNexusClient
@@ -144,13 +133,11 @@ client = OneNexusClient.from_saved_login()
 ## Python Quick Start
 
 ```python
-import os
-
 from nexusai import OneNexusClient, RetryPolicy
 
 
-client = OneNexusClient(
-    token=os.environ["NEXUSAI_TOKEN"],
+# Uses the login saved by `nexusai login`.
+client = OneNexusClient.from_saved_login(
     retry_policy=RetryPolicy(max_attempts=3, max_elapsed_seconds=15),
 )
 
@@ -410,10 +397,7 @@ entire create/upload/finalize workflow after a later phase succeeds.
 Disable retries when the caller owns retry orchestration:
 
 ```python
-client = OneNexusClient(
-    token=os.environ["NEXUSAI_TOKEN"],
-    retry_policy=RetryPolicy(enabled=False),
-)
+client = OneNexusClient.from_saved_login(retry_policy=RetryPolicy(enabled=False))
 ```
 
 Every API request includes `nexusai/<version>` in `User-Agent` and a generated
