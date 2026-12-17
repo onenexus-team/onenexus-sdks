@@ -3,7 +3,7 @@
 All notable NexusAI changes are recorded here. The project follows semantic
 versioning and the compatibility policy in `COMPATIBILITY.md`.
 
-## Unreleased
+## 1.6.1
 
 - Fixed: `create_tenant_workspace` (and `nexusai TenantWorkspace
   CreateTenantWorkspace`) failed with `TypeError` on the server's `202 Accepted`
@@ -18,6 +18,16 @@ versioning and the compatibility policy in `COMPATIBILITY.md`.
 - A contract test now parses every response model the SDK uses against both
   sparse (all nullable fields omitted, as the server sends them) and full
   payloads built from `specs/mlops/openapi.json`.
+- Refreshed `specs/mlops/openapi.json` from the live dev MLOps spec (additive
+  only for the SDK surface): `Flavor.gpu_sku` and `Flavor.gpu_vendor`,
+  `InferenceMetricsResult.grafana_catalog_metrics_offered`, and
+  `InferenceEndpoint.message_code` and `InferenceEndpoint.playground_ready`.
+  Missing optional fields parse as `None` (booleans as `False`).
+- Inference: `list_inference_instances(served_model_name=...)` and
+  `nexusai Inference ListInferenceInstances --served-model-name` filter by
+  served model name.
+- The spec also carries the new `/v1/ToolCatalog/*` RPCs; NexusAI does not
+  wrap them yet.
 
 ## 1.6.0
 

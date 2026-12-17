@@ -11,6 +11,7 @@ from nexusai.cli_handlers import (
     handle_delete_dataset,
     handle_delete_model,
     handle_delete_model_version,
+    handle_list_inference_instances,
 )
 from nexusai.cli_errors import ExitCode, render_error
 from nexusai.cli_progress import is_transfer_command, transfer_progress_for
@@ -216,6 +217,23 @@ def test_cli_registration_uses_split_handler_module() -> None:
     )
 
     assert args.handler.__module__ == "nexusai.cli_handlers"
+
+
+def test_list_inference_instances_cli_filters_by_served_model_name() -> None:
+    args = build_parser().parse_args(
+        ["Inference", "ListInferenceInstances", "--served-model-name", "qwen3"]
+    )
+    calls: list[dict[str, object]] = []
+    client = SimpleNamespace(
+        inference=SimpleNamespace(
+            list_inference_instances=lambda **kwargs: calls.append(kwargs)
+        )
+    )
+
+    handle_list_inference_instances(client, args)  # type: ignore[arg-type]
+
+    assert args.handler is handle_list_inference_instances
+    assert calls[0]["served_model_name"] == "qwen3"
 
 
 def test_delete_handlers_preserve_public_action_results() -> None:

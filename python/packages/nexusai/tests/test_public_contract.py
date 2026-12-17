@@ -10,8 +10,10 @@ from nexusai import (
     DatasetDetail,
     DatasetSizeResult,
     DatasetSummary,
+    Flavor,
     InferenceClient,
     InferenceActionResult,
+    InferenceEndpoint,
     InferenceInstanceDetail,
     InferenceInstanceSummary,
     InferenceLogsResult,
@@ -298,6 +300,30 @@ def test_public_models_have_exact_bounded_fields() -> None:
             "endpoint",
             "operation_id",
         },
+        InferenceEndpoint: {
+            "resource_id",
+            "name",
+            "status",
+            "message_code",
+            "status_message",
+            "endpoint",
+            "sample_curl",
+            "playground_ready",
+        },
+        Flavor: {
+            "id",
+            "name",
+            "gpus",
+            "cpus",
+            "memory",
+            "nodes",
+            "rdma",
+            "pd_pool",
+            "gpu_sku",
+            "gpu_vendor",
+            "created_at",
+            "updated_at",
+        },
         DatasetSizeResult: {"dataset_id", "object_count", "size_bytes", "size"},
         ModelVersionSizeResult: {
             "model_id",
@@ -390,12 +416,21 @@ def test_inference_monitoring_uses_bounded_log_and_metric_models() -> None:
             "inference_instance_name": "inference",
             "metrics": {"requests": 1},
             "grafana_metrics_url": "https://monitoring.example/metrics",
+            "grafana_catalog_metrics_offered": True,
             "execution_id": "must-not-leak",
         }
     )
 
     assert logs.logs == ["ready"]
     assert metrics.metrics == {"requests": 1}
+    assert metrics.grafana_catalog_metrics_offered is True
+    assert InferenceMetricsResult.from_dict(
+        {
+            "inference_instance_id": "inference-1",
+            "inference_instance_name": "inference",
+            "metrics": {},
+        }
+    ).grafana_catalog_metrics_offered is False
     assert not hasattr(logs, "namespace")
     assert not hasattr(metrics, "execution_id")
     assert MonitoringResult is RunMonitoringResult

@@ -103,6 +103,7 @@ def test_inference_query_update_delete_and_endpoint_methods():
         model_id="Qwen/Qwen3-8B",
         model_version_id="mv-1",
         status="RUNNING",
+        served_model_name="qwen3",
     )
     client.get_inference_instance("inf-1")
     client.update_inference_instance(
@@ -125,6 +126,7 @@ def test_inference_query_update_delete_and_endpoint_methods():
                 "model_id": "Qwen/Qwen3-8B",
                 "model_version_id": "mv-1",
                 "status": "RUNNING",
+                "served_model_name": "qwen3",
             },
         ),
         (
