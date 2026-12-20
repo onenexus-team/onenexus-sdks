@@ -175,9 +175,6 @@ def create_private_key_jwt_credentials(
 
 # CAS registers EC (P-256) and RSA service-client keys; the assertion must be
 # signed with the algorithm that matches the key, or PyJWT refuses to sign.
-_EC_ALGORITHMS = {"secp256r1": "ES256", "secp384r1": "ES384", "secp521r1": "ES512"}
-
-
 def _signing_algorithm(signing_key: str) -> str:
     try:
         key = serialization.load_pem_private_key(signing_key.encode(), password=None)
@@ -187,8 +184,8 @@ def _signing_algorithm(signing_key: str) -> str:
         ) from error
     if isinstance(key, rsa.RSAPrivateKey):
         return "RS256"
-    if isinstance(key, ec.EllipticCurvePrivateKey) and key.curve.name in _EC_ALGORITHMS:
-        return _EC_ALGORITHMS[key.curve.name]
+    if isinstance(key, ec.EllipticCurvePrivateKey) and isinstance(key.curve, ec.SECP256R1):
+        return "ES256"
     raise ValueError("credential file must hold an RSA or EC (P-256) private key")
 
 
