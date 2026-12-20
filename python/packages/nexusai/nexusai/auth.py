@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from onenexus_sdk_core import PrivateKeyJwtCredentials, default_client_context
 
 from ._internal import oauth
@@ -161,12 +163,33 @@ def create_private_key_jwt_credentials(
     cas_url: str,
 ) -> PrivateKeyJwtCredentials:
     private_key_path = _private_key_path(login.credential_file)
+    signing_key = private_key_path.read_text()
     return PrivateKeyJwtCredentials(
         issuer=cas_url,
         client_id=login.client_id,
-        signing_key=private_key_path.read_text(),
+        signing_key=signing_key,
         signing_key_id=login.key_id,
+        signing_algorithm=_signing_algorithm(signing_key),
     )
+
+
+# CAS registers EC (P-256) and RSA service-client keys; the assertion must be
+# signed with the algorithm that matches the key, or PyJWT refuses to sign.
+_EC_ALGORITHMS = {"secp256r1": "ES256", "secp384r1": "ES384", "secp521r1": "ES512"}
+
+
+def _signing_algorithm(signing_key: str) -> str:
+    try:
+        key = serialization.load_pem_private_key(signing_key.encode(), password=None)
+    except (TypeError, ValueError) as error:
+        raise ValueError(
+            "credential file is not an unencrypted PEM private key"
+        ) from error
+    if isinstance(key, rsa.RSAPrivateKey):
+        return "RS256"
+    if isinstance(key, ec.EllipticCurvePrivateKey) and key.curve.name in _EC_ALGORITHMS:
+        return _EC_ALGORITHMS[key.curve.name]
+    raise ValueError("credential file must hold an RSA or EC (P-256) private key")
 
 
 def _private_key_path(value: str) -> Path:
