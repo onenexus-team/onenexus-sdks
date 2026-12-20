@@ -184,7 +184,7 @@ def _signing_algorithm(signing_key: str) -> str:
         ) from error
     if isinstance(key, rsa.RSAPrivateKey):
         return "RS256"
-    if isinstance(key, ec.EllipticCurvePrivateKey) and isinstance(key.curve, ec.SECP256R1):
+    if isinstance(key, ec.EllipticCurvePrivateKey) and key.curve.name == "secp256r1":
         return "ES256"
     raise ValueError("credential file must hold an RSA or EC (P-256) private key")
 
