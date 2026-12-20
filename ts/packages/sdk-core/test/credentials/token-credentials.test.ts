@@ -15,7 +15,7 @@ const fixtureToken: AccessToken = {
 };
 
 beforeAll(() => {
-    mock.server.listen({ onUnhandledRequest: 'error' });
+    mock.server.listen({ onUnhandledFrame: 'error' });
 });
 afterEach(() => {
     mock.reset();

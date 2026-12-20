@@ -27,6 +27,12 @@ examples = [
     "boto3>=1.35",
 ]
 
+# Ruff 0.17 expanded its unconfigured default rule set beyond pyflakes/pycodestyle.
+# Keep the pre-0.17 baseline at the workspace root (covering `examples/` and
+# `packages/nexusai`); individual SDK packages define stricter `[tool.ruff]` rules.
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
 [tool.mypy]
 python_version = "3.11"
 strict = true

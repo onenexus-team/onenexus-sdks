@@ -27,7 +27,7 @@ async function writeToken(content: string): Promise<void> {
 }
 
 beforeAll(async () => {
-    mock.server.listen({ onUnhandledRequest: 'error' });
+    mock.server.listen({ onUnhandledFrame: 'error' });
     tokenDir = await mkdtemp(join(tmpdir(), 'workload-identity-test-'));
     tokenPath = join(tokenDir, 'token');
 });

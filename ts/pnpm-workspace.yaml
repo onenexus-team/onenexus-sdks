@@ -5,8 +5,5 @@ allowBuilds:
   esbuild: true
   msw: false
 
-minimumReleaseAgeExclude:
-  - tsup@9.0.0
-
 saveExact: true
 strictPeerDependencies: true
