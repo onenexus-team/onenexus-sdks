@@ -1,37 +1,23 @@
-"""``onenexus-chronicle-client`` — typed async client for OneNexus Chronicle.
-
-The ``ChronicleClient`` facade is hand-written; the request/response models and
-request builders under ``generated`` are produced by Microsoft Kiota from
-``specs/chronicle/openapi.json``. Credential primitives and resilient HTTP
-transport live in ``onenexus-sdk-core``.
-"""
+"""``onenexus-chronicle-client`` — typed async client for OneNexus Chronicle."""
 
 from __future__ import annotations
 
-from . import generated
 from .client import (
     CHRONICLE_SERVICE_NAME,
     DEFAULT_CHRONICLE_ENDPOINT,
-    AuditEventDetailResponse,
+    AuditEventDetail,
     AuditEventOutcome,
-    AuditEventSummaryResponse,
+    AuditEventSummary,
     ChronicleClient,
-    GetAuditEventRequest,
-    JsonElement,
-    ListAuditEventsRequest,
     ListAuditEventsResponse,
 )
 
 __all__ = [
-    "AuditEventDetailResponse",
+    "AuditEventDetail",
     "AuditEventOutcome",
-    "AuditEventSummaryResponse",
+    "AuditEventSummary",
     "CHRONICLE_SERVICE_NAME",
     "ChronicleClient",
     "DEFAULT_CHRONICLE_ENDPOINT",
-    "GetAuditEventRequest",
-    "JsonElement",
-    "ListAuditEventsRequest",
     "ListAuditEventsResponse",
-    "generated",
 ]

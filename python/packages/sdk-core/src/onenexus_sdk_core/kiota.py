@@ -21,7 +21,6 @@ from kiota_abstractions.authentication.anonymous_authentication_provider import 
 )
 from kiota_abstractions.request_information import RequestInformation
 from kiota_abstractions.request_option import RequestOption
-from kiota_abstractions.serialization import ParseNodeFactory
 from kiota_http.httpx_request_adapter import HttpxRequestAdapter
 from opentelemetry import trace
 
@@ -88,14 +87,9 @@ class _PlatformKiotaAdapter(HttpxRequestAdapter):
         retry: RetryConfig,
         timeout: float | None,
         allowed_hosts: list[str] | None = None,
-        parse_node_factory: ParseNodeFactory | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
-        super().__init__(
-            AnonymousAuthenticationProvider(),
-            parse_node_factory=parse_node_factory,
-            http_client=http_client,
-        )
+        super().__init__(AnonymousAuthenticationProvider(), http_client=http_client)
         self._credentials = credentials
         self._context = context
         self._retry = retry
@@ -192,7 +186,6 @@ def create_kiota_request_adapter(
     allowed_hosts: list[str] | None = None,
     retry: RetryConfig | None = None,
     timeout: float | None = DEFAULT_TIMEOUT,
-    parse_node_factory: ParseNodeFactory | None = None,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> HttpxRequestAdapter:
     """Build a Kiota ``HttpxRequestAdapter`` wired to OneNexus credentials and transport."""
@@ -214,7 +207,6 @@ def create_kiota_request_adapter(
         retry=resolved_retry,
         timeout=timeout,
         allowed_hosts=allowed_hosts,
-        parse_node_factory=parse_node_factory,
         sleep=sleep,
     )
     adapter.base_url = base_url

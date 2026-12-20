@@ -4,24 +4,16 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root/python"
 dotnet tool restore >/dev/null
 
-services=(cas chronicle)
+services=(cas)
 if (( $# )); then services=("$@"); fi
 
 for service in "${services[@]}"; do
-  additional_data="false"
   case "$service" in
     cas)
       pkg="cas-client"
       ns="onenexus_cas_client.generated"
       client="CasGeneratedClient"
       out_rel="packages/$pkg/src/onenexus_cas_client/generated"
-      ;;
-    chronicle)
-      pkg="chronicle-client"
-      ns="onenexus_chronicle_client.generated"
-      client="ChronicleGeneratedClient"
-      out_rel="packages/$pkg/src/onenexus_chronicle_client/generated"
-      additional_data="true"
       ;;
     *)
       echo "Unknown Python service: $service" >&2
@@ -37,7 +29,7 @@ for service in "${services[@]}"; do
     --output "$out_rel" \
     --clean-output \
     --exclude-backward-compatible \
-    --additional-data "$additional_data" \
+    --additional-data false \
     --structured-mime-types application/json \
     --log-level none
 

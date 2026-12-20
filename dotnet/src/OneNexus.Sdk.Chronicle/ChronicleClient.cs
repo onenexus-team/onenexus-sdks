@@ -28,11 +28,7 @@ public sealed class ChronicleClient
         ArgumentNullException.ThrowIfNull(sdk);
         ArgumentNullException.ThrowIfNull(credentials);
         Uri endpoint = sdk.ResolveServiceEndpoint(ServiceName, baseUrl, DefaultEndpoint, paramName: nameof(baseUrl));
-        _api = new ChronicleGeneratedClient(ServiceTransport.CreateAdapter(
-            sdk,
-            endpoint,
-            credentials,
-            parseNodeFactory: StrictJsonParseNodeFactory.Instance));
+        _api = new ChronicleGeneratedClient(ServiceTransport.CreateAdapter(sdk, endpoint, credentials));
     }
 
     /// <summary>Lists one page of audit event summaries for the caller's tenant within the bounded UTC range <c>[From, To)</c>.</summary>
