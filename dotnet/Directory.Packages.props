@@ -7,12 +7,13 @@
     <!-- Transitive via Microsoft.IdentityModel.Tokens; 10.0.2 is affected by GHSA-jhxf-6qff-p2jg. -->
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.23.0" />
-    <PackageVersion Include="Microsoft.Kiota.Abstractions" Version="2.1.2" />
-    <PackageVersion Include="Microsoft.Kiota.Http.HttpClientLibrary" Version="2.1.2" />
-    <PackageVersion Include="Microsoft.Kiota.Serialization.Json" Version="2.1.2" />
+    <PackageVersion Include="Microsoft.Kiota.Abstractions" Version="2.2.0" />
+    <PackageVersion Include="Microsoft.Kiota.Http.HttpClientLibrary" Version="2.2.0" />
+    <PackageVersion Include="Microsoft.Kiota.Serialization.Json" Version="2.2.0" />
   </ItemGroup>
   <ItemGroup Condition="'$(PackageUnderTest)' != ''">
     <PackageVersion Include="OneNexus.Sdk.Cas" Version="[$(PackageUnderTest)]" />
+    <PackageVersion Include="OneNexus.Sdk.Chronicle" Version="[$(PackageUnderTest)]" />
     <PackageVersion Include="OneNexus.Sdk.MLOps" Version="[$(PackageUnderTest)]" />
     <PackageVersion Include="OneNexus.Sdk.Core" Version="[$(PackageUnderTest)]" />
   </ItemGroup>

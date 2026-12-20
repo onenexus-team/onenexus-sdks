@@ -1,0 +1,27 @@
+{
+  "descriptionHash": "E59A5A912F48FBDE780BE699C6AC16286A3750645FF0A5C892F7B48880C625CEE3019A24939BCBDFD863E031AB612996AFA3A2F64E1E8D021A8A77655F3DAE83",
+  "descriptionLocation": "../../../../../specs/chronicle/openapi.json",
+  "lockFileVersion": "1.0.0",
+  "kiotaVersion": "1.40.0",
+  "clientClassName": "ChronicleGeneratedClient",
+  "typeAccessModifier": "Public",
+  "clientNamespaceName": "ApiSdk",
+  "language": "TypeScript",
+  "usesBackingStore": false,
+  "excludeBackwardCompatible": true,
+  "includeAdditionalData": true,
+  "disableSSLValidation": false,
+  "serializers": [
+    "none"
+  ],
+  "deserializers": [
+    "none"
+  ],
+  "structuredMimeTypes": [
+    "application/json"
+  ],
+  "includePatterns": [],
+  "excludePatterns": [],
+  "disabledValidationRules": [],
+  "allowedExternalOrigins": []
+}

@@ -9,6 +9,7 @@ members = ["packages/*"]
 [tool.uv.sources]
 onenexus-sdk-core = { workspace = true }
 onenexus-cas-client = { workspace = true }
+onenexus-chronicle-client = { workspace = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -40,7 +41,7 @@ module = ["boto3", "boto3.*", "botocore", "botocore.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["onenexus_cas_client.generated.*"]
+module = ["onenexus_cas_client.generated.*", "onenexus_chronicle_client.generated.*"]
 ignore_errors = true
 
 [[tool.mypy.overrides]]

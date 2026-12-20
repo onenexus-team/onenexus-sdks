@@ -23,13 +23,15 @@ EXPECTED = {
     "python": (
         "onenexus_sdk_core",
         "onenexus_cas_client",
+        "onenexus_chronicle_client",
         "onenexus_boto3",
         "nexusai",
     ),
-    "typescript": ("sdk-core", "cas-client"),
+    "typescript": ("sdk-core", "cas-client", "chronicle-client"),
     "dotnet": (
         "OneNexus.Sdk.Core",
         "OneNexus.Sdk.Cas",
+        "OneNexus.Sdk.Chronicle",
         "OneNexus.Sdk.MLOps",
     ),
     "go": ("sdkcore",),
@@ -125,6 +127,13 @@ def verify(language, version, directory):
                         if expected_req not in requires_dist:
                             raise ValueError("nexusai_dependency_pin_mismatch")
                     _verify_wheel_record(z, version, "nexusai")
+                elif expected_package == "onenexus_chronicle_client":
+                    names = set(z.namelist())
+                    if "onenexus_chronicle_client/py.typed" not in names:
+                        raise ValueError("missing_chronicle_py_typed")
+                    if f"onenexus-sdk-core>={version}" not in requires_dist:
+                        raise ValueError("chronicle_core_dependency_pin_mismatch")
+                    _verify_wheel_record(z, version, "onenexus_chronicle_client")
         elif language == "typescript":
             with tarfile.open(path) as t:
                 m = json.load(t.extractfile("package/package.json"))
@@ -149,7 +158,7 @@ def verify(language, version, directory):
             dependencies = {
                 d.attrib["id"]: d.attrib["version"] for d in m.findall(".//{*}dependency")
             }
-            if package in {"OneNexus.Sdk.Cas", "OneNexus.Sdk.MLOps"}:
+            if package in {"OneNexus.Sdk.Cas", "OneNexus.Sdk.Chronicle", "OneNexus.Sdk.MLOps"}:
                 if dependencies.get("OneNexus.Sdk.Core") != f"[{version}]":
                     raise ValueError("client_requires_exact_core_version")
             if package == "OneNexus.Sdk.Core":

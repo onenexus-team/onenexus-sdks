@@ -59,6 +59,8 @@ from .http import (
 from .kiota import (
     OneNexusAccessTokenProvider,
     PinnedTokenOption,
+    PlatformJsonParseNode,
+    PlatformJsonParseNodeFactory,
     create_kiota_request_adapter,
 )
 from .paging import paginate_by_cursor, paginate_by_page_number
@@ -98,6 +100,8 @@ __all__ = [
     "OneNexusSdk",
     "PinnedTokenOption",
     "PlatformError",
+    "PlatformJsonParseNode",
+    "PlatformJsonParseNodeFactory",
     "PrivateKeyJwtCredentials",
     "ResourceExhaustedError",
     "RetryConfig",

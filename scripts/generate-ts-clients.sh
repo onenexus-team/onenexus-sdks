@@ -5,7 +5,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root/python"
 dotnet tool restore >/dev/null
 
-services=(cas)
+services=(cas chronicle)
 if (( $# )); then services=("$@"); fi
 
 for service in "${services[@]}"; do
@@ -14,6 +14,10 @@ for service in "${services[@]}"; do
     cas)
       pkg="cas-client"
       client="CasGeneratedClient"
+      ;;
+    chronicle)
+      pkg="chronicle-client"
+      client="ChronicleGeneratedClient"
       ;;
     *)
       echo "Unknown TypeScript service: $service" >&2

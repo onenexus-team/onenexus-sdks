@@ -4,14 +4,17 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 # Share the pinned Kiota tool manifest with the Python SDK.
 cd "$root/python"
 dotnet tool restore
-services=(cas mlops)
+services=(cas chronicle mlops)
 if (( $# )); then services=("$@"); fi
 for service in "${services[@]}"; do
   spec="../specs/$service/openapi.json"
   abs_spec="$root/specs/$service/openapi.json"
   namespace=OneNexus.Sdk.Cas
   client=CasGeneratedClient
-  if [[ "$service" == mlops ]]; then
+  if [[ "$service" == chronicle ]]; then
+    namespace=OneNexus.Sdk.Chronicle
+    client=ChronicleGeneratedClient
+  elif [[ "$service" == mlops ]]; then
     namespace=OneNexus.Sdk.MLOps
     client=MLOpsGeneratedClient
     python3 "$root/scripts/generate-dotnet-mlops.py"

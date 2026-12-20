@@ -123,29 +123,24 @@ def _clone_zipinfo(source: zipfile.ZipInfo) -> zipfile.ZipInfo:
     return info
 
 
-def pin_wheel(
-    version: str,
-    dist_dir: Path,
-    release_base_url: str | None = None,
+def _rewrite_wheel_metadata(
+    wheel_path: Path,
+    dist_info_prefix: str,
+    replacements: dict[str, str],
+    missing_error: str,
 ) -> Path:
-    replacements = expected_requires_dist(version, dist_dir, release_base_url)
-    wheel_path = dist_dir / f"nexusai-{version}-py3-none-any.whl"
-    if not wheel_path.is_file():
-        raise FileNotFoundError(f"Missing nexusai wheel: {wheel_path}")
-
-    dist_info_prefix = f"nexusai-{version}.dist-info/"
     metadata_name = f"{dist_info_prefix}METADATA"
     record_name = f"{dist_info_prefix}RECORD"
 
     with zipfile.ZipFile(wheel_path, "r") as src:
         names = set(src.namelist())
         if metadata_name not in names or record_name not in names:
-            raise ValueError("nexusai_wheel_missing_metadata_or_record")
+            raise ValueError(missing_error)
         new_metadata = _rewrite_metadata(src.read(metadata_name), replacements)
         new_record = _rewrite_record(src.read(record_name), metadata_name, new_metadata)
 
         fd, tmp_name = tempfile.mkstemp(
-            dir=dist_dir, prefix=f".{wheel_path.name}.", suffix=".tmp"
+            dir=wheel_path.parent, prefix=f".{wheel_path.name}.", suffix=".tmp"
         )
         os.close(fd)
         tmp_path = Path(tmp_name)
@@ -165,14 +160,50 @@ def pin_wheel(
     return wheel_path
 
 
+def pin_wheel(
+    version: str,
+    dist_dir: Path,
+    release_base_url: str | None = None,
+) -> Path:
+    replacements = expected_requires_dist(version, dist_dir, release_base_url)
+    wheel_path = dist_dir / f"nexusai-{version}-py3-none-any.whl"
+    if not wheel_path.is_file():
+        raise FileNotFoundError(f"Missing nexusai wheel: {wheel_path}")
+    return _rewrite_wheel_metadata(
+        wheel_path,
+        f"nexusai-{version}.dist-info/",
+        replacements,
+        "nexusai_wheel_missing_metadata_or_record",
+    )
+
+
+def pin_chronicle_wheel(version: str, dist_dir: Path) -> Path:
+    """Require at least the matching SDK Core release version on the Chronicle wheel."""
+    if not SEMVER_RE.fullmatch(version):
+        raise ValueError("invalid_sdk_version")
+    wheel_path = dist_dir / f"onenexus_chronicle_client-{version}-py3-none-any.whl"
+    if not wheel_path.is_file():
+        raise FileNotFoundError(f"Missing chronicle wheel: {wheel_path}")
+    return _rewrite_wheel_metadata(
+        wheel_path,
+        f"onenexus_chronicle_client-{version}.dist-info/",
+        {"onenexus-sdk-core": f"onenexus-sdk-core>={version}"},
+        "chronicle_wheel_missing_metadata_or_record",
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
     parser.add_argument("--dist-dir", type=Path, required=True)
     parser.add_argument("--release-base-url", default=None)
     args = parser.parse_args()
-    pinned = pin_wheel(args.version, args.dist_dir.resolve(), args.release_base_url)
-    print(f"Pinned internal SDK dependencies in {pinned.name} for v{args.version}")
+    dist_dir = args.dist_dir.resolve()
+    pinned = pin_wheel(args.version, dist_dir, args.release_base_url)
+    pinned_chronicle = pin_chronicle_wheel(args.version, dist_dir)
+    print(
+        f"Pinned internal SDK dependencies in {pinned.name} and {pinned_chronicle.name} for v{args.version}"
+    )
 
 
 if __name__ == "__main__":

@@ -54,8 +54,17 @@ importers:
   packages/cas-client:
     dependencies:
       '@microsoft/kiota-abstractions':
-        specifier: 1.0.0-preview.115
-        version: 1.0.0-preview.115
+        specifier: 1.0.0-preview.117
+        version: 1.0.0-preview.117
+      '@onenexus-team/sdk-core':
+        specifier: workspace:^
+        version: link:../sdk-core
+
+  packages/chronicle-client:
+    dependencies:
+      '@microsoft/kiota-abstractions':
+        specifier: 1.0.0-preview.117
+        version: 1.0.0-preview.117
       '@onenexus-team/sdk-core':
         specifier: workspace:^
         version: link:../sdk-core
@@ -63,14 +72,14 @@ importers:
   packages/sdk-core:
     dependencies:
       '@microsoft/kiota-abstractions':
-        specifier: 1.0.0-preview.115
-        version: 1.0.0-preview.115
+        specifier: 1.0.0-preview.117
+        version: 1.0.0-preview.117
       '@microsoft/kiota-http-fetchlibrary':
-        specifier: 1.0.0-preview.115
-        version: 1.0.0-preview.115
+        specifier: 1.0.0-preview.117
+        version: 1.0.0-preview.117
       '@microsoft/kiota-serialization-json':
-        specifier: 1.0.0-preview.115
-        version: 1.0.0-preview.115
+        specifier: 1.0.0-preview.117
+        version: 1.0.0-preview.117
       openid-client:
         specifier: 6.9.1
         version: 6.9.1
@@ -442,14 +451,14 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
-  '@microsoft/kiota-abstractions@1.0.0-preview.115':
-    resolution: {integrity: sha512-mxcVOC3ZjylHiNjx/Lb1ZnDpukjbPWeL7yOKOmzOgsO1JgTWuUvFc+cohahLWLG64NjAmmUlyERVnATCNdY1TA==}
+  '@microsoft/kiota-abstractions@1.0.0-preview.117':
+    resolution: {integrity: sha512-mvJezkrdVLaYMQqd0vXj/mJBvkxP5aNRty7FdrGiEJqQyHtB90C+Q+AOhwwKXV27/IHW8Ytu8wWOtWYKvtkWgQ==}
 
-  '@microsoft/kiota-http-fetchlibrary@1.0.0-preview.115':
-    resolution: {integrity: sha512-IaVM4xaD3zabqSnQFTACU5awxl58eUnPExunPPenNF9fFSeIhu2YgNQDFcrOYbESaDhX48Gpt7G6ixI7PmK9Ag==}
+  '@microsoft/kiota-http-fetchlibrary@1.0.0-preview.117':
+    resolution: {integrity: sha512-pMr7XQhnW2ebqO5Is0SYDzszBpsPZ7DJ/9rRN7bX/OiYqftvzrxA4J/KQedxPAMjmNhmoqtyYobXE4YFeZJzBQ==}
 
-  '@microsoft/kiota-serialization-json@1.0.0-preview.115':
-    resolution: {integrity: sha512-AVOm4/h5KsHSJxqxTqobd9YtVEaP1h5rp5QwUmswT3IR4x9DJBLN6YSFA7B06F46eUHh9A2FZn6z+NfWGGZ6xw==}
+  '@microsoft/kiota-serialization-json@1.0.0-preview.117':
+    resolution: {integrity: sha512-xIg2BT6nXuipf2z+GSrZcrJniYL7Gwgnh44z5xAeTOFPjTca32hciUtT2AZvy10efBm5QyYVwkONNh7wk1YeWQ==}
 
   '@mswjs/interceptors@0.41.9':
     resolution: {integrity: sha512-VVPPgHyQ6ShqnrmDWuxjmUIsO9gWyOZFmuOfLd9LfBGQJwZfy0gvv9pbHSJuoFNIYC7ZDX9aoFwowjcdSC4E8w==}
@@ -2045,22 +2054,22 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@microsoft/kiota-abstractions@1.0.0-preview.115':
+  '@microsoft/kiota-abstractions@1.0.0-preview.117':
     dependencies:
       '@opentelemetry/api': 1.10.0
       '@std-uritemplate/std-uritemplate': 2.0.13
       tinyduration: 3.4.1
       tslib: 2.9.1
 
-  '@microsoft/kiota-http-fetchlibrary@1.0.0-preview.115':
+  '@microsoft/kiota-http-fetchlibrary@1.0.0-preview.117':
     dependencies:
-      '@microsoft/kiota-abstractions': 1.0.0-preview.115
+      '@microsoft/kiota-abstractions': 1.0.0-preview.117
       '@opentelemetry/api': 1.10.0
       tslib: 2.9.1
 
-  '@microsoft/kiota-serialization-json@1.0.0-preview.115':
+  '@microsoft/kiota-serialization-json@1.0.0-preview.117':
     dependencies:
-      '@microsoft/kiota-abstractions': 1.0.0-preview.115
+      '@microsoft/kiota-abstractions': 1.0.0-preview.117
       tslib: 2.9.1
 
   '@mswjs/interceptors@0.41.9':

@@ -12,6 +12,7 @@ if (!version) {
 const packagePaths = [
     'ts/packages/sdk-core/package.json',
     'ts/packages/cas-client/package.json',
+    'ts/packages/chronicle-client/package.json',
 ];
 
 for (const packagePath of packagePaths) {

@@ -76,6 +76,7 @@ cd "$repo_root/python"
 for package_dir in \
     packages/sdk-core \
     packages/cas-client \
+    packages/chronicle-client \
     packages/boto3-bridge \
     packages/nexusai
 do
@@ -89,8 +90,8 @@ fi
 python3 "$repo_root/scripts/pin-nexusai-wheel-deps.py" "${pin_args[@]}"
 
 wheel_count="$(find "$out_dir" -maxdepth 1 -type f -name "*-$version-py3-none-any.whl" | wc -l | tr -d '[:space:]')"
-if [[ "$wheel_count" != "4" ]]; then
-    printf '%s\n' "Expected 4 Python wheels for version $version, found $wheel_count in $out_dir" >&2
+if [[ "$wheel_count" != "5" ]]; then
+    printf '%s\n' "Expected 5 Python wheels for version $version, found $wheel_count in $out_dir" >&2
     find "$out_dir" -maxdepth 1 -type f -name '*.whl' -print >&2
     exit 1
 fi

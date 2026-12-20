@@ -12,7 +12,8 @@ and service calls; server-side token validation belongs to the services.
 | --- | --- |
 | `@onenexus-team/sdk-core` | `OneNexusSdk`, `ServiceCatalog`, credential primitives (`AccessToken`, `Credentials`, `ClientContext`), `ClientBase`, paging helpers (`paginateByCursor`, `paginateByPageNumber`), Kiota `FetchRequestAdapter` factory + platform middleware pipeline (`ProblemDetailsMiddleware`, `PlatformTransportMiddleware`), RFC 9457 error mapping. |
 | `@onenexus-team/sdk-core/node` | Node-only subpath. Exports `WorkloadIdentityFileCredentials` (reads a runtime-mounted token file off disk). |
-| `@onenexus-team/cas-client` | Generated client for the Central Auth Service, built from `specs/cas/openapi.json` via Kiota (`1.39.0`) + strict public model post-generation. |
+| `@onenexus-team/cas-client` | Generated client for the Central Auth Service, built from `specs/cas/openapi.json` via Kiota (`1.40.0`) + strict public model post-generation. |
+| `@onenexus-team/chronicle-client` | Generated client for the Chronicle Customer Audit History API (`/api/ListAuditEvents`, `/api/GetAuditEvent`), built from `specs/chronicle/openapi.json` via Kiota (`1.40.0`) + strict public model post-generation. |
 
 ## Prerequisites
 
@@ -480,4 +481,6 @@ via Web Crypto.
   `PlatformTransportMiddleware`), and Problem Details error mapping.
 - `@onenexus-team/cas-client` extends `ClientBase` and binds Kiota-generated
   request builders to the shared adapter.
+- `@onenexus-team/chronicle-client` extends `ClientBase` and binds Kiota-generated
+  Chronicle audit-history request builders to the shared adapter.
 - Token exchange is not currently exported as an SDK credential type.

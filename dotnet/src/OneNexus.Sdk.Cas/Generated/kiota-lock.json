@@ -2,7 +2,7 @@
   "descriptionHash": "4803FD85935F8AB1D1744BF879736181C42D8FA0CAECC18A482019046CD9B5E2642AF9114A66EB75FDE4DC45D81E8F5C3290176618AF052721388B56E7414250",
   "descriptionLocation": "../../../../specs/cas/openapi.json",
   "lockFileVersion": "1.0.0",
-  "kiotaVersion": "1.39.0",
+  "kiotaVersion": "1.40.0",
   "clientClassName": "CasGeneratedClient",
   "typeAccessModifier": "Public",
   "clientNamespaceName": "OneNexus.Sdk.Cas",

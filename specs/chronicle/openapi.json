@@ -1,0 +1,549 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "OneNexus Chronicle — Customer Audit History API",
+    "description": "Customer-facing JSON RPC operations under `/api/*` for listing and inspecting tenant-scoped audit events across global (`chronicle.<domain>`) and regional (`chronicle.<region>.<domain>`) Chronicle deployments. The caller's tenant scope is derived exclusively from the validated bearer access token.",
+    "version": "v1"
+  },
+  "security": [
+    {
+      "Bearer": []
+    }
+  ],
+  "paths": {
+    "/api/ListAuditEvents": {
+      "post": {
+        "tags": [
+          "AuditHistory"
+        ],
+        "summary": "Lists audit event summaries for the caller's tenant within a bounded UTC time range.",
+        "description": "Returns reverse-chronological `(occurredAt DESC, eventId DESC)` summaries for the authenticated caller's tenant. Both `from` and `to` UTC ISO-8601 timestamps are required and may span at most 90 days. Specifying `action` requires `service`.",
+        "operationId": "ListAuditEvents",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListAuditEventsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListAuditEventsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/GetAuditEvent": {
+      "post": {
+        "tags": [
+          "AuditHistory"
+        ],
+        "summary": "Retrieves full detail for a single audit event visible to the caller's tenant.",
+        "description": "Returns the complete customer-visible audit event envelope and payload for `eventId`. Internal producer metadata (`producerUri`) and platform-tenant internal workload actors are withheld from customer tenants.",
+        "operationId": "GetAuditEvent",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetAuditEventRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEventDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AuditEventOutcome": {
+        "enum": [
+          "success",
+          "denied",
+          "failed"
+        ],
+        "type": "string",
+        "description": "Result classification of an audited operation."
+      },
+      "JsonElement": {
+        "type": "object",
+        "description": "Event-specific structured JSON payload object."
+      },
+      "ListAuditEventsRequest": {
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Inclusive UTC ISO-8601 start timestamp (e.g. `2026-12-20T00:00:00Z`)."
+          },
+          "to": {
+            "type": "string",
+            "description": "Exclusive UTC ISO-8601 end timestamp; must satisfy `from < to` and span at most 90 days."
+          },
+          "service": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Optional service identifier filter (e.g. `CAS`). Required when `action` is supplied."
+          },
+          "action": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Optional action identifier filter (e.g. `AssignRole`). Requires `service`."
+          },
+          "actorUri": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Optional canonical principal URI filter."
+          },
+          "resourceUri": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Optional canonical tenant-scoped resource URI filter."
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuditEventOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional outcome filter (`success`, `denied`, or `failed`)."
+          },
+          "requestId": {
+            "maxLength": 128,
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Optional request correlation ID filter."
+          },
+          "pageSize": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32",
+            "description": "Maximum number of summaries to return (1–100; server default is 50)."
+          },
+          "cursor": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Opaque keyset pagination cursor returned by the previous `ListAuditEvents` response."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/ListAuditEvents`."
+      },
+      "AuditEventSummaryResponse": {
+        "required": [
+          "eventId",
+          "occurredAt",
+          "service",
+          "region",
+          "action",
+          "outcome"
+        ],
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "description": "Canonical lowercase UUIDv7 identifier of the audit event."
+          },
+          "occurredAt": {
+            "type": "string",
+            "description": "UTC ISO-8601 timestamp when the audited operation occurred."
+          },
+          "service": {
+            "type": "string",
+            "description": "Platform service identifier that produced the event (e.g. `CAS`)."
+          },
+          "region": {
+            "type": "string",
+            "description": "Chronicle location (`global` or region slug such as `ric1`)."
+          },
+          "actorUri": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Canonical principal URI of the actor, or `null` when redacted or unauthenticated."
+          },
+          "action": {
+            "type": "string",
+            "description": "Audited action identifier (e.g. `AssignRole`, `RemoveRoleAssignment`)."
+          },
+          "resourceUri": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Canonical tenant-scoped resource URI affected by the operation, or `null` when absent or redacted."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AuditEventOutcome"
+          },
+          "reasonCode": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Bounded machine-readable reason code for `denied` or `failed` outcomes, or `null` on success."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Summary item returned by `POST /api/ListAuditEvents`."
+      },
+      "ListAuditEventsResponse": {
+        "required": [
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEventSummaryResponse"
+            },
+            "description": "Audit event summaries in reverse chronological order."
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Opaque keyset cursor for the next page, or `null` when no more items exist."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Response body for `POST /api/ListAuditEvents`."
+      },
+      "GetAuditEventRequest": {
+        "required": [
+          "eventId"
+        ],
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "description": "Canonical lowercase UUIDv7 identifier of the audit event to fetch."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/GetAuditEvent`."
+      },
+      "AuditEventDetailResponse": {
+        "required": [
+          "eventId",
+          "occurredAt",
+          "service",
+          "region",
+          "action",
+          "outcome",
+          "schemaVersion",
+          "receivedAt",
+          "delegatedActors",
+          "payload"
+        ],
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "description": "Canonical lowercase UUIDv7 identifier of the audit event."
+          },
+          "occurredAt": {
+            "type": "string",
+            "description": "UTC ISO-8601 timestamp when the audited operation occurred."
+          },
+          "service": {
+            "type": "string",
+            "description": "Platform service identifier that produced the event."
+          },
+          "region": {
+            "type": "string",
+            "description": "Chronicle location (`global` or region slug such as `ric1`)."
+          },
+          "actorUri": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Canonical principal URI of the actor, or `null` when redacted or unauthenticated."
+          },
+          "action": {
+            "type": "string",
+            "description": "Audited action identifier."
+          },
+          "resourceUri": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Canonical tenant-scoped resource URI affected by the operation, or `null` when absent or redacted."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AuditEventOutcome"
+          },
+          "reasonCode": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Bounded machine-readable reason code for `denied` or `failed` outcomes, or `null` on success."
+          },
+          "schemaVersion": {
+            "minimum": 1,
+            "type": "integer",
+            "format": "int32",
+            "description": "Positive integer schema version of `payload`."
+          },
+          "receivedAt": {
+            "type": "string",
+            "description": "UTC ISO-8601 timestamp when Chronicle persisted the event."
+          },
+          "clientId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "OAuth client identifier used for the operation, or `null` when unavailable."
+          },
+          "requestId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Producer request correlation identifier, or `null` when unavailable."
+          },
+          "delegatedActors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Customer-visible delegated workload actor URIs involved in the call."
+          },
+          "payload": {
+            "$ref": "#/components/schemas/JsonElement",
+            "description": "Structured event-specific JSON payload object."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Response body for `POST /api/GetAuditEvent`."
+      },
+      "ProblemDetails": {
+        "required": [
+          "type"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "format": "uri",
+            "description": "Stable RFC 9457 problem type URI."
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Short, human-readable error title."
+          },
+          "status": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32",
+            "description": "HTTP status code for this occurrence."
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Human-readable explanation of this occurrence."
+          },
+          "instance": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "URI that identifies this error occurrence, when supplied."
+          },
+          "correlationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Server correlation identifier for support diagnostics."
+          },
+          "traceId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "W3C traceparent / trace identifier, when present."
+          }
+        },
+        "description": "Error response in RFC 9457 Problem Details format."
+      }
+    },
+    "securitySchemes": {
+      "Bearer": {
+        "type": "http",
+        "description": "CAS-issued OAuth 2.0 bearer token.",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  }
+}

@@ -5,11 +5,11 @@ Guidance for AI coding agents working in the standalone OneNexus SDK repository.
 ## Repository shape
 
 - `README.md` documents the language-agnostic SDK architecture and credential model.
-- `specs/` contains committed OpenAPI specifications (`cas`, `mlops`) used for code generation.
-- `python/` is a `uv` workspace for Python SDK packages (`onenexus-sdk-core`, `onenexus-cas-client`, `onenexus-boto3`, `nexusai`).
-- `ts/` is a `pnpm` workspace for TypeScript SDK packages (`@onenexus-team/sdk-core`, `@onenexus-team/cas-client`).
+- `specs/` contains committed OpenAPI specifications (`cas`, `chronicle`, `mlops`) used for code generation.
+- `python/` is a `uv` workspace for Python SDK packages (`onenexus-sdk-core`, `onenexus-cas-client`, `onenexus-chronicle-client`, `onenexus-boto3`, `nexusai`).
+- `ts/` is a `pnpm` workspace for TypeScript SDK packages (`@onenexus-team/sdk-core`, `@onenexus-team/cas-client`, `@onenexus-team/chronicle-client`).
 - `go/packages/sdkcore/` is the stdlib-only Go Layer 1 SDK core module (`SDK`, `ServiceCatalog`, `Transport`, `AuthorizedClient`, endpoint validation, `TokenCache`, `TokenGrantCredentials`, `PrivateKeyJWTCredentials`, `WorkloadIdentityCredentials`, `SubjectTokenFromFile`, `AuthenticationError`, `OIDCError`, `ErrIssuerMismatch`). Run `bash scripts/check-go-sdkcore.sh`.
-- `dotnet/OneNexus.Sdk.slnx` groups the .NET Core, CAS, and MLOps libraries under `src/`, with corresponding projects under `tests/`. Run `bash scripts/check-dotnet-clients.sh`.
+- `dotnet/OneNexus.Sdk.slnx` groups the .NET Core, CAS, Chronicle, and MLOps libraries under `src/`, with corresponding projects under `tests/`. Run `bash scripts/check-dotnet-clients.sh`.
 - Internal-only CAS Support and Observability / structured logging packages live in `onenexus-internal-sdks`.
 
 ## Core rules
