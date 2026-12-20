@@ -60,6 +60,100 @@ PY
   trap - EXIT
 }
 
+smoke_check_chronicle_wheel() {
+  local smoke_dir
+  smoke_dir="$(mktemp -d)"
+  trap "rm -rf -- $(printf '%q' "$smoke_dir")" EXIT
+  uv venv --seed --python "$root/python/.venv/bin/python" "$smoke_dir/venv"
+  uv pip install --python "$smoke_dir/venv/bin/python" \
+    "$out/onenexus_sdk_core-$version-py3-none-any.whl" \
+    "$out/onenexus_chronicle_client-$version-py3-none-any.whl"
+  "$smoke_dir/venv/bin/python" -m pip check
+  EXPECTED_VERSION="$version" "$smoke_dir/venv/bin/python" - <<'PY'
+import asyncio
+from datetime import UTC, datetime
+import importlib.metadata
+import os
+from pathlib import Path
+
+import httpx
+import onenexus_chronicle_client
+from onenexus_chronicle_client import (
+    AuditEventOutcome,
+    ChronicleClient,
+    GetAuditEventRequest,
+    ListAuditEventsRequest,
+)
+from onenexus_sdk_core import AccessToken, OneNexusSdk, TokenGrantCredentials
+
+expected_version = os.environ["EXPECTED_VERSION"]
+pkg_file = onenexus_chronicle_client.__file__ or ""
+assert "site-packages" in pkg_file, pkg_file
+assert (Path(pkg_file).parent / "py.typed").is_file()
+reqs = importlib.metadata.requires("onenexus-chronicle-client") or []
+assert any(r.strip() == f"onenexus-sdk-core>={expected_version}" for r in reqs), reqs
+
+async def exercise() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/ListAuditEvents":
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "eventId": "01a29220-1a64-7018-bda1-956cff45d659",
+                            "occurredAt": "2026-12-20T06:25:07.172421Z",
+                            "service": "CAS",
+                            "region": "global",
+                            "action": "RemoveRoleAssignment",
+                            "outcome": "success",
+                        }
+                    ],
+                    "nextCursor": None,
+                },
+            )
+        if request.url.path == "/api/GetAuditEvent":
+            return httpx.Response(
+                200,
+                json={
+                    "eventId": "01a29220-1a64-7018-bda1-956cff45d659",
+                    "occurredAt": "2026-12-20T06:25:07.172421Z",
+                    "receivedAt": "2026-12-20T07:03:11.004120Z",
+                    "service": "CAS",
+                    "region": "global",
+                    "action": "RemoveRoleAssignment",
+                    "outcome": "success",
+                    "schemaVersion": 1,
+                    "delegatedActors": [],
+                    "payload": {"roleName": "AIOperator", "effectiveDate": "2026-12-20"},
+                },
+            )
+        raise AssertionError(f"Unexpected path: {request.url.path}")
+
+    creds = TokenGrantCredentials(
+        token=AccessToken("at-smoke", datetime(2030, 1, 1, tzinfo=UTC))
+    )
+    async with OneNexusSdk(transport=httpx.MockTransport(handler)) as sdk:
+        async with ChronicleClient(sdk=sdk, credentials=creds) as client:
+            page = await client.list_audit_events(
+                ListAuditEventsRequest(
+                    from_="2026-12-20T00:00:00Z",
+                    to="2026-12-21T00:00:00Z",
+                )
+            )
+            assert len(page.items) == 1
+            assert page.items[0].outcome is AuditEventOutcome.Success
+            detail = await client.get_audit_event(
+                GetAuditEventRequest(event_id=page.items[0].event_id)
+            )
+            assert detail.payload == {"roleName": "AIOperator", "effectiveDate": "2026-12-20"}
+
+asyncio.run(exercise())
+PY
+  rm -rf -- "$smoke_dir"
+  trap - EXIT
+}
+
 case "$language" in
   python)
     (
@@ -73,11 +167,12 @@ case "$language" in
     # uv adds an output-directory marker; only package bytes belong in the release.
     rm -f "$out/.gitignore"
     smoke_check_nexusai_wheel
+    smoke_check_chronicle_wheel
     ;;
   typescript)
     pnpm --dir ts install --frozen-lockfile
     pnpm --dir ts package
-    for name in sdk-core cas-client; do
+    for name in sdk-core cas-client chronicle-client; do
       cp "ts/.local-packages/onenexus-team-$name-$version.tgz" "$out/"
     done
     ;;

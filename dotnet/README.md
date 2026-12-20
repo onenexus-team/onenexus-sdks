@@ -4,19 +4,20 @@
 |---|---|
 | [OneNexus.Sdk.Core](src/OneNexus.Sdk.Core/README.md) | Credentials, token refresh, transport options and platform errors |
 | [OneNexus.Sdk.Cas](src/OneNexus.Sdk.Cas/README.md) | Customer and account operations on the Central Auth Service |
+| [OneNexus.Sdk.Chronicle](src/OneNexus.Sdk.Chronicle/README.md) | Customer audit history operations on Chronicle (`/api/ListAuditEvents`, `/api/GetAuditEvent`) |
 | [OneNexus.Sdk.MLOps](src/OneNexus.Sdk.MLOps/README.md) | Public MLOps operations, including training, datasets, model serving and quotas |
 
-The Core, CAS, and MLOps libraries target `net10.0` and support .NET 10 Native AOT. A consuming executable enables native compilation with `<PublishAot>true</PublishAot>`. The repository build toolchain uses the .NET 11 SDK pinned in `global.json` so file-based C# tooling (such as `scripts/strict-kiota-models.cs`) runs without separate project scaffolding while all shipped libraries remain `net10.0`.
+The Core, CAS, Chronicle, and MLOps libraries target `net10.0` and support .NET 10 Native AOT. A consuming executable enables native compilation with `<PublishAot>true</PublishAot>`. The repository build toolchain uses the .NET 11 SDK pinned in `global.json` so file-based C# tooling (such as `scripts/strict-kiota-models.cs`) runs without separate project scaffolding while all shipped libraries remain `net10.0`.
 
 Applications install the service packages at the chosen SDK release version from the OneNexus GitHub NuGet feed. Each service package brings in the shared core. For local development, build the artifacts below and use their output directory as a NuGet source.
 
-Each CAS and MLOps NuGet package includes its matching service specification at `contracts/openapi.json`. Build tools can read this file from the restored package to access operation descriptions and `x-onenexus` metadata for that SDK version.
+Each CAS, Chronicle, and MLOps NuGet package includes its matching service specification at `contracts/openapi.json`. Build tools can read this file from the restored package to access operation descriptions and `x-onenexus` metadata for that SDK version.
 
 Internal-only CAS Support (`OneNexus.Internal.Cas.Support`) and structured logging (`OneNexus.Internal.Observability`) packages live in `onenexus-internal-sdks`.
 
 ## Solutions
 
-`OneNexus.Sdk.slnx` contains three libraries in `src/<ProjectName>/` and one matching project per library in `tests/<ProjectName>.Tests/`, plus `OneNexus.Sdk.NativeAotProbe`. Project names, NuGet IDs, and public namespaces use the same spelling. Dependencies are managed centrally in `Directory.Packages.props`.
+`OneNexus.Sdk.slnx` contains four libraries in `src/<ProjectName>/` and one matching project per library in `tests/<ProjectName>.Tests/`, plus `OneNexus.Sdk.NativeAotProbe`. Project names, NuGet IDs, and public namespaces use the same spelling. Dependencies are managed centrally in `Directory.Packages.props`.
 
 ## Build, regenerate and test
 

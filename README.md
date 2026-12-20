@@ -177,9 +177,9 @@ attached.
 
 | Package | Destination |
 |---|---|
-| Python SDKs (`sdk-core`, `cas-client`, `boto3`, `nexusai`) | GitHub Release assets |
-| TypeScript SDKs (`sdk-core`, `cas-client`) | GitHub npm registry and Release assets |
-| .NET SDKs (`Core`, `Cas`, `MLOps`) | GitHub NuGet registry and Release assets |
+| Python SDKs (`sdk-core`, `cas-client`, `chronicle-client`, `boto3`, `nexusai`) | GitHub Release assets |
+| TypeScript SDKs (`sdk-core`, `cas-client`, `chronicle-client`) | GitHub npm registry and Release assets |
+| .NET SDKs (`Core`, `Cas`, `Chronicle`, `MLOps`) | GitHub NuGet registry and Release assets |
 | Go Layer 1 core module (`sdkcore`) | Automatic `go/packages/sdkcore/vX.Y.Z` tag at the SDK commit and Release ZIP |
 
 PR/main checks use the same build workflow without publishing. Existing releases are retained.

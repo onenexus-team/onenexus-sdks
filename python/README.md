@@ -14,6 +14,7 @@ timezone-aware `datetime`).
 | --- | --- |
 | `onenexus-sdk-core` | `OneNexusSdk`, `ServiceCatalog`, credential primitives (`AccessToken`, `Credentials`, `ClientContext`), `ClientBase`, paging helpers (`paginate_by_cursor`, `paginate_by_page_number`), unified `httpx` + Kiota resilient transport (30s logical timeout, full-jitter retries, `Retry-After`, clock-skew observation), RFC 9457 `PlatformError` mapping. |
 | `onenexus-cas-client` | Kiota-generated async client for the CAS Customer API, with a hand-written facade wired to `onenexus-sdk-core` (`OneNexusSdk`, explicit `idempotency_key` support on mutations, auto-paging `list_all_*` async iterators). |
+| `onenexus-chronicle-client` | Kiota-generated async client for the Chronicle Customer Audit History API (`/api/ListAuditEvents`, `/api/GetAuditEvent`), with a hand-written facade wired to `onenexus-sdk-core`. |
 | `onenexus-boto3` | boto3 credential bridge that exchanges OneNexus credentials for temporary S3 credentials through CAS (with lazy first refresh, finite default timeouts, and server clock observation). |
 | `nexusai` | NexusAI MLOps SDK and CLI; [usage and installation](packages/nexusai/README.md). |
 
@@ -104,6 +105,7 @@ publishing), which derives `1.2.0` from the tag and builds wheels for:
 
 - `onenexus-sdk-core`
 - `onenexus-cas-client`
+- `onenexus-chronicle-client`
 - `onenexus-boto3`
 - `nexusai` (with `onenexus-sdk-core` and `onenexus-cas-client` automatically pinned to the same release URLs and SHA-256 hashes)
 

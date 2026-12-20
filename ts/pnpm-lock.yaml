@@ -60,6 +60,15 @@ importers:
         specifier: workspace:^
         version: link:../sdk-core
 
+  packages/chronicle-client:
+    dependencies:
+      '@microsoft/kiota-abstractions':
+        specifier: 1.0.0-preview.115
+        version: 1.0.0-preview.115
+      '@onenexus-team/sdk-core':
+        specifier: workspace:^
+        version: link:../sdk-core
+
   packages/sdk-core:
     dependencies:
       '@microsoft/kiota-abstractions':

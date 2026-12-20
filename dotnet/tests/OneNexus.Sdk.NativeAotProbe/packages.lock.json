@@ -54,6 +54,12 @@
           "OneNexus.Sdk.Core": "[0.0.5, )"
         }
       },
+      "onenexus.sdk.chronicle": {
+        "type": "Project",
+        "dependencies": {
+          "OneNexus.Sdk.Core": "[0.0.5, )"
+        }
+      },
       "onenexus.sdk.core": {
         "type": "Project",
         "dependencies": {

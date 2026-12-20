@@ -50,7 +50,9 @@ class ReleaseTests(unittest.TestCase):
         file_version="0.4.0",
         dependency=None,
         pin_nexusai=True,
+        pin_chronicle=True,
         include_py_typed=True,
+        include_chronicle_py_typed=True,
         nexusai_extra_requires=None,
     ):
         for name in artifacts.EXPECTED["python"]:
@@ -59,6 +61,8 @@ class ReleaseTests(unittest.TestCase):
             m["Version"] = version
             if dependency and name == "onenexus_sdk_core":
                 m["Requires-Dist"] = dependency
+            if name == "onenexus_chronicle_client":
+                m["Requires-Dist"] = "onenexus-sdk-core"
             if name == "nexusai":
                 if nexusai_extra_requires is not None:
                     for req in nexusai_extra_requires:
@@ -75,6 +79,8 @@ class ReleaseTests(unittest.TestCase):
             entries: list[tuple[str, bytes]] = [(metadata_path, metadata_bytes)]
             if name == "nexusai" and include_py_typed:
                 entries.append(("nexusai/py.typed", b""))
+            if name == "onenexus_chronicle_client" and include_chronicle_py_typed:
+                entries.append(("onenexus_chronicle_client/py.typed", b""))
 
             rows = [_record_row(path, data) for path, data in entries]
             rows.append([record_path, "", ""])
@@ -91,10 +97,12 @@ class ReleaseTests(unittest.TestCase):
 
         if pin_nexusai:
             pin_deps.pin_wheel(file_version, self.root)
+        if pin_chronicle:
+            pin_deps.pin_chronicle_wheel(file_version, self.root)
 
     def test_expected_version_and_no_separate_dependency(self):
         self.wheels()
-        self.assertEqual(artifacts.verify("python", "0.4.0", self.root), 4)
+        self.assertEqual(artifacts.verify("python", "0.4.0", self.root), 5)
 
     def test_wrong_metadata_version_is_rejected(self):
         self.wheels(version="0.3.3", file_version="0.4.0")
@@ -143,6 +151,15 @@ class ReleaseTests(unittest.TestCase):
     def test_nexusai_missing_py_typed_is_rejected(self):
         self.wheels(include_py_typed=False)
         with self.assertRaisesRegex(ValueError, "missing_nexusai_py_typed"):
+            artifacts.verify("python", "0.4.0", self.root)
+
+    def test_chronicle_unpinned_core_and_missing_py_typed_are_rejected(self):
+        self.wheels(pin_chronicle=False)
+        with self.assertRaisesRegex(ValueError, "chronicle_core_dependency_pin_mismatch"):
+            artifacts.verify("python", "0.4.0", self.root)
+
+        self.wheels(include_chronicle_py_typed=False)
+        with self.assertRaisesRegex(ValueError, "missing_chronicle_py_typed"):
             artifacts.verify("python", "0.4.0", self.root)
 
     def test_nexusai_corrupted_record_is_rejected(self):
@@ -271,6 +288,8 @@ class ReleaseTests(unittest.TestCase):
                 return 200, sdk_core_data
             if url.endswith("%2Fcas-client"):
                 return 200, json.dumps({"versions": {"0.18.0": {}}}).encode()
+            if url.endswith("%2Fchronicle-client"):
+                return 404, b"{}"
             return 404, b"{}"
 
         published = []
@@ -286,6 +305,7 @@ class ReleaseTests(unittest.TestCase):
             [
                 "verified_existing:@onenexus-team/sdk-core@1.2.0",
                 "published:@onenexus-team/cas-client@1.2.0",
+                "published:@onenexus-team/chronicle-client@1.2.0",
             ],
         )
         self.assertEqual(
@@ -298,6 +318,7 @@ class ReleaseTests(unittest.TestCase):
             published,
             [
                 "onenexus-team-cas-client-1.2.0.tgz",
+                "onenexus-team-chronicle-client-1.2.0.tgz",
             ],
         )
 
@@ -441,6 +462,7 @@ class ReleaseTests(unittest.TestCase):
             pushed,
             [
                 "OneNexus.Sdk.Cas.1.2.0.nupkg",
+                "OneNexus.Sdk.Chronicle.1.2.0.nupkg",
                 "OneNexus.Sdk.MLOps.1.2.0.nupkg",
             ],
         )
@@ -594,7 +616,7 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(core=core_range, runtime=runtime_range):
                 for name in artifacts.EXPECTED["dotnet"]:
                     dependency = ""
-                    if name in {"OneNexus.Sdk.Cas", "OneNexus.Sdk.MLOps"}:
+                    if name in {"OneNexus.Sdk.Cas", "OneNexus.Sdk.Chronicle", "OneNexus.Sdk.MLOps"}:
                         dependency = f'<dependency id="OneNexus.Sdk.Core" version="{core_range}" />'
                     elif name == "OneNexus.Sdk.Core":
                         dependency = f'<dependency id="Microsoft.Kiota.Abstractions" version="{runtime_range}" />'
@@ -608,7 +630,7 @@ class ReleaseTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, error):
                         artifacts.verify("dotnet", version, self.root)
                 else:
-                    self.assertEqual(artifacts.verify("dotnet", version, self.root), 3)
+                    self.assertEqual(artifacts.verify("dotnet", version, self.root), 4)
 
     def test_publication_requires_all_language_builds(self):
         self.assertFalse((ROOT / ".github/workflows/nexusai-release.yml").exists())

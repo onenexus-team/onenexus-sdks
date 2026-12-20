@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Kiota.Abstractions;
 using Microsoft.Kiota.Abstractions.Authentication;
+using Microsoft.Kiota.Abstractions.Serialization;
 using Microsoft.Kiota.Http.HttpClientLibrary;
 using Microsoft.Kiota.Http.HttpClientLibrary.Extensions;
 
@@ -26,7 +27,8 @@ internal static class ServiceTransport
         Uri baseUrl,
         IAccessTokenCredential? credentials,
         bool allowInsecureHttp = false,
-        bool publicSeamDefaults = false)
+        bool publicSeamDefaults = false,
+        IParseNodeFactory? parseNodeFactory = null)
     {
         ArgumentNullException.ThrowIfNull(sdk);
         sdk.ThrowIfDisposed();
@@ -39,7 +41,7 @@ internal static class ServiceTransport
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
-        return new HttpClientRequestAdapter(new AnonymousAuthenticationProvider(), httpClient: pipeline)
+        return new HttpClientRequestAdapter(new AnonymousAuthenticationProvider(), parseNodeFactory: parseNodeFactory, httpClient: pipeline)
         {
             BaseUrl = validatedBaseUrl.AbsoluteUri.TrimEnd('/'),
         };

@@ -12,6 +12,7 @@ members = [
     "nexusai",
     "onenexus-boto3",
     "onenexus-cas-client",
+    "onenexus-chronicle-client",
     "onenexus-sdk-core",
 ]
 
@@ -811,6 +812,45 @@ provides-extras = ["dev"]
 [[package]]
 name = "onenexus-cas-client"
 source = { editable = "packages/cas-client" }
+dependencies = [
+    { name = "httpx" },
+    { name = "microsoft-kiota-abstractions" },
+    { name = "microsoft-kiota-http" },
+    { name = "microsoft-kiota-serialization-form" },
+    { name = "microsoft-kiota-serialization-json" },
+    { name = "microsoft-kiota-serialization-multipart" },
+    { name = "microsoft-kiota-serialization-text" },
+    { name = "onenexus-sdk-core" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "microsoft-kiota-abstractions", specifier = ">=1.14.3" },
+    { name = "microsoft-kiota-http", specifier = ">=1.14.3" },
+    { name = "microsoft-kiota-serialization-form", specifier = ">=1.14.3" },
+    { name = "microsoft-kiota-serialization-json", specifier = ">=1.14.3" },
+    { name = "microsoft-kiota-serialization-multipart", specifier = ">=1.14.3" },
+    { name = "microsoft-kiota-serialization-text", specifier = ">=1.14.3" },
+    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11" },
+    { name = "onenexus-sdk-core", editable = "packages/sdk-core" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.2" },
+    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
+]
+provides-extras = ["dev"]
+
+[[package]]
+name = "onenexus-chronicle-client"
+source = { editable = "packages/chronicle-client" }
 dependencies = [
     { name = "httpx" },
     { name = "microsoft-kiota-abstractions" },
