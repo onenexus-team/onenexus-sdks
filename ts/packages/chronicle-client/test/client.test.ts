@@ -74,7 +74,7 @@ const detailFixture = (
 });
 
 const server = setupServer();
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
     vi.restoreAllMocks();
     server.resetHandlers();

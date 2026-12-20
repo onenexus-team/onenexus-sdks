@@ -175,13 +175,13 @@ describe('ClientBase', () => {
             refreshLeewayMs: 10_000,
         };
 
-        expect(() => new TestClient(legacyFetchRetry as unknown as ServiceClientOptions)).toThrow(
+        expect(() => new TestClient(legacyFetchRetry)).toThrow(
             /'fetch' -> sdk\.fetch, 'retry' -> sdk\.maxRetries \/ sdk\.maxRetryDelayMs/,
         );
-        expect(() => new TestClient(legacyTimeout as unknown as ServiceClientOptions)).toThrow(
+        expect(() => new TestClient(legacyTimeout)).toThrow(
             /'timeout' -> sdk\.timeoutMs/,
         );
-        expect(() => new TestClient(legacyLeeway as unknown as ServiceClientOptions)).toThrow(
+        expect(() => new TestClient(legacyLeeway)).toThrow(
             /'refreshLeewayMs' -> sdk\.context\.refreshLeewayMs/,
         );
     });

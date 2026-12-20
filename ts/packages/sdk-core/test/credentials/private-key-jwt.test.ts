@@ -28,7 +28,7 @@ function decodeJwtPart(value: string): Record<string, unknown> {
 }
 
 beforeAll(async () => {
-    mock.server.listen({ onUnhandledRequest: 'error' });
+    mock.server.listen({ onUnhandledFrame: 'error' });
     signingKey = await generateSigningKey();
 });
 afterEach(() => {

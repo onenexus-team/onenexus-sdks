@@ -27,9 +27,9 @@
         }
     },
     "scripts": {
-        "build": "tsup",
+        "build": "tsdown",
         "typecheck": "tsc --noEmit",
-        "lint": "eslint .",
+        "lint": "oxlint",
         "test": "vitest run --passWithNoTests",
         "generate": "bash ../../../scripts/generate-ts-clients.sh cas"
     },

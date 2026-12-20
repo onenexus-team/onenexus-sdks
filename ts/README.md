@@ -27,12 +27,16 @@ Run from `ts/`:
 
 ```sh
 pnpm install              # install workspace dependencies
-pnpm package              # generate clients, build packages, run tests, then pack tarballs to .local-packages/
+pnpm typecheck            # run TypeScript 7 (`tsc --noEmit`) across all packages
+pnpm lint                 # run type-aware Oxlint across all packages
+pnpm build                # bundle ESM + `.d.ts` with tsdown
+pnpm test                 # run Vitest across all packages
+pnpm package              # sync version, typecheck, lint, build, test, and pack tarballs to .local-packages/
 ```
 
-`pnpm package` is the single pre-release/local-consumption command. It regenerates
-all service clients from the committed OpenAPI specs, builds every package, runs
-the package tests, synchronizes package versions from `../VERSION`, and writes
+`pnpm package` is the single pre-release/local-consumption command. It
+synchronizes package versions from `../VERSION`, runs `tsc --noEmit`, type-aware
+`oxlint`, builds every package with `tsdown`, runs the package tests, and writes
 local tarballs under `ts/.local-packages/`.
 
 ## Release packages
@@ -168,7 +172,7 @@ scratch). Each service-client package contains:
 packages/<service>-client/
 ├── package.json
 ├── tsconfig.json
-├── tsup.config.ts
+├── tsdown.config.ts
 ├── vitest.config.ts
 ├── src/
 │   ├── index.ts       # exports the client class + strict public models
@@ -202,14 +206,14 @@ packages/<service>-client/
         },
     },
     "scripts": {
-        "build": "tsup",
+        "build": "tsdown",
         "typecheck": "tsc --noEmit",
-        "lint": "eslint .",
+        "lint": "oxlint",
         "test": "vitest run --passWithNoTests",
         "generate": "bash ../../../scripts/generate-ts-clients.sh <service>",
     },
     "dependencies": {
-        "@microsoft/kiota-abstractions": "1.0.0-preview.115",
+        "@microsoft/kiota-abstractions": "1.0.0-preview.117",
         "@onenexus-team/sdk-core": "workspace:^",
     },
 }
@@ -220,35 +224,39 @@ The `development` condition is what lets sibling workspace packages and
 `customConditions: ["development"]` in `tsconfig.base.json` and an explicit
 `resolve.conditions` in `vitest.config.ts` (step 5 below).
 
-### 5. Configure tsup, tsconfig, vitest
+### 5. Configure tsdown, tsconfig, vitest
 
-**`tsup.config.ts`** — externalize `@onenexus-team/sdk-core` and
+**`tsdown.config.ts`** — externalize `@onenexus-team/sdk-core` and
 `@microsoft/kiota-abstractions` so neither is bundled into the service-client's
 `dist`:
 
 ```ts
-import { defineConfig } from 'tsup';
+import { defineConfig } from 'tsdown';
 
 export default defineConfig({
     entry: { index: 'src/index.ts' },
     outDir: 'dist',
     format: ['esm'],
+    platform: 'neutral',
+    fixedExtension: false,
     target: 'es2022',
     dts: true,
     clean: true,
     sourcemap: true,
     treeshake: true,
-    splitting: false,
-    external: ['@onenexus-team/sdk-core', '@microsoft/kiota-abstractions'],
+    failOnWarn: true,
+    deps: {
+        neverBundle: ['@onenexus-team/sdk-core', '@microsoft/kiota-abstractions'],
+    },
 });
 ```
 
-**`tsconfig.json`** — extends the base and includes config files so ESLint sees them:
+**`tsconfig.json`** — extends the base and includes config files so `tsc` and Oxlint see them:
 
 ```jsonc
 {
     "extends": "../../tsconfig.base.json",
-    "include": ["src/**/*", "test/**/*", "tsup.config.ts", "vitest.config.ts"],
+    "include": ["src/**/*", "test/**/*", "tsdown.config.ts", "vitest.config.ts"],
 }
 ```
 
@@ -450,7 +458,7 @@ and pass `{ sdk }` to service clients. `AssumeS3Role` attaches a
 `TokenRouteOption` that excludes `401` from retries and reuses the token chosen
 for routing throughout the call.
 
-**Why the `"development"` export condition?** Lets `tsc`, `tsup`, and `vitest`
+**Why the `"development"` export condition?** Lets `tsc`, `oxlint`, and `vitest`
 read `@onenexus-team/sdk-core` (and future workspace packages) directly from source
 during development. No build-before-typecheck dance, no stale `dist/`. Set in
 three places:
@@ -463,7 +471,7 @@ External consumers (after `pnpm pack` / publish) don't have `customConditions`
 set, so they fall through to `types` + `import` and get the built `dist/` —
 correct behaviour.
 
-**Why `external: ['@onenexus-team/sdk-core', '@microsoft/kiota-abstractions']` in tsup?**
+**Why `deps.neverBundle: ['@onenexus-team/sdk-core', '@microsoft/kiota-abstractions']` in tsdown?**
 Don't bundle shared runtime peers into the service-client's `dist`. Consumers
 install them via dependencies so auth, HTTP middleware, and Kiota abstractions
 live in one place at runtime.
