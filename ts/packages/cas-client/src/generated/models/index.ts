@@ -4381,7 +4381,7 @@ export const AuthorizationAssigneeKindObject = {
     ServiceClient: "ServiceClient",
 } as const;
 /**
- * The catalogue that owns this policy.
+ * Whether the policy is tenant-managed or platform-managed.
  */
 export const AuthorizationPolicyKindObject = {
     TenantManaged: "TenantManaged",

@@ -131,6 +131,8 @@ def verify(language, version, directory):
                     names = set(z.namelist())
                     if "onenexus_chronicle_client/py.typed" not in names:
                         raise ValueError("missing_chronicle_py_typed")
+                    if f"onenexus-sdk-core>={version}" not in requires_dist:
+                        raise ValueError("chronicle_core_dependency_pin_mismatch")
                     _verify_wheel_record(z, version, "onenexus_chronicle_client")
         elif language == "typescript":
             with tarfile.open(path) as t:

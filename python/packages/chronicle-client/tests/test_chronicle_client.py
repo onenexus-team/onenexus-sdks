@@ -4,7 +4,6 @@ import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import httpx
 import pytest
@@ -25,9 +24,11 @@ from onenexus_sdk_core import (
 from onenexus_chronicle_client import (
     CHRONICLE_SERVICE_NAME,
     DEFAULT_CHRONICLE_ENDPOINT,
-    AuditEventDetail,
+    AuditEventDetailResponse,
     AuditEventOutcome,
     ChronicleClient,
+    GetAuditEventRequest,
+    ListAuditEventsRequest,
 )
 
 EVENT_ID_1 = "01a29220-1a64-7018-bda1-956cff45d659"
@@ -84,17 +85,14 @@ async def _chronicle(
             yield client
 
 
-def test_models_stay_in_sync_with_committed_openapi_spec() -> None:
-    spec_path = Path(__file__).resolve().parents[4] / "specs" / "chronicle" / "openapi.json"
-    spec = json.loads(spec_path.read_text(encoding="utf-8"))
-    assert set(spec["paths"]) == {"/api/ListAuditEvents", "/api/GetAuditEvent"}
-    schemas = spec["components"]["schemas"]
-    assert set(schemas["AuditEventOutcome"]["enum"]) == {m.value for m in AuditEventOutcome}
-    assert set(schemas["ListAuditEventsRequest"]["required"]) == {"from", "to"}
-    assert set(schemas["GetAuditEventRequest"]["required"]) == {"eventId"}
+def test_strict_models_require_openapi_required_fields() -> None:
+    with pytest.raises(TypeError, match="missing 2 required keyword-only arguments"):
+        ListAuditEventsRequest()  # type: ignore[call-arg]
+    with pytest.raises(TypeError, match="missing 1 required keyword-only argument"):
+        GetAuditEventRequest()  # type: ignore[call-arg]
 
 
-async def test_list_audit_events_filters_datetime_and_nulls() -> None:
+async def test_list_audit_events_filters_timestamps_and_nulls() -> None:
     captured: dict[str, object] = {}
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -120,14 +118,16 @@ async def test_list_audit_events_filters_datetime_and_nulls() -> None:
 
     async with _chronicle(handle) as client:
         page = await client.list_audit_events(
-            start=datetime(2026, 12, 19, 0, 0, tzinfo=UTC),
-            end=END,
-            service="CAS",
-            action="RemoveRoleAssignment",
-            outcome=AuditEventOutcome.Success,
-            request_id="req-123",
-            page_size=25,
-            cursor="prev",
+            ListAuditEventsRequest(
+                from_="2026-12-19T00:00:00Z",
+                to=END,
+                service="CAS",
+                action="RemoveRoleAssignment",
+                outcome=AuditEventOutcome.Success,
+                request_id="req-123",
+                page_size=25,
+                cursor="prev",
+            )
         )
 
     assert captured["path"] == "/api/ListAuditEvents"
@@ -148,12 +148,8 @@ async def test_list_audit_events_filters_datetime_and_nulls() -> None:
     assert page.items[1].outcome is AuditEventOutcome.Denied
     assert page.items[1].reason_code == "permission_denied"
 
-    async with _chronicle(handle) as client:
-        with pytest.raises(ValueError, match="timezone-aware"):
-            await client.list_audit_events(start=datetime(2026, 12, 20, 0, 0), end=END)
 
-
-async def test_list_all_audit_events_pagination_and_repeated_cursor() -> None:
+async def test_list_all_audit_events_snapshots_filters_and_detects_repeated_cursor() -> None:
     bodies: list[dict[str, object]] = []
     pages = [
         {"items": [], "nextCursor": "c-2"},
@@ -165,22 +161,27 @@ async def test_list_all_audit_events_pagination_and_repeated_cursor() -> None:
         bodies.append(json.loads(request.content))
         return httpx.Response(200, json=pages.pop(0))
 
+    req = ListAuditEventsRequest(from_=START, to=END, service="CAS", page_size=1, cursor="stale")
     async with _chronicle(handle) as client:
-        ids = [
-            item.event_id
-            async for item in client.list_all_audit_events(
-                start=START, end=END, service="CAS", page_size=1
-            )
-        ]
+        iterator = client.list_all_audit_events(req)
+        req.service = "MUTATED"
+        ids = [item.event_id async for item in iterator]
 
     assert ids == [EVENT_ID_1, EVENT_ID_2]
+    assert req.cursor == "stale"
+    assert [b.get("service") for b in bodies] == ["CAS", "CAS", "CAS"]
     assert [b.get("cursor") for b in bodies] == [None, "c-2", "c-3"]
 
     async with _chronicle(
         lambda _r: httpx.Response(200, json={"items": [_summary()], "nextCursor": "stuck"})
     ) as client:
         with pytest.raises(ValueError, match="repeated a pagination cursor"):
-            _ = [item async for item in client.list_all_audit_events(start=START, end=END)]
+            _ = [
+                item
+                async for item in client.list_all_audit_events(
+                    ListAuditEventsRequest(from_=START, to=END)
+                )
+            ]
 
 
 async def test_get_audit_event_preserves_raw_json_payload_and_default_endpoint() -> None:
@@ -201,9 +202,9 @@ async def test_get_audit_event_preserves_raw_json_payload_and_default_endpoint()
 
     async with OneNexusSdk(transport=httpx.MockTransport(handle)) as sdk:
         async with ChronicleClient(sdk=sdk, credentials=_creds()) as client:
-            detail = await client.get_audit_event(EVENT_ID_1)
+            detail = await client.get_audit_event(GetAuditEventRequest(event_id=EVENT_ID_1))
 
-    assert isinstance(detail, AuditEventDetail)
+    assert isinstance(detail, AuditEventDetailResponse)
     assert seen_urls == [f"{DEFAULT_CHRONICLE_ENDPOINT}/api/GetAuditEvent"]
     assert detail.payload == payload
     assert json.loads(json.dumps(detail.payload)) == payload
@@ -233,7 +234,7 @@ async def test_problem_details_map_to_platform_errors(
 
     async with _chronicle(handle) as client:
         with pytest.raises(expected_cls) as exc_info:
-            await client.list_audit_events(start=START, end=END)
+            await client.list_audit_events(ListAuditEventsRequest(from_=START, to=END))
 
     assert getattr(exc_info.value, "status", None) == status
     assert getattr(exc_info.value, "problem_type", None) == problem_type
@@ -269,7 +270,7 @@ async def test_401_invalidates_token_and_retries_once() -> None:
         return httpx.Response(200, json={"items": [], "nextCursor": None})
 
     async with _chronicle(handle, credentials=RefreshingCredentials(), retry_limit=1) as client:
-        page = await client.list_audit_events(start=START, end=END)
+        page = await client.list_audit_events(ListAuditEventsRequest(from_=START, to=END))
 
     assert page.items == []
     assert invalidated == ["stale-token"]
@@ -279,8 +280,8 @@ async def test_401_invalidates_token_and_retries_once() -> None:
 @pytest.mark.parametrize("body", [{}, {"items": None}, {"items": "bad"}])
 async def test_rejects_malformed_list_responses(body: dict[str, object]) -> None:
     async with _chronicle(lambda _r: httpx.Response(200, json=body)) as client:
-        with pytest.raises(ValueError, match="items"):
-            await client.list_audit_events(start=START, end=END)
+        with pytest.raises(ValueError, match="items|Expected JSON array"):
+            await client.list_audit_events(ListAuditEventsRequest(from_=START, to=END))
 
 
 @pytest.mark.parametrize("bad_payload", [None, [], "unexpected"])
@@ -288,5 +289,5 @@ async def test_rejects_malformed_detail_payloads(bad_payload: object) -> None:
     async with _chronicle(
         lambda _r: httpx.Response(200, json=_detail(payload=bad_payload))
     ) as client:
-        with pytest.raises(ValueError, match="payload"):
-            await client.get_audit_event(EVENT_ID_1)
+        with pytest.raises(ValueError, match="payload|Expected JSON object"):
+            await client.get_audit_event(GetAuditEventRequest(event_id=EVENT_ID_1))

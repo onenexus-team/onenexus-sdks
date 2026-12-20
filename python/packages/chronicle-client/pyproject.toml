@@ -7,6 +7,12 @@ requires-python = ">=3.11"
 dependencies = [
     "onenexus-sdk-core",
     "httpx>=0.27",
+    "microsoft-kiota-abstractions>=1.14.3",
+    "microsoft-kiota-http>=1.14.3",
+    "microsoft-kiota-serialization-form>=1.14.3",
+    "microsoft-kiota-serialization-json>=1.14.3",
+    "microsoft-kiota-serialization-multipart>=1.14.3",
+    "microsoft-kiota-serialization-text>=1.14.3",
 ]
 
 [project.optional-dependencies]
@@ -36,6 +42,7 @@ testpaths = ["tests"]
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
+extend-exclude = ["src/onenexus_chronicle_client/generated"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC"]
@@ -45,3 +52,4 @@ python_version = "3.11"
 strict = true
 packages = ["onenexus_chronicle_client"]
 mypy_path = "src"
+exclude = ["src/onenexus_chronicle_client/generated/"]

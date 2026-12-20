@@ -2,7 +2,7 @@
   "descriptionHash": "DF44178991302F013DFE7EF5CF949F318EB359E68A4C230473C1D474C7FEB5740B1A8822986825DB03F717E83266AC06242F4BBE8FF9C1BC474CC537080D5FE9",
   "descriptionLocation": "../obj/kiota/openapi.json",
   "lockFileVersion": "1.0.0",
-  "kiotaVersion": "1.39.0",
+  "kiotaVersion": "1.40.0",
   "clientClassName": "MLOpsGeneratedClient",
   "typeAccessModifier": "Public",
   "clientNamespaceName": "OneNexus.Sdk.MLOps",

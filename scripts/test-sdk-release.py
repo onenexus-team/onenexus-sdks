@@ -50,6 +50,7 @@ class ReleaseTests(unittest.TestCase):
         file_version="0.4.0",
         dependency=None,
         pin_nexusai=True,
+        pin_chronicle=True,
         include_py_typed=True,
         include_chronicle_py_typed=True,
         nexusai_extra_requires=None,
@@ -96,6 +97,8 @@ class ReleaseTests(unittest.TestCase):
 
         if pin_nexusai:
             pin_deps.pin_wheel(file_version, self.root)
+        if pin_chronicle:
+            pin_deps.pin_chronicle_wheel(file_version, self.root)
 
     def test_expected_version_and_no_separate_dependency(self):
         self.wheels()
@@ -150,7 +153,11 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing_nexusai_py_typed"):
             artifacts.verify("python", "0.4.0", self.root)
 
-    def test_chronicle_missing_py_typed_is_rejected(self):
+    def test_chronicle_unpinned_core_and_missing_py_typed_are_rejected(self):
+        self.wheels(pin_chronicle=False)
+        with self.assertRaisesRegex(ValueError, "chronicle_core_dependency_pin_mismatch"):
+            artifacts.verify("python", "0.4.0", self.root)
+
         self.wheels(include_chronicle_py_typed=False)
         with self.assertRaisesRegex(ValueError, "missing_chronicle_py_typed"):
             artifacts.verify("python", "0.4.0", self.root)
