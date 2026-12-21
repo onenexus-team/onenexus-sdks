@@ -9,9 +9,9 @@ versioning and the compatibility policy in `COMPATIBILITY.md`.
   `OneNexusClient.from_saved_login()` after it) signed the client assertion
   with RS256 for every key, so an EC (P-256) service-client key, which CAS
   accepts, failed with `InvalidKeyError`. The algorithm now follows the key:
-  RS256 for RSA, ES256 for P-256. A credential file that is not an
-  unencrypted PEM private key, or holds another key type, is refused with a
-  clear error.
+  RS256 for RSA, ES256 for P-256. A PEM credential file that is encrypted,
+  is not a private key, or holds another key type is refused with a clear
+  error.
 
 ## 1.7.0
 
