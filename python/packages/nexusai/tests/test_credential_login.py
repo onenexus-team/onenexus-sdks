@@ -7,8 +7,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import jwt
 import pytest
-from onenexus_sdk_core import AccessToken
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from onenexus_sdk_core import AccessToken, default_client_context
 
 from nexusai import OneNexusClient
 from nexusai import auth
@@ -175,3 +178,55 @@ def _fake_jwt(payload: dict[str, object]) -> str:
         return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
     return f"{encode({'alg': 'none'})}.{encode(payload)}.signature"
+
+
+def _write_private_key(
+    path: Path, key: ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey
+) -> None:
+    path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    path.chmod(0o600)
+
+
+@pytest.mark.parametrize(
+    ("key", "algorithm"),
+    [
+        (ec.generate_private_key(ec.SECP256R1()), "ES256"),
+        (rsa.generate_private_key(public_exponent=65537, key_size=2048), "RS256"),
+    ],
+    ids=["ec-p256", "rsa"],
+)
+def test_credential_login_signs_with_the_algorithm_of_the_key(
+    tmp_path: Path,
+    key: ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey,
+    algorithm: str,
+) -> None:
+    private_key = tmp_path / "private.pem"
+    _write_private_key(private_key, key)
+
+    credentials = auth.create_private_key_jwt_credentials(
+        CredentialLogin("client-1", "key-1", str(private_key)),
+        cas_url="https://cas.example.test",
+    )
+
+    form = credentials._build_token_form(default_client_context())
+    assert jwt.get_unverified_header(form["client_assertion"])["alg"] == algorithm
+
+
+def test_credential_login_rejects_a_file_that_is_not_a_private_key(
+    tmp_path: Path,
+) -> None:
+    private_key = tmp_path / "private.pem"
+    private_key.write_text("private-key-material")
+    private_key.chmod(0o600)
+
+    with pytest.raises(ValueError, match="not an unencrypted PEM private key"):
+        auth.create_private_key_jwt_credentials(
+            CredentialLogin("client-1", "key-1", str(private_key)),
+            cas_url="https://cas.example.test",
+        )
