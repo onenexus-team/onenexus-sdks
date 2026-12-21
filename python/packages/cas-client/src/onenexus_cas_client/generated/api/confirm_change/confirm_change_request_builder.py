@@ -33,8 +33,8 @@ class ConfirmChangeRequestBuilder(BaseRequestBuilder):
     
     async def post(self,body: ConfirmChangeRequest, request_configuration: Optional[RequestConfiguration[QueryParameters]] = None) -> None:
         """
-        Send exactly one of `passkeyAnswer`, the browser's answer to thechange's passkey request from one of the caller's own passkeys, made onCAS's or the console's page; and `code`, from `SendChangeCode`.A wrong passkey answer ends the change, and so do five wrong codes. Thechange is made exactly as it was asked for, after every check is madeagain, and only once. A change that came back with `continueAt` isconfirmed there, not here.
-        param body: Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code.
+        Retained during rollout for email-code confirmation of non-directory,non-managed tenant owner and directory-link changes; new clients shouldnavigate top-level to `continueAt` with an encoded, registeredConsole `returnUrl`. Send `code` from `SendChangeCode`(sending neither or both of `passkeyAnswer` and `code` isrejected with `400`). Five wrong codes end the change. The changeis made exactly as it was asked for, after every check is made again,and only once. Refuses `SetTenantDeviceSignIn`, organizationchanges, directory-tenant changes, and managed-account changes with`409`.
+        param body: Request body for `POST /api/ConfirmChange` (legacy compatibility): send `code` from `POST /api/SendChangeCode`.
         param request_configuration: Configuration for the request such as headers, query parameters, and middleware options.
         Returns: None
         """
@@ -60,8 +60,8 @@ class ConfirmChangeRequestBuilder(BaseRequestBuilder):
     
     def to_post_request_information(self,body: ConfirmChangeRequest, request_configuration: Optional[RequestConfiguration[QueryParameters]] = None) -> RequestInformation:
         """
-        Send exactly one of `passkeyAnswer`, the browser's answer to thechange's passkey request from one of the caller's own passkeys, made onCAS's or the console's page; and `code`, from `SendChangeCode`.A wrong passkey answer ends the change, and so do five wrong codes. Thechange is made exactly as it was asked for, after every check is madeagain, and only once. A change that came back with `continueAt` isconfirmed there, not here.
-        param body: Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code.
+        Retained during rollout for email-code confirmation of non-directory,non-managed tenant owner and directory-link changes; new clients shouldnavigate top-level to `continueAt` with an encoded, registeredConsole `returnUrl`. Send `code` from `SendChangeCode`(sending neither or both of `passkeyAnswer` and `code` isrejected with `400`). Five wrong codes end the change. The changeis made exactly as it was asked for, after every check is made again,and only once. Refuses `SetTenantDeviceSignIn`, organizationchanges, directory-tenant changes, and managed-account changes with`409`.
+        param body: Request body for `POST /api/ConfirmChange` (legacy compatibility): send `code` from `POST /api/SendChangeCode`.
         param request_configuration: Configuration for the request such as headers, query parameters, and middleware options.
         Returns: RequestInformation
         """

@@ -365,6 +365,16 @@ public sealed class CasClient
         ServiceTransport.RequiredAsync(
             _api.Api.RemoveTenantOwner.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
 
+    /// <summary>Asks to turn NexusAI CLI device-code sign-in on or off for the caller's tenant; nothing changes until the caller confirms it at <c>ContinueAt</c>.</summary>
+    public Task<ChangeConfirmationResponse> SetTenantDeviceSignInAsync(SetTenantDeviceSignInRequest request, CancellationToken cancellationToken = default) =>
+        SetTenantDeviceSignInAsync(request, idempotencyKey: null, cancellationToken);
+
+    /// <summary>Asks to turn NexusAI CLI device-code sign-in on or off for the caller's tenant; nothing changes until the caller confirms it at <c>ContinueAt</c>.</summary>
+    /// <remarks>Supply the same key when repeating this logical request after a timeout.</remarks>
+    public Task<ChangeConfirmationResponse> SetTenantDeviceSignInAsync(SetTenantDeviceSignInRequest request, string? idempotencyKey, CancellationToken cancellationToken = default) =>
+        ServiceTransport.RequiredAsync(
+            _api.Api.SetTenantDeviceSignIn.PostAsync(request, ServiceTransport.WithIdempotencyKey(idempotencyKey), cancellationToken));
+
     /// <summary>Emails the caller's account a code that confirms one of its waiting changes.</summary>
     public Task SendChangeCodeAsync(SendChangeCodeRequest request, CancellationToken cancellationToken = default) =>
         SendChangeCodeAsync(request, idempotencyKey: null, cancellationToken);

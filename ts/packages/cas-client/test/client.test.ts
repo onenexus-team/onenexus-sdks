@@ -591,8 +591,13 @@ describe('CasClient', () => {
                         id: '3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01',
                         name: 'acme.example',
                     },
+                    canManage: true,
                 },
                 ownersManagedElsewhere: true,
+                deviceSignIn: {
+                    available: true,
+                    enabled: false,
+                },
                 items: [
                     {
                         userId,
@@ -618,6 +623,7 @@ describe('CasClient', () => {
                 });
             server.use(
                 ...[
+                    'SetTenantDeviceSignIn',
                     'LeaveOrganization',
                     'ApproveDirectoryLink',
                     'RejectDirectoryLink',
@@ -628,6 +634,7 @@ describe('CasClient', () => {
 
             const cas = new CasClient({ baseUrl: BASE_URL, credentials: staticCreds() });
             const link = { userId, identity };
+            expect(await cas.setTenantDeviceSignIn({ enabled: true })).toEqual(expectedChange);
             expect(await cas.leaveOrganization({ organizationId })).toEqual(expectedChange);
             expect(await cas.approveDirectoryLink(link)).toEqual(expectedChange);
             expect(await cas.rejectDirectoryLink(link)).toEqual(expectedChange);
@@ -635,11 +642,14 @@ describe('CasClient', () => {
             const links = await cas.listDirectoryLinks({ limit: 50 });
             expect(links.organization?.id).toBe(organizationId);
             expect(links.organization?.directory.id).toBe('3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01');
+            expect(links.organization?.canManage).toBe(true);
             expect(links.ownersManagedElsewhere).toBe(true);
+            expect(links.deviceSignIn).toEqual({ available: true, enabled: false });
             expect(links.items[0]?.identity).toBe(identity);
             expect(links.items[0]?.pinnedAt).toEqual(new Date(pinnedAtIso));
             expect(links.after).toBe('cursor-2');
             expect(observed).toEqual([
+                'SetTenantDeviceSignIn:{"enabled":true}',
                 `LeaveOrganization:{"organizationId":"${organizationId}"}`,
                 `ApproveDirectoryLink:{"identity":"${identity}","userId":"${userId}"}`,
                 `RejectDirectoryLink:{"identity":"${identity}","userId":"${userId}"}`,
@@ -647,9 +657,9 @@ describe('CasClient', () => {
                 'ListDirectoryLinks:{"limit":50}',
             ]);
             // Every change carries its own key; the read carries none.
-            expect(new Set(keys.slice(0, 4)).size).toBe(4);
-            expect(keys.slice(0, 4).every((key) => key !== null)).toBe(true);
-            expect(keys[4]).toBeNull();
+            expect(new Set(keys.slice(0, 5)).size).toBe(5);
+            expect(keys.slice(0, 5).every((key) => key !== null)).toBe(true);
+            expect(keys[5]).toBeNull();
         });
 
         it('binds authorization policy methods to their generated RPC operations', async () => {

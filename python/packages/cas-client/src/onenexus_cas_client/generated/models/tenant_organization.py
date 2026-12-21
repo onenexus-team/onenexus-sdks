@@ -15,6 +15,8 @@ class TenantOrganization(Parsable):
     """
     The organization a tenant is under.
     """
+    # Whether the calling owner holds an accepted role in this organization and can manage it on CAS.
+    can_manage: bool
     # The organization's directory, which the tenant's door requires.
     directory: TenantDirectory
     # The id property
@@ -49,6 +51,7 @@ class TenantOrganization(Parsable):
         from .tenant_directory import TenantDirectory
 
         fields: dict[str, Callable[[Any], None]] = {
+            "canManage": lambda n : setattr(self, 'can_manage', n.get_bool_value()),
             "directory": lambda n : setattr(self, 'directory', n.get_object_value(TenantDirectory)),
             "id": lambda n : setattr(self, 'id', n.get_uuid_value()),
             "name": lambda n : setattr(self, 'name', n.get_str_value()),
@@ -63,6 +66,7 @@ class TenantOrganization(Parsable):
         """
         if writer is None:
             raise TypeError("writer cannot be null.")
+        writer.write_bool_value("canManage", self.can_manage)
         writer.write_object_value("directory", self.directory)
         writer.write_uuid_value("id", self.id)
         writer.write_str_value("name", self.name)

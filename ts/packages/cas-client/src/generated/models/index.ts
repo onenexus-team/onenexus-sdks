@@ -304,7 +304,7 @@ export interface AuthorizationRoleAssignment extends Parsable {
     stateToken: string;
 }
 /**
- * A change waiting for the caller to confirm it with `POST /api/ConfirmChange`.
+ * A pending sensitive change waiting for the caller to confirm it on CAS at Uri? ChangeConfirmationResponse.ContinueAt.
  */
 export interface ChangeConfirmationResponse extends Parsable {
     /**
@@ -312,7 +312,7 @@ export interface ChangeConfirmationResponse extends Parsable {
      */
     changeId: Guid;
     /**
-     * Set for a change that ends at Google or Microsoft, and for every changein a tenant whose rule is its directory: CAS's page for the change. Theconsole sends the whole page there with a `returnUrl` on its ownaddress, and does not confirm the change itself.
+     * CAS's confirmation page for this change (always populated). Clientsperform a top-level browser navigation to this URL with an encoded`returnUrl` query parameter on a registered Console origin (or anexplicit loopback Console origin in Development or Staging); CASredirects back to `returnUrl` once confirmation finishes.
      */
     continueAt?: string | null;
     /**
@@ -329,7 +329,7 @@ export interface ChangeConfirmationResponse extends Parsable {
     passkeyRequest?: JsonElement | null;
 }
 /**
- * Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code.
+ * Request body for `POST /api/ConfirmChange` (legacy compatibility): send `code` from `POST /api/SendChangeCode`.
  */
 export interface ConfirmChangeRequest extends Parsable {
     /**
@@ -1026,6 +1026,15 @@ export interface CreateServiceClientResponse extends Parsable {
 /**
  * Creates a new instance of the appropriate class based on discriminator value
  * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {SetTenantDeviceSignInRequest}
+ */
+// @ts-ignore
+export function createSetTenantDeviceSignInRequestFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoSetTenantDeviceSignInRequest;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
  * @returns {SuspendUserRequest}
  */
 // @ts-ignore
@@ -1040,6 +1049,15 @@ export function createSuspendUserRequestFromDiscriminatorValue(parseNode: ParseN
 // @ts-ignore
 export function createSuspendUserResponseFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
     return deserializeIntoSuspendUserResponse;
+}
+/**
+ * Creates a new instance of the appropriate class based on discriminator value
+ * @param parseNode The parse node to use to read the discriminator value and create the object
+ * @returns {TenantDeviceSignIn}
+ */
+// @ts-ignore
+export function createTenantDeviceSignInFromDiscriminatorValue(parseNode: ParseNode | undefined) : ((instance?: Parsable) => Record<string, (node: ParseNode) => void>) {
+    return deserializeIntoTenantDeviceSignIn;
 }
 /**
  * Creates a new instance of the appropriate class based on discriminator value
@@ -1773,6 +1791,7 @@ export function deserializeIntoListDirectoryLinksResponse(listDirectoryLinksResp
     return {
         "after": n => { listDirectoryLinksResponse.after = n.getStringValue(); },
         "before": n => { listDirectoryLinksResponse.before = n.getStringValue(); },
+        "deviceSignIn": n => { listDirectoryLinksResponse.deviceSignIn = n.getObjectValue<TenantDeviceSignIn>(createTenantDeviceSignInFromDiscriminatorValue); },
         "items": n => { listDirectoryLinksResponse.items = n.getCollectionOfObjectValues<DirectoryLink>(createDirectoryLinkFromDiscriminatorValue); },
         "organization": n => { listDirectoryLinksResponse.organization = n.getObjectValue<TenantOrganization>(createTenantOrganizationFromDiscriminatorValue); },
         "ownersManagedElsewhere": n => { listDirectoryLinksResponse.ownersManagedElsewhere = n.getBooleanValue(); },
@@ -2128,6 +2147,17 @@ export function deserializeIntoServiceClientKey(serviceClientKey: Partial<Servic
 }
 /**
  * The deserialization information for the current model
+ * @param SetTenantDeviceSignInRequest The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoSetTenantDeviceSignInRequest(setTenantDeviceSignInRequest: Partial<SetTenantDeviceSignInRequest> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "enabled": n => { setTenantDeviceSignInRequest.enabled = n.getBooleanValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
  * @param SuspendUserRequest The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -2151,6 +2181,18 @@ export function deserializeIntoSuspendUserResponse(suspendUserResponse: Partial<
 }
 /**
  * The deserialization information for the current model
+ * @param TenantDeviceSignIn The instance to deserialize into.
+ * @returns {Record<string, (node: ParseNode) => void>}
+ */
+// @ts-ignore
+export function deserializeIntoTenantDeviceSignIn(tenantDeviceSignIn: Partial<TenantDeviceSignIn> | undefined = {}) : Record<string, (node: ParseNode) => void> {
+    return {
+        "available": n => { tenantDeviceSignIn.available = n.getBooleanValue(); },
+        "enabled": n => { tenantDeviceSignIn.enabled = n.getBooleanValue(); },
+    }
+}
+/**
+ * The deserialization information for the current model
  * @param TenantDirectory The instance to deserialize into.
  * @returns {Record<string, (node: ParseNode) => void>}
  */
@@ -2170,6 +2212,7 @@ export function deserializeIntoTenantDirectory(tenantDirectory: Partial<TenantDi
 // @ts-ignore
 export function deserializeIntoTenantOrganization(tenantOrganization: Partial<TenantOrganization> | undefined = {}) : Record<string, (node: ParseNode) => void> {
     return {
+        "canManage": n => { tenantOrganization.canManage = n.getBooleanValue(); },
         "directory": n => { tenantOrganization.directory = n.getObjectValue<TenantDirectory>(createTenantDirectoryFromDiscriminatorValue); },
         "id": n => { tenantOrganization.id = n.getGuidValue(); },
         "name": n => { tenantOrganization.name = n.getStringValue(); },
@@ -2520,6 +2563,10 @@ export interface ListDirectoryLinksResponse extends Parsable {
      * The before property
      */
     before?: string | null;
+    /**
+     * Whether NexusAI CLI device-code sign-in is available for this tenant and whether it is turned on.
+     */
+    deviceSignIn: TenantDeviceSignIn;
     /**
      * The tenant's live users with their directory identities, ordered by user id.
      */
@@ -2919,7 +2966,7 @@ export interface S3RolePolicy extends Parsable {
     name: string;
 }
 /**
- * Request body for `POST /api/SendChangeCode`.
+ * Request body for `POST /api/SendChangeCode` (legacy email-code compatibility).
  */
 export interface SendChangeCodeRequest extends Parsable {
     /**
@@ -3461,6 +3508,7 @@ export function serializeListDirectoryLinksResponse(writer: SerializationWriter,
     if (!listDirectoryLinksResponse || isSerializingDerivedType) { return; }
     writer.writeStringValue("after", listDirectoryLinksResponse.after);
     writer.writeStringValue("before", listDirectoryLinksResponse.before);
+    writer.writeObjectValue<TenantDeviceSignIn>("deviceSignIn", listDirectoryLinksResponse.deviceSignIn, serializeTenantDeviceSignIn);
     writer.writeCollectionOfObjectValues<DirectoryLink>("items", listDirectoryLinksResponse.items, serializeDirectoryLink);
     writer.writeObjectValue<TenantOrganization>("organization", listDirectoryLinksResponse.organization, serializeTenantOrganization);
     writer.writeBooleanValue("ownersManagedElsewhere", listDirectoryLinksResponse.ownersManagedElsewhere);
@@ -3817,6 +3865,17 @@ export function serializeServiceClientKey(writer: SerializationWriter, serviceCl
 /**
  * Serializes information the current object
  * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param SetTenantDeviceSignInRequest The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeSetTenantDeviceSignInRequest(writer: SerializationWriter, setTenantDeviceSignInRequest: Partial<SetTenantDeviceSignInRequest> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!setTenantDeviceSignInRequest || isSerializingDerivedType) { return; }
+    writer.writeBooleanValue("enabled", setTenantDeviceSignInRequest.enabled);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
  * @param SuspendUserRequest The instance to serialize from.
  * @param writer Serialization writer to use to serialize this model
  */
@@ -3840,6 +3899,18 @@ export function serializeSuspendUserResponse(writer: SerializationWriter, suspen
 /**
  * Serializes information the current object
  * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
+ * @param TenantDeviceSignIn The instance to serialize from.
+ * @param writer Serialization writer to use to serialize this model
+ */
+// @ts-ignore
+export function serializeTenantDeviceSignIn(writer: SerializationWriter, tenantDeviceSignIn: Partial<TenantDeviceSignIn> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
+    if (!tenantDeviceSignIn || isSerializingDerivedType) { return; }
+    writer.writeBooleanValue("available", tenantDeviceSignIn.available);
+    writer.writeBooleanValue("enabled", tenantDeviceSignIn.enabled);
+}
+/**
+ * Serializes information the current object
+ * @param isSerializingDerivedType A boolean indicating whether the serialization is for a derived type.
  * @param TenantDirectory The instance to serialize from.
  * @param writer Serialization writer to use to serialize this model
  */
@@ -3859,6 +3930,7 @@ export function serializeTenantDirectory(writer: SerializationWriter, tenantDire
 // @ts-ignore
 export function serializeTenantOrganization(writer: SerializationWriter, tenantOrganization: Partial<TenantOrganization> | undefined | null = {}, isSerializingDerivedType: boolean = false) : void {
     if (!tenantOrganization || isSerializingDerivedType) { return; }
+    writer.writeBooleanValue("canManage", tenantOrganization.canManage);
     writer.writeObjectValue<TenantDirectory>("directory", tenantOrganization.directory, serializeTenantDirectory);
     writer.writeGuidValue("id", tenantOrganization.id);
     writer.writeStringValue("name", tenantOrganization.name);
@@ -4090,6 +4162,15 @@ export interface ServiceClientKey extends Parsable {
     publicJwk: string;
 }
 /**
+ * Request body for `POST /api/SetTenantDeviceSignIn`.
+ */
+export interface SetTenantDeviceSignInRequest extends Parsable {
+    /**
+     * Whether NexusAI CLI device-code sign-in should be allowed for the caller's tenant.
+     */
+    enabled: boolean;
+}
+/**
  * Request body for `POST /api/SuspendUser`.
  */
 export interface SuspendUserRequest extends Parsable {
@@ -4112,6 +4193,19 @@ export interface SuspendUserResponse extends Parsable {
     userId: Guid;
 }
 /**
+ * CLI device-code sign-in status for a tenant.
+ */
+export interface TenantDeviceSignIn extends Parsable {
+    /**
+     * Whether this tenant can turn on NexusAI CLI device-code sign-in.
+     */
+    available: boolean;
+    /**
+     * Whether NexusAI CLI device-code sign-in is currently enabled.
+     */
+    enabled: boolean;
+}
+/**
  * An organization's connected directory.
  */
 export interface TenantDirectory extends Parsable {
@@ -4132,6 +4226,10 @@ export interface TenantDirectory extends Parsable {
  * The organization a tenant is under.
  */
 export interface TenantOrganization extends Parsable {
+    /**
+     * Whether the calling owner holds an accepted role in this organization and can manage it on CAS.
+     */
+    canManage: boolean;
     /**
      * The organization's directory, which the tenant's door requires.
      */
@@ -4381,7 +4479,7 @@ export const AuthorizationAssigneeKindObject = {
     ServiceClient: "ServiceClient",
 } as const;
 /**
- * Whether the policy is tenant-managed or platform-managed.
+ * The catalogue that owns the newly published policy.
  */
 export const AuthorizationPolicyKindObject = {
     TenantManaged: "TenantManaged",

@@ -34,7 +34,7 @@ class RemoveTenantOwnerRequestBuilder(BaseRequestBuilder):
     
     async def post(self,body: TenantOwnerChangeRequest, request_configuration: Optional[RequestConfiguration[QueryParameters]] = None) -> Optional[ChangeConfirmationResponse]:
         """
-        The caller must be an active owner of an active tenant, and may namethemselves; the tenant always keeps an active owner. Nothing changesuntil the caller confirms the returned change with `ConfirmChange`within ten minutes; every owner, and the one removed, is then emailed.
+        The caller must be an active owner of an active tenant, and may namethemselves; the tenant always keeps an active owner. Nothing changesuntil the caller confirms the returned change within ten minutes bynavigating top-level to `continueAt` with an encoded, registeredConsole `returnUrl` query parameter; every owner, and the oneremoved, is then emailed.
         param body: Request body for `POST /api/AddTenantOwner` and `POST /api/RemoveTenantOwner`.
         param request_configuration: Configuration for the request such as headers, query parameters, and middleware options.
         Returns: Optional[ChangeConfirmationResponse]
@@ -64,7 +64,7 @@ class RemoveTenantOwnerRequestBuilder(BaseRequestBuilder):
     
     def to_post_request_information(self,body: TenantOwnerChangeRequest, request_configuration: Optional[RequestConfiguration[QueryParameters]] = None) -> RequestInformation:
         """
-        The caller must be an active owner of an active tenant, and may namethemselves; the tenant always keeps an active owner. Nothing changesuntil the caller confirms the returned change with `ConfirmChange`within ten minutes; every owner, and the one removed, is then emailed.
+        The caller must be an active owner of an active tenant, and may namethemselves; the tenant always keeps an active owner. Nothing changesuntil the caller confirms the returned change within ten minutes bynavigating top-level to `continueAt` with an encoded, registeredConsole `returnUrl` query parameter; every owner, and the oneremoved, is then emailed.
         param body: Request body for `POST /api/AddTenantOwner` and `POST /api/RemoveTenantOwner`.
         param request_configuration: Configuration for the request such as headers, query parameters, and middleware options.
         Returns: RequestInformation

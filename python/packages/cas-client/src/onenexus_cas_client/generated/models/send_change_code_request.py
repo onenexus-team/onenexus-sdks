@@ -10,7 +10,7 @@ from uuid import UUID
 @dataclass(kw_only=True)
 class SendChangeCodeRequest(Parsable):
     """
-    Request body for `POST /api/SendChangeCode`.
+    Request body for `POST /api/SendChangeCode` (legacy email-code compatibility).
     """
     # The changeId property
     change_id: UUID

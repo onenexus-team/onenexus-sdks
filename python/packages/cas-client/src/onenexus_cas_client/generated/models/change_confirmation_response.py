@@ -14,11 +14,11 @@ if TYPE_CHECKING:
 @dataclass(kw_only=True)
 class ChangeConfirmationResponse(Parsable):
     """
-    A change waiting for the caller to confirm it with `POST /api/ConfirmChange`.
+    A pending sensitive change waiting for the caller to confirm it on CAS at Uri? ChangeConfirmationResponse.ContinueAt.
     """
     # The changeId property
     change_id: UUID
-    # Set for a change that ends at Google or Microsoft, and for every changein a tenant whose rule is its directory: CAS's page for the change. Theconsole sends the whole page there with a `returnUrl` on its ownaddress, and does not confirm the change itself.
+    # CAS's confirmation page for this change (always populated). Clientsperform a top-level browser navigation to this URL with an encoded`returnUrl` query parameter on a registered Console origin (or anexplicit loopback Console origin in Development or Staging); CASredirects back to `returnUrl` once confirmation finishes.
     continue_at: Optional[str] = None
     # The change as a question in the caller's language, such as "Make Bob Tran (bob@alice-labs.com) an owner of alice-labs?".
     description: str

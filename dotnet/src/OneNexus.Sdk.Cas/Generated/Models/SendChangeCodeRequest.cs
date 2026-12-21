@@ -10,7 +10,7 @@ using System;
 namespace OneNexus.Sdk.Cas.Models
 {
     /// <summary>
-    /// Request body for `POST /api/SendChangeCode`.
+    /// Request body for `POST /api/SendChangeCode` (legacy email-code compatibility).
     /// </summary>
     [global::System.CodeDom.Compiler.GeneratedCode("Kiota", "1.0.0")]
     public partial class SendChangeCodeRequest : IParsable

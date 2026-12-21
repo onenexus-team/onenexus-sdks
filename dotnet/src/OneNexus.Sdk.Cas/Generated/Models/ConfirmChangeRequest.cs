@@ -10,7 +10,7 @@ using System;
 namespace OneNexus.Sdk.Cas.Models
 {
     /// <summary>
-    /// Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code.
+    /// Request body for `POST /api/ConfirmChange` (legacy compatibility): send `code` from `POST /api/SendChangeCode`.
     /// </summary>
     [global::System.CodeDom.Compiler.GeneratedCode("Kiota", "1.0.0")]
     public partial class ConfirmChangeRequest : IParsable

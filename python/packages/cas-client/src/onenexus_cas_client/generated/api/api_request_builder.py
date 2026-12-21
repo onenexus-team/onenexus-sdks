@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from .remove_user.remove_user_request_builder import RemoveUserRequestBuilder
     from .resend_user_invitation.resend_user_invitation_request_builder import ResendUserInvitationRequestBuilder
     from .send_change_code.send_change_code_request_builder import SendChangeCodeRequestBuilder
+    from .set_tenant_device_sign_in.set_tenant_device_sign_in_request_builder import SetTenantDeviceSignInRequestBuilder
     from .suspend_user.suspend_user_request_builder import SuspendUserRequestBuilder
     from .unsuspend_user.unsuspend_user_request_builder import UnsuspendUserRequestBuilder
     from .update_policy.update_policy_request_builder import UpdatePolicyRequestBuilder
@@ -373,6 +374,15 @@ class ApiRequestBuilder(BaseRequestBuilder):
         from .send_change_code.send_change_code_request_builder import SendChangeCodeRequestBuilder
 
         return SendChangeCodeRequestBuilder(self.request_adapter, self.path_parameters)
+    
+    @property
+    def set_tenant_device_sign_in(self) -> SetTenantDeviceSignInRequestBuilder:
+        """
+        The SetTenantDeviceSignIn property
+        """
+        from .set_tenant_device_sign_in.set_tenant_device_sign_in_request_builder import SetTenantDeviceSignInRequestBuilder
+
+        return SetTenantDeviceSignInRequestBuilder(self.request_adapter, self.path_parameters)
     
     @property
     def suspend_user(self) -> SuspendUserRequestBuilder:

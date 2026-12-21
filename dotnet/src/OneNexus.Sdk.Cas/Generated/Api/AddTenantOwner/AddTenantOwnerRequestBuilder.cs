@@ -34,7 +34,7 @@ namespace OneNexus.Sdk.Cas.Api.AddTenantOwner
         {
         }
         /// <summary>
-        /// The caller must be an active owner of an active tenant. Nothing changesuntil the caller confirms the returned change with `ConfirmChange`within ten minutes; the member then becomes an owner, holding only theprotected `TenantAdmin` assignment, and every owner is emailed.
+        /// The caller must be an active owner of an active tenant. Nothing changesuntil the caller confirms the returned change within ten minutes bynavigating top-level to `continueAt` with an encoded, registeredConsole `returnUrl` query parameter; the member then becomes anowner, holding only the protected `TenantAdmin` assignment, andevery owner is emailed.
         /// </summary>
         /// <returns>A <see cref="global::OneNexus.Sdk.Cas.Models.ChangeConfirmationResponse"/></returns>
         /// <param name="body">Request body for `POST /api/AddTenantOwner` and `POST /api/RemoveTenantOwner`.</param>
@@ -71,7 +71,7 @@ namespace OneNexus.Sdk.Cas.Api.AddTenantOwner
             return await RequestAdapter.SendAsync<global::OneNexus.Sdk.Cas.Models.ChangeConfirmationResponse>(requestInfo, global::OneNexus.Sdk.Cas.Models.ChangeConfirmationResponse.CreateFromDiscriminatorValue, errorMapping, cancellationToken).ConfigureAwait(false);
         }
         /// <summary>
-        /// The caller must be an active owner of an active tenant. Nothing changesuntil the caller confirms the returned change with `ConfirmChange`within ten minutes; the member then becomes an owner, holding only theprotected `TenantAdmin` assignment, and every owner is emailed.
+        /// The caller must be an active owner of an active tenant. Nothing changesuntil the caller confirms the returned change within ten minutes bynavigating top-level to `continueAt` with an encoded, registeredConsole `returnUrl` query parameter; the member then becomes anowner, holding only the protected `TenantAdmin` assignment, andevery owner is emailed.
         /// </summary>
         /// <returns>A <see cref="RequestInformation"/></returns>
         /// <param name="body">Request body for `POST /api/AddTenantOwner` and `POST /api/RemoveTenantOwner`.</param>

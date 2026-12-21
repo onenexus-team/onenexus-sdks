@@ -34,7 +34,7 @@ namespace OneNexus.Sdk.Cas.Api.AssumeS3Role
         {
         }
         /// <summary>
-        /// CAS authorizes the requested role before issuing credentials. Use thereturned access key, secret, and session token for S3 requests until`expiration`; never persist or share the temporary secret.
+        /// CAS authorizes the requested role before issuing credentials. Use thereturned access key, secret, and session token for S3 requests until`expiration`; never persist or share the temporary secret. Everyregional CAS serves this operation too, from its region&apos;s storage: aperson or service client may call any of them, and a workload callsits own region&apos;s.
         /// </summary>
         /// <returns>A <see cref="global::OneNexus.Sdk.Cas.Models.AssumeS3RoleResponse"/></returns>
         /// <param name="body">Request body for `AssumeS3Role`.</param>
@@ -67,7 +67,7 @@ namespace OneNexus.Sdk.Cas.Api.AssumeS3Role
             return await RequestAdapter.SendAsync<global::OneNexus.Sdk.Cas.Models.AssumeS3RoleResponse>(requestInfo, global::OneNexus.Sdk.Cas.Models.AssumeS3RoleResponse.CreateFromDiscriminatorValue, errorMapping, cancellationToken).ConfigureAwait(false);
         }
         /// <summary>
-        /// CAS authorizes the requested role before issuing credentials. Use thereturned access key, secret, and session token for S3 requests until`expiration`; never persist or share the temporary secret.
+        /// CAS authorizes the requested role before issuing credentials. Use thereturned access key, secret, and session token for S3 requests until`expiration`; never persist or share the temporary secret. Everyregional CAS serves this operation too, from its region&apos;s storage: aperson or service client may call any of them, and a workload callsits own region&apos;s.
         /// </summary>
         /// <returns>A <see cref="RequestInformation"/></returns>
         /// <param name="body">Request body for `AssumeS3Role`.</param>
