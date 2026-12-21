@@ -11,8 +11,8 @@ import { type BaseRequestBuilder, type Parsable, type ParsableFactory, type Requ
  */
 export interface SendChangeCodeRequestBuilder extends BaseRequestBuilder<SendChangeCodeRequestBuilder> {
     /**
-     * The mail names the change. A change gets one code; another takes askingfor the change again. An account gets at most five such codes an hourand twenty a day, counted apart from its sign-in codes.
-     * @param body Request body for `POST /api/SendChangeCode`.
+     * Retained during rollout for non-directory, non-managed tenant owner anddirectory-link changes; new clients should navigate top-level to`continueAt` with an encoded, registered Console `returnUrl`.Refuses `SetTenantDeviceSignIn`, organization changes,directory-tenant changes, and managed-account changes with `409`.The mail names the change. A change gets one code; another takes askingfor the change again. An account gets at most five such codes an hourand twenty a day, counted apart from its sign-in codes.
+     * @param body Request body for `POST /api/SendChangeCode` (legacy email-code compatibility).
      * @param requestConfiguration Configuration for the request such as headers, query parameters, and middleware options.
      * @throws {ValidationProblemDetails} error when the service returns a 400 status code
      * @throws {ProblemDetails} error when the service returns a 401 status code
@@ -24,8 +24,8 @@ export interface SendChangeCodeRequestBuilder extends BaseRequestBuilder<SendCha
      */
      post(body: SendChangeCodeRequest, requestConfiguration?: RequestConfiguration<object> | undefined) : Promise<void>;
     /**
-     * The mail names the change. A change gets one code; another takes askingfor the change again. An account gets at most five such codes an hourand twenty a day, counted apart from its sign-in codes.
-     * @param body Request body for `POST /api/SendChangeCode`.
+     * Retained during rollout for non-directory, non-managed tenant owner anddirectory-link changes; new clients should navigate top-level to`continueAt` with an encoded, registered Console `returnUrl`.Refuses `SetTenantDeviceSignIn`, organization changes,directory-tenant changes, and managed-account changes with `409`.The mail names the change. A change gets one code; another takes askingfor the change again. An account gets at most five such codes an hourand twenty a day, counted apart from its sign-in codes.
+     * @param body Request body for `POST /api/SendChangeCode` (legacy email-code compatibility).
      * @param requestConfiguration Configuration for the request such as headers, query parameters, and middleware options.
      * @returns {RequestInformation}
      */

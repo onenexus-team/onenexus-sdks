@@ -72,6 +72,8 @@ import { ResendUserInvitationRequestBuilderRequestsMetadata, type ResendUserInvi
 // @ts-ignore
 import { SendChangeCodeRequestBuilderRequestsMetadata, type SendChangeCodeRequestBuilder } from './sendChangeCode/index.js';
 // @ts-ignore
+import { SetTenantDeviceSignInRequestBuilderRequestsMetadata, type SetTenantDeviceSignInRequestBuilder } from './setTenantDeviceSignIn/index.js';
+// @ts-ignore
 import { SuspendUserRequestBuilderRequestsMetadata, type SuspendUserRequestBuilder } from './suspendUser/index.js';
 // @ts-ignore
 import { type UnsuspendUserRequestBuilder, UnsuspendUserRequestBuilderRequestsMetadata } from './unsuspendUser/index.js';
@@ -227,6 +229,10 @@ export interface ApiRequestBuilder extends BaseRequestBuilder<ApiRequestBuilder>
      */
     get sendChangeCode(): SendChangeCodeRequestBuilder;
     /**
+     * The SetTenantDeviceSignIn property
+     */
+    get setTenantDeviceSignIn(): SetTenantDeviceSignInRequestBuilder;
+    /**
      * The SuspendUser property
      */
     get suspendUser(): SuspendUserRequestBuilder;
@@ -355,6 +361,9 @@ export const ApiRequestBuilderNavigationMetadata: Record<Exclude<keyof ApiReques
     },
     sendChangeCode: {
         requestsMetadata: SendChangeCodeRequestBuilderRequestsMetadata,
+    },
+    setTenantDeviceSignIn: {
+        requestsMetadata: SetTenantDeviceSignInRequestBuilderRequestsMetadata,
     },
     suspendUser: {
         requestsMetadata: SuspendUserRequestBuilderRequestsMetadata,

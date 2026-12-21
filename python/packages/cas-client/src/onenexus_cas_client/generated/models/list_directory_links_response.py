@@ -8,6 +8,7 @@ from typing import Any, Optional, TYPE_CHECKING, Union
 
 if TYPE_CHECKING:
     from .directory_link import DirectoryLink
+    from .tenant_device_sign_in import TenantDeviceSignIn
     from .tenant_organization import TenantOrganization
 
 @dataclass(kw_only=True)
@@ -19,6 +20,8 @@ class ListDirectoryLinksResponse(Parsable):
     after: Optional[str] = None
     # The before property
     before: Optional[str] = None
+    # Whether NexusAI CLI device-code sign-in is available for this tenant and whether it is turned on.
+    device_sign_in: TenantDeviceSignIn
     # The tenant's live users with their directory identities, ordered by user id.
     items: list[DirectoryLink]
     # The organization property
@@ -49,14 +52,17 @@ class ListDirectoryLinksResponse(Parsable):
         Returns: dict[str, Callable[[ParseNode], None]]
         """
         from .directory_link import DirectoryLink
+        from .tenant_device_sign_in import TenantDeviceSignIn
         from .tenant_organization import TenantOrganization
 
         from .directory_link import DirectoryLink
+        from .tenant_device_sign_in import TenantDeviceSignIn
         from .tenant_organization import TenantOrganization
 
         fields: dict[str, Callable[[Any], None]] = {
             "after": lambda n : setattr(self, 'after', n.get_str_value()),
             "before": lambda n : setattr(self, 'before', n.get_str_value()),
+            "deviceSignIn": lambda n : setattr(self, 'device_sign_in', n.get_object_value(TenantDeviceSignIn)),
             "items": lambda n : setattr(self, 'items', n.get_collection_of_object_values(DirectoryLink)),
             "organization": lambda n : setattr(self, 'organization', n.get_object_value(TenantOrganization)),
             "ownersManagedElsewhere": lambda n : setattr(self, 'owners_managed_elsewhere', n.get_bool_value()),
@@ -73,6 +79,7 @@ class ListDirectoryLinksResponse(Parsable):
             raise TypeError("writer cannot be null.")
         writer.write_str_value("after", self.after)
         writer.write_str_value("before", self.before)
+        writer.write_object_value("deviceSignIn", self.device_sign_in)
         writer.write_collection_of_object_values("items", self.items)
         writer.write_object_value("organization", self.organization)
         writer.write_bool_value("ownersManagedElsewhere", self.owners_managed_elsewhere)

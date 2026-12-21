@@ -31,6 +31,14 @@ namespace OneNexus.Sdk.Cas.Models
 #else
         public string Before { get; set; }
 #endif
+        /// <summary>Whether NexusAI CLI device-code sign-in is available for this tenant and whether it is turned on.</summary>
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
+#nullable enable
+        public global::OneNexus.Sdk.Cas.Models.TenantDeviceSignIn DeviceSignIn { get; set; } = default!;
+#nullable restore
+#else
+        public global::OneNexus.Sdk.Cas.Models.TenantDeviceSignIn DeviceSignIn { get; set; }
+#endif
         /// <summary>The tenant&apos;s live users with their directory identities, ordered by user id.</summary>
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
 #nullable enable
@@ -69,6 +77,7 @@ namespace OneNexus.Sdk.Cas.Models
             {
                 { "after", n => { After = n.GetStringValue(); } },
                 { "before", n => { Before = n.GetStringValue(); } },
+                { "deviceSignIn", n => { if (n.GetObjectValue<global::OneNexus.Sdk.Cas.Models.TenantDeviceSignIn>(global::OneNexus.Sdk.Cas.Models.TenantDeviceSignIn.CreateFromDiscriminatorValue) is { } v) DeviceSignIn = v; } },
                 { "items", n => { if (n.GetCollectionOfObjectValues<global::OneNexus.Sdk.Cas.Models.DirectoryLink>(global::OneNexus.Sdk.Cas.Models.DirectoryLink.CreateFromDiscriminatorValue)?.AsList() is { } v) Items = v; } },
                 { "organization", n => { Organization = n.GetObjectValue<global::OneNexus.Sdk.Cas.Models.TenantOrganization>(global::OneNexus.Sdk.Cas.Models.TenantOrganization.CreateFromDiscriminatorValue); } },
                 { "ownersManagedElsewhere", n => { if (n.GetBoolValue() is { } v) OwnersManagedElsewhere = v; } },
@@ -83,6 +92,7 @@ namespace OneNexus.Sdk.Cas.Models
             if(ReferenceEquals(writer, null)) throw new ArgumentNullException(nameof(writer));
             writer.WriteStringValue("after", After);
             writer.WriteStringValue("before", Before);
+            writer.WriteObjectValue<global::OneNexus.Sdk.Cas.Models.TenantDeviceSignIn>("deviceSignIn", DeviceSignIn);
             writer.WriteCollectionOfObjectValues<global::OneNexus.Sdk.Cas.Models.DirectoryLink>("items", Items);
             writer.WriteObjectValue<global::OneNexus.Sdk.Cas.Models.TenantOrganization>("organization", Organization);
             writer.WriteBoolValue("ownersManagedElsewhere", OwnersManagedElsewhere);

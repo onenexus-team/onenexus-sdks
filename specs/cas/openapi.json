@@ -1956,7 +1956,7 @@
           "ChangeConfirmation"
         ],
         "summary": "Asks to make an active member of the caller's tenant an owner.",
-        "description": "The caller must be an active owner of an active tenant. Nothing changes\nuntil the caller confirms the returned change with `ConfirmChange`\nwithin ten minutes; the member then becomes an owner, holding only the\nprotected `TenantAdmin` assignment, and every owner is emailed.",
+        "description": "The caller must be an active owner of an active tenant. Nothing changes\nuntil the caller confirms the returned change within ten minutes by\nnavigating top-level to `continueAt` with an encoded, registered\nConsole `returnUrl` query parameter; the member then becomes an\nowner, holding only the protected `TenantAdmin` assignment, and\nevery owner is emailed.",
         "operationId": "AddTenantOwner",
         "parameters": [
           {
@@ -1986,7 +1986,7 @@
         },
         "responses": {
           "200": {
-            "description": "The change, waiting for confirmation.",
+            "description": "The change, waiting for confirmation at `continueAt`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2087,7 +2087,7 @@
           "ChangeConfirmation"
         ],
         "summary": "Asks to make an owner of the caller's tenant a member with no roles.",
-        "description": "The caller must be an active owner of an active tenant, and may name\nthemselves; the tenant always keeps an active owner. Nothing changes\nuntil the caller confirms the returned change with `ConfirmChange`\nwithin ten minutes; every owner, and the one removed, is then emailed.",
+        "description": "The caller must be an active owner of an active tenant, and may name\nthemselves; the tenant always keeps an active owner. Nothing changes\nuntil the caller confirms the returned change within ten minutes by\nnavigating top-level to `continueAt` with an encoded, registered\nConsole `returnUrl` query parameter; every owner, and the one\nremoved, is then emailed.",
         "operationId": "RemoveTenantOwner",
         "parameters": [
           {
@@ -2117,7 +2117,7 @@
         },
         "responses": {
           "200": {
-            "description": "The change, waiting for confirmation.",
+            "description": "The change, waiting for confirmation at `continueAt`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2209,6 +2209,126 @@
           "authorizationActions": [ ],
           "idempotencyKeyHeader": "X-Nx1-Idempotency-Key",
           "sensitiveData": "personalData"
+        }
+      }
+    },
+    "/api/SetTenantDeviceSignIn": {
+      "post": {
+        "tags": [
+          "ChangeConfirmation"
+        ],
+        "summary": "Asks to turn NexusAI CLI device-code sign-in on or off for the caller's tenant.",
+        "description": "The caller must be an active owner of an active tenant. Turning device\nsign-in on is allowed only for customer tenants; turning it off stops\nexisting device sessions from renewing. Confirmed within ten minutes by\nnavigating top-level to `continueAt` with an encoded, registered\nConsole `returnUrl` query parameter; every owner of the tenant is\nemailed when the setting changes.",
+        "operationId": "SetTenantDeviceSignIn",
+        "parameters": [
+          {
+            "name": "X-Nx1-Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9_.-]{16,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTenantDeviceSignInRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTenantDeviceSignInRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The change, waiting for confirmation at `continueAt`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeConfirmationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an active owner of an active tenant, or not a person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Device sign-in cannot be enabled for this tenant.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller has ten changes waiting already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ],
+        "x-onenexus": {
+          "effect": "write",
+          "tenantScope": "callerTenant",
+          "caller": "human",
+          "authorizationActions": [ ],
+          "idempotencyKeyHeader": "X-Nx1-Idempotency-Key"
         }
       }
     },
@@ -2368,7 +2488,7 @@
         },
         "responses": {
           "200": {
-            "description": "The change, waiting for confirmation.",
+            "description": "The change, waiting for confirmation at `continueAt`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2489,7 +2609,7 @@
         },
         "responses": {
           "200": {
-            "description": "The change, waiting for confirmation.",
+            "description": "The change, waiting for confirmation at `continueAt`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2610,7 +2730,7 @@
         },
         "responses": {
           "200": {
-            "description": "The change, waiting for confirmation.",
+            "description": "The change, waiting for confirmation at `continueAt`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2789,8 +2909,8 @@
         "tags": [
           "ChangeConfirmation"
         ],
-        "summary": "Emails the caller a code that confirms one of their waiting changes.",
-        "description": "The mail names the change. A change gets one code; another takes asking\nfor the change again. An account gets at most five such codes an hour\nand twenty a day, counted apart from its sign-in codes.",
+        "summary": "Emails the caller a code that confirms one of their waiting changes (legacy rollout compatibility).",
+        "description": "Retained during rollout for non-directory, non-managed tenant owner and\ndirectory-link changes; new clients should navigate top-level to\n`continueAt` with an encoded, registered Console `returnUrl`.\nRefuses `SetTenantDeviceSignIn`, organization changes,\ndirectory-tenant changes, and managed-account changes with `409`.\nThe mail names the change. A change gets one code; another takes asking\nfor the change again. An account gets at most five such codes an hour\nand twenty a day, counted apart from its sign-in codes.",
         "operationId": "SendChangeCode",
         "parameters": [
           {
@@ -2820,7 +2940,7 @@
         },
         "responses": {
           "204": {
-            "description": "The code was sent.",
+            "description": "The code was queued. Repeating the request keeps the same code and expiry.",
             "content": {
               "application/json": { }
             }
@@ -2866,7 +2986,7 @@
             }
           },
           "409": {
-            "description": "The change has its code already, or can no longer be made.",
+            "description": "The code was spent or the change can no longer be made.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2915,8 +3035,8 @@
         "tags": [
           "ChangeConfirmation"
         ],
-        "summary": "Confirms one of the caller's waiting changes, and makes it.",
-        "description": "Send exactly one of `passkeyAnswer`, the browser's answer to the\nchange's passkey request from one of the caller's own passkeys, made on\nCAS's or the console's page; and `code`, from `SendChangeCode`.\nA wrong passkey answer ends the change, and so do five wrong codes. The\nchange is made exactly as it was asked for, after every check is made\nagain, and only once. A change that came back with `continueAt` is\nconfirmed there, not here.",
+        "summary": "Confirms one of the caller's waiting changes and makes it (legacy rollout compatibility).",
+        "description": "Retained during rollout for email-code confirmation of non-directory,\nnon-managed tenant owner and directory-link changes; new clients should\nnavigate top-level to `continueAt` with an encoded, registered\nConsole `returnUrl`. Send `code` from `SendChangeCode`\n(sending neither or both of `passkeyAnswer` and `code` is\nrejected with `400`). Five wrong codes end the change. The change\nis made exactly as it was asked for, after every check is made again,\nand only once. Refuses `SetTenantDeviceSignIn`, organization\nchanges, directory-tenant changes, and managed-account changes with\n`409`.",
         "operationId": "ConfirmChange",
         "parameters": [
           {
@@ -3123,7 +3243,7 @@
           "TenantS3"
         ],
         "summary": "Assume an S3 role in the caller's tenant account and return temporary credentials.",
-        "description": "CAS authorizes the requested role before issuing credentials. Use the\nreturned access key, secret, and session token for S3 requests until\n`expiration`; never persist or share the temporary secret.",
+        "description": "CAS authorizes the requested role before issuing credentials. Use the\nreturned access key, secret, and session token for S3 requests until\n`expiration`; never persist or share the temporary secret. Every\nregional CAS serves this operation too, from its region's storage: a\nperson or service client may call any of them, and a workload calls\nits own region's.",
         "operationId": "AssumeS3Role",
         "requestBody": {
           "content": {
@@ -3214,6 +3334,7 @@
           "authorizationActions": [
             "CAS::AssumeS3Role"
           ],
+          "endpoint": "globalOrRegional",
           "sensitiveData": "credentials"
         }
       }
@@ -4936,7 +5057,7 @@
                 "type": "null"
               },
               {
-                "description": "The `PublicKeyCredentialRequestOptions` for the caller's passkeys,\nas WebAuthn's JSON, or `null` when the caller has no passkey and\nconfirms with an emailed code, or confirms at Uri? ChangeConfirmationResponse.ContinueAt.",
+                "description": "Always `null`; retained for wire compatibility. Every sensitive\nchange is confirmed on CAS at Uri? ChangeConfirmationResponse.ContinueAt, where CAS issues\nits own passkey challenge or email code.",
                 "$ref": "#/components/schemas/JsonElement"
               }
             ]
@@ -4946,12 +5067,12 @@
               "null",
               "string"
             ],
-            "description": "Set for a change that ends at Google or Microsoft, and for every change\nin a tenant whose rule is its directory: CAS's page for the change. The\nconsole sends the whole page there with a `returnUrl` on its own\naddress, and does not confirm the change itself.",
+            "description": "CAS's confirmation page for this change (always populated). Clients\nperform a top-level browser navigation to this URL with an encoded\n`returnUrl` query parameter on a registered Console origin (or an\nexplicit loopback Console origin in Development or Staging); CAS\nredirects back to `returnUrl` once confirmation finishes.",
             "format": "uri"
           }
         },
         "additionalProperties": false,
-        "description": "A change waiting for the caller to confirm it with `POST /api/ConfirmChange`."
+        "description": "A pending sensitive change waiting for the caller to confirm it on CAS at Uri? ChangeConfirmationResponse.ContinueAt."
       },
       "ConfirmChangeRequest": {
         "required": [
@@ -4983,7 +5104,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code."
+        "description": "Request body for `POST /api/ConfirmChange` (legacy compatibility): send `code` from `POST /api/SendChangeCode`."
       },
       "CreateAuthorizationRoleRequest": {
         "required": [
@@ -5445,6 +5566,7 @@
       "ListDirectoryLinksResponse": {
         "required": [
           "ownersManagedElsewhere",
+          "deviceSignIn",
           "items"
         ],
         "type": "object",
@@ -5463,6 +5585,10 @@
           "ownersManagedElsewhere": {
             "type": "boolean",
             "description": "Whether every active owner of the tenant is managed through a domain\nheld by an organization other than the tenant's own, or, for a tenant\nunder none, managed at all: if those directories stop letting them in,\nno owner can act."
+          },
+          "deviceSignIn": {
+            "description": "Whether NexusAI CLI device-code sign-in is available for this tenant and whether it is turned on.",
+            "$ref": "#/components/schemas/TenantDeviceSignIn"
           },
           "items": {
             "type": "array",
@@ -6201,7 +6327,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Request body for `POST /api/SendChangeCode`."
+        "description": "Request body for `POST /api/SendChangeCode` (legacy email-code compatibility)."
       },
       "ServiceClient": {
         "required": [
@@ -6284,6 +6410,20 @@
         "additionalProperties": false,
         "description": "A public key registered on a service client."
       },
+      "SetTenantDeviceSignInRequest": {
+        "required": [
+          "enabled"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether NexusAI CLI device-code sign-in should be allowed for the caller's tenant."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/SetTenantDeviceSignIn`."
+      },
       "SuspendUserRequest": {
         "required": [
           "userId"
@@ -6319,6 +6459,25 @@
         "additionalProperties": false,
         "description": "Response body for `POST /api/SuspendUser`."
       },
+      "TenantDeviceSignIn": {
+        "required": [
+          "available",
+          "enabled"
+        ],
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "Whether this tenant can turn on NexusAI CLI device-code sign-in."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether NexusAI CLI device-code sign-in is currently enabled."
+          }
+        },
+        "additionalProperties": false,
+        "description": "CLI device-code sign-in status for a tenant."
+      },
       "TenantDirectory": {
         "required": [
           "provider",
@@ -6349,7 +6508,8 @@
         "required": [
           "id",
           "name",
-          "directory"
+          "directory",
+          "canManage"
         ],
         "type": "object",
         "properties": {
@@ -6363,6 +6523,10 @@
           "directory": {
             "description": "The organization's directory, which the tenant's door requires.",
             "$ref": "#/components/schemas/TenantDirectory"
+          },
+          "canManage": {
+            "type": "boolean",
+            "description": "Whether the calling owner holds an accepted role in this organization and can manage it on CAS."
           }
         },
         "additionalProperties": false,

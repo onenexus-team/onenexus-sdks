@@ -70,6 +70,7 @@ import type {
     RemoveUserRequest,
     ResendUserInvitationRequest,
     SendChangeCodeRequest,
+    SetTenantDeviceSignInRequest,
     SuspendUserRequest,
     SuspendUserResponse,
     TenantOwnerChangeRequest,
@@ -304,10 +305,9 @@ export class CasClient extends ClientBase {
     /**
      * Asks to make an active member of the caller's tenant an owner.
      *
-     * Nothing changes until the caller, an active owner, confirms the returned change with
-     * {@link CasClient.confirmChange} within ten minutes. Show the person its `description` first.
-     * A member who is an owner already is refused (409), and so is an account with ten changes
-     * waiting (429).
+     * Nothing changes until the caller, an active owner, confirms the returned change on CAS at
+     * `continueAt` (with an encoded, registered Console `returnUrl`) within ten minutes. A member
+     * who is an owner already is refused (409), and so is an account with ten changes waiting (429).
      *
      * @see POST /api/AddTenantOwner
      */
@@ -327,9 +327,9 @@ export class CasClient extends ClientBase {
     /**
      * Asks to make an owner of the caller's tenant a member with no roles.
      *
-     * Nothing changes until the caller confirms the returned change with
-     * {@link CasClient.confirmChange} within ten minutes. The caller may name themselves, but the
-     * tenant's last active owner is refused (409).
+     * Nothing changes until the caller confirms the returned change on CAS at `continueAt` (with
+     * an encoded, registered Console `returnUrl`) within ten minutes. The caller may name
+     * themselves, but the tenant's last active owner is refused (409).
      *
      * @see POST /api/RemoveTenantOwner
      */
@@ -340,6 +340,29 @@ export class CasClient extends ClientBase {
         mapChangeConfirmationResponse(
             await this.required<GeneratedChangeConfirmationResponse>(
                 this.api.api.removeTenantOwner.post(
+                    req,
+                    this.mutationConfig(options),
+                ),
+            ),
+        );
+
+    /**
+     * Asks to turn NexusAI CLI device-code sign-in on or off for the caller's tenant.
+     *
+     * Turning device sign-in on is allowed only for customer tenants (409 otherwise); turning it
+     * off stops existing device sessions from renewing. Nothing changes until the caller confirms
+     * the returned change on CAS at `continueAt` (with an encoded, registered Console `returnUrl`)
+     * within ten minutes.
+     *
+     * @see POST /api/SetTenantDeviceSignIn
+     */
+    setTenantDeviceSignIn = async (
+        req: SetTenantDeviceSignInRequest,
+        options?: CasMutationOptions,
+    ): Promise<ChangeConfirmationResponse> =>
+        mapChangeConfirmationResponse(
+            await this.required<GeneratedChangeConfirmationResponse>(
+                this.api.api.setTenantDeviceSignIn.post(
                     req,
                     this.mutationConfig(options),
                 ),

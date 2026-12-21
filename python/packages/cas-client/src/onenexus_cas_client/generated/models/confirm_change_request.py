@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 @dataclass(kw_only=True)
 class ConfirmChangeRequest(Parsable):
     """
-    Request body for `POST /api/ConfirmChange`: exactly one of a passkey answer and a code.
+    Request body for `POST /api/ConfirmChange` (legacy compatibility): send `code` from `POST /api/SendChangeCode`.
     """
     # The changeId property
     change_id: UUID

@@ -15,6 +15,8 @@ namespace OneNexus.Sdk.Cas.Models
     [global::System.CodeDom.Compiler.GeneratedCode("Kiota", "1.0.0")]
     public partial class TenantOrganization : IParsable
     {
+        /// <summary>Whether the calling owner holds an accepted role in this organization and can manage it on CAS.</summary>
+        public bool CanManage { get; set; }
         /// <summary>The organization&apos;s directory, which the tenant&apos;s door requires.</summary>
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
 #nullable enable
@@ -51,6 +53,7 @@ namespace OneNexus.Sdk.Cas.Models
         {
             return new Dictionary<string, Action<IParseNode>>
             {
+                { "canManage", n => { if (n.GetBoolValue() is { } v) CanManage = v; } },
                 { "directory", n => { if (n.GetObjectValue<global::OneNexus.Sdk.Cas.Models.TenantDirectory>(global::OneNexus.Sdk.Cas.Models.TenantDirectory.CreateFromDiscriminatorValue) is { } v) Directory = v; } },
                 { "id", n => { if (n.GetGuidValue() is { } v) Id = v; } },
                 { "name", n => { if (n.GetStringValue() is { } v) Name = v; } },
@@ -63,6 +66,7 @@ namespace OneNexus.Sdk.Cas.Models
         public virtual void Serialize(ISerializationWriter writer)
         {
             if(ReferenceEquals(writer, null)) throw new ArgumentNullException(nameof(writer));
+            writer.WriteBoolValue("canManage", CanManage);
             writer.WriteObjectValue<global::OneNexus.Sdk.Cas.Models.TenantDirectory>("directory", Directory);
             writer.WriteGuidValue("id", Id);
             writer.WriteStringValue("name", Name);

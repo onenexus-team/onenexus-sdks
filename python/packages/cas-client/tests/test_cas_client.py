@@ -37,6 +37,7 @@ from onenexus_cas_client import (
     RemoveUserRequest,
     ResendUserInvitationRequest,
     SendChangeCodeRequest,
+    SetTenantDeviceSignInRequest,
     SuspendUserRequest,
     SuspendUserResponse,
     TenantOwnerChangeRequest,
@@ -331,8 +332,13 @@ async def test_company_sign_in_methods_route_through_kiota() -> None:
                 "id": "3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01",
                 "name": "acme.example",
             },
+            "canManage": True,
         },
         "ownersManagedElsewhere": True,
+        "deviceSignIn": {
+            "available": True,
+            "enabled": False,
+        },
         "items": [
             {
                 "userId": str(user_id),
@@ -364,6 +370,7 @@ async def test_company_sign_in_methods_route_through_kiota() -> None:
     link = DirectoryLinkRequest(user_id=user_id, identity=identity)
     async with _client(httpx.MockTransport(handler)) as cas:
         changes = [
+            await cas.set_tenant_device_sign_in(SetTenantDeviceSignInRequest(enabled=True)),
             await cas.leave_organization(LeaveOrganizationRequest(organization_id=organization_id)),
             await cas.approve_directory_link(link),
             await cas.reject_directory_link(link),
@@ -371,18 +378,22 @@ async def test_company_sign_in_methods_route_through_kiota() -> None:
         ]
         listed = await cas.list_directory_links(ListDirectoryLinksRequest(limit=50))
 
-    assert [c.continue_at for c in changes] == [continue_at] * 4
+    assert [c.continue_at for c in changes] == [continue_at] * 5
     assert listed.organization is not None
     assert listed.organization.id == organization_id
     assert listed.organization.directory is not None
     assert listed.organization.directory.id == "3c9a4f6e-1b2d-4e8a-9f70-5d6c7b8a9e01"
+    assert listed.organization.can_manage is True
     assert listed.owners_managed_elsewhere is True
+    assert listed.device_sign_in.available is True
+    assert listed.device_sign_in.enabled is False
     assert [(i.user_id, i.identity, i.pinned_at) for i in listed.items] == [
         (user_id, identity, datetime(2026, 12, 3, 9, 0, tzinfo=UTC))
     ]
     assert listed.after == "cursor-2"
     link_body = {"identity": identity, "userId": str(user_id)}
     assert [(path, body) for path, body, _ in captured] == [
+        ("/api/SetTenantDeviceSignIn", {"enabled": True}),
         ("/api/LeaveOrganization", {"organizationId": str(organization_id)}),
         ("/api/ApproveDirectoryLink", link_body),
         ("/api/RejectDirectoryLink", link_body),
@@ -391,9 +402,9 @@ async def test_company_sign_in_methods_route_through_kiota() -> None:
     ]
     # Every change carries its own key; the read carries none.
     keys = [key for _, _, key in captured]
-    assert all(key is not None and IDEMPOTENCY_KEY_PATTERN.match(key) for key in keys[:4])
-    assert len(set(keys[:4])) == 4
-    assert keys[4] is None
+    assert all(key is not None and IDEMPOTENCY_KEY_PATTERN.match(key) for key in keys[:5])
+    assert len(set(keys[:5])) == 5
+    assert keys[5] is None
 
 
 @pytest.mark.parametrize("operation", ["SuspendUser", "UnsuspendUser"])

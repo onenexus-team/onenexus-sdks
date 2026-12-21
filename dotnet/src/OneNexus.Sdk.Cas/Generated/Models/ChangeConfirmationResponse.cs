@@ -10,14 +10,14 @@ using System;
 namespace OneNexus.Sdk.Cas.Models
 {
     /// <summary>
-    /// A change waiting for the caller to confirm it with `POST /api/ConfirmChange`.
+    /// A pending sensitive change waiting for the caller to confirm it on CAS at Uri? ChangeConfirmationResponse.ContinueAt.
     /// </summary>
     [global::System.CodeDom.Compiler.GeneratedCode("Kiota", "1.0.0")]
     public partial class ChangeConfirmationResponse : IParsable
     {
         /// <summary>The changeId property</summary>
         public Guid ChangeId { get; set; }
-        /// <summary>Set for a change that ends at Google or Microsoft, and for every changein a tenant whose rule is its directory: CAS&apos;s page for the change. Theconsole sends the whole page there with a `returnUrl` on its ownaddress, and does not confirm the change itself.</summary>
+        /// <summary>CAS&apos;s confirmation page for this change (always populated). Clientsperform a top-level browser navigation to this URL with an encoded`returnUrl` query parameter on a registered Console origin (or anexplicit loopback Console origin in Development or Staging); CASredirects back to `returnUrl` once confirmation finishes.</summary>
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
 #nullable enable
         public string? ContinueAt { get; set; }

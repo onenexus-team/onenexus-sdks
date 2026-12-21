@@ -3,7 +3,7 @@ using System.Runtime.Serialization;
 using System;
 namespace OneNexus.Sdk.Cas.Models
 {
-    /// <summary>Explicit lifecycle state of a OneNexusUser, replacing thead hoc &quot;no marker at all means pending&quot; inference that the old`Invitation*` columns required.</summary>
+    /// <summary>The member&apos;s lifecycle state after the operation.</summary>
     [global::System.CodeDom.Compiler.GeneratedCode("Kiota", "1.0.0")]
     public enum UserLifecycleState
     {

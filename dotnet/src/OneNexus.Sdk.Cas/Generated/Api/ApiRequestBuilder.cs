@@ -37,6 +37,7 @@ using OneNexus.Sdk.Cas.Api.RemoveTenantOwner;
 using OneNexus.Sdk.Cas.Api.RemoveUser;
 using OneNexus.Sdk.Cas.Api.ResendUserInvitation;
 using OneNexus.Sdk.Cas.Api.SendChangeCode;
+using OneNexus.Sdk.Cas.Api.SetTenantDeviceSignIn;
 using OneNexus.Sdk.Cas.Api.SuspendUser;
 using OneNexus.Sdk.Cas.Api.UnsuspendUser;
 using OneNexus.Sdk.Cas.Api.UpdatePolicy;
@@ -227,6 +228,11 @@ namespace OneNexus.Sdk.Cas.Api
         public global::OneNexus.Sdk.Cas.Api.SendChangeCode.SendChangeCodeRequestBuilder SendChangeCode
         {
             get => new global::OneNexus.Sdk.Cas.Api.SendChangeCode.SendChangeCodeRequestBuilder(PathParameters, RequestAdapter);
+        }
+        /// <summary>The SetTenantDeviceSignIn property</summary>
+        public global::OneNexus.Sdk.Cas.Api.SetTenantDeviceSignIn.SetTenantDeviceSignInRequestBuilder SetTenantDeviceSignIn
+        {
+            get => new global::OneNexus.Sdk.Cas.Api.SetTenantDeviceSignIn.SetTenantDeviceSignInRequestBuilder(PathParameters, RequestAdapter);
         }
         /// <summary>The SuspendUser property</summary>
         public global::OneNexus.Sdk.Cas.Api.SuspendUser.SuspendUserRequestBuilder SuspendUser

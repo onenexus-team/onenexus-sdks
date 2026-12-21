@@ -11,7 +11,7 @@ import { type BaseRequestBuilder, type Parsable, type ParsableFactory, type Requ
  */
 export interface AddTenantOwnerRequestBuilder extends BaseRequestBuilder<AddTenantOwnerRequestBuilder> {
     /**
-     * The caller must be an active owner of an active tenant. Nothing changesuntil the caller confirms the returned change with `ConfirmChange`within ten minutes; the member then becomes an owner, holding only theprotected `TenantAdmin` assignment, and every owner is emailed.
+     * The caller must be an active owner of an active tenant. Nothing changesuntil the caller confirms the returned change within ten minutes bynavigating top-level to `continueAt` with an encoded, registeredConsole `returnUrl` query parameter; the member then becomes anowner, holding only the protected `TenantAdmin` assignment, andevery owner is emailed.
      * @param body Request body for `POST /api/AddTenantOwner` and `POST /api/RemoveTenantOwner`.
      * @param requestConfiguration Configuration for the request such as headers, query parameters, and middleware options.
      * @returns {Promise<ChangeConfirmationResponse>}
@@ -25,7 +25,7 @@ export interface AddTenantOwnerRequestBuilder extends BaseRequestBuilder<AddTena
      */
      post(body: TenantOwnerChangeRequest, requestConfiguration?: RequestConfiguration<object> | undefined) : Promise<ChangeConfirmationResponse | undefined>;
     /**
-     * The caller must be an active owner of an active tenant. Nothing changesuntil the caller confirms the returned change with `ConfirmChange`within ten minutes; the member then becomes an owner, holding only theprotected `TenantAdmin` assignment, and every owner is emailed.
+     * The caller must be an active owner of an active tenant. Nothing changesuntil the caller confirms the returned change within ten minutes bynavigating top-level to `continueAt` with an encoded, registeredConsole `returnUrl` query parameter; the member then becomes anowner, holding only the protected `TenantAdmin` assignment, andevery owner is emailed.
      * @param body Request body for `POST /api/AddTenantOwner` and `POST /api/RemoveTenantOwner`.
      * @param requestConfiguration Configuration for the request such as headers, query parameters, and middleware options.
      * @returns {RequestInformation}

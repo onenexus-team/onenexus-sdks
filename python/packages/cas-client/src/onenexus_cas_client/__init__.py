@@ -63,6 +63,7 @@ from .client import (
     RemoveUserRequest,
     ResendUserInvitationRequest,
     SendChangeCodeRequest,
+    SetTenantDeviceSignInRequest,
     SuspendUserRequest,
     SuspendUserResponse,
     TenantOwnerChangeRequest,
@@ -78,6 +79,7 @@ from .client import (
 )
 from .generated.models.directory_link import DirectoryLink
 from .generated.models.my_tenant import MyTenant
+from .generated.models.tenant_device_sign_in import TenantDeviceSignIn
 from .generated.models.tenant_directory import TenantDirectory
 from .generated.models.tenant_organization import TenantOrganization
 from .generated.models.user_lifecycle_state import UserLifecycleState
@@ -143,8 +145,10 @@ __all__ = [
     "RemoveUserRequest",
     "ResendUserInvitationRequest",
     "SendChangeCodeRequest",
+    "SetTenantDeviceSignInRequest",
     "SuspendUserRequest",
     "SuspendUserResponse",
+    "TenantDeviceSignIn",
     "TenantDirectory",
     "TenantOrganization",
     "TenantOwnerChangeRequest",

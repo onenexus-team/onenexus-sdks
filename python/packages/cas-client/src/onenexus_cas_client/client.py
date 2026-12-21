@@ -97,6 +97,7 @@ from .generated.models.remove_service_client_key_response import RemoveServiceCl
 from .generated.models.remove_user_request import RemoveUserRequest
 from .generated.models.resend_user_invitation_request import ResendUserInvitationRequest
 from .generated.models.send_change_code_request import SendChangeCodeRequest
+from .generated.models.set_tenant_device_sign_in_request import SetTenantDeviceSignInRequest
 from .generated.models.suspend_user_request import SuspendUserRequest
 from .generated.models.suspend_user_response import SuspendUserResponse
 from .generated.models.tenant_owner_change_request import TenantOwnerChangeRequest
@@ -373,7 +374,7 @@ class CasClient:
     ) -> ChangeConfirmationResponse:
         """Ask to make an owner of the caller's tenant a member with no roles.
 
-        Nothing changes until the caller confirms the returned change with ``confirm_change``
+        Nothing changes until the caller confirms the returned change on CAS at ``continue_at``
         within ten minutes. The tenant's last active owner is refused (409).
 
         API operation: ``POST /api/RemoveTenantOwner``.
@@ -383,6 +384,27 @@ class CasClient:
         )
         if response is None:
             raise RuntimeError("CAS RemoveTenantOwner returned no response body")
+        return response
+
+    async def set_tenant_device_sign_in(
+        self,
+        request: SetTenantDeviceSignInRequest,
+        *,
+        idempotency_key: str | None = None,
+    ) -> ChangeConfirmationResponse:
+        """Ask to turn NexusAI CLI device-code sign-in on or off for the caller's tenant.
+
+        Turning device sign-in on is allowed only for customer tenants (409 otherwise).
+        Nothing changes until the caller confirms the returned change on CAS at ``continue_at``
+        within ten minutes.
+
+        API operation: ``POST /api/SetTenantDeviceSignIn``.
+        """
+        response = await self._client.api.set_tenant_device_sign_in.post(
+            request, _idempotency_request_configuration(idempotency_key)
+        )
+        if response is None:
+            raise RuntimeError("CAS SetTenantDeviceSignIn returned no response body")
         return response
 
     async def send_change_code(
@@ -1104,6 +1126,7 @@ __all__ = [
     "RemoveUserRequest",
     "ResendUserInvitationRequest",
     "SendChangeCodeRequest",
+    "SetTenantDeviceSignInRequest",
     "SuspendUserRequest",
     "SuspendUserResponse",
     "TenantOwnerChangeRequest",
